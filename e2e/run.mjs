@@ -129,7 +129,7 @@ try {
   });
 
   await step('Academy: Sprache wählen, Schritte, Prüfung gesperrt, Bildfrage, Ergebnis', async () => {
-    await p.click('a.tab[href="#/learn"]');
+    await nav(p, '#/learn');
     await p.locator('a.course', { hasText: 'Hochdruckfritteuse' }).click();
     await p.locator('button:has-text("Prüfung erst nach allen Schritten")').waitFor();
     await shot(p, '09-academy-lernschritt');
@@ -334,7 +334,7 @@ try {
   });
 
   await step('Mitarbeiter: eigene Station oben, Aufgaben nach Station strukturiert', async () => {
-    await p.click('a.tab[href="#/learn"]');
+    await nav(p, '#/learn');
     await p.click('a.tab[href="#/shift"]');
     await p.click('button[data-shift=open]');
     await p.locator('.station-head', { hasText: 'Kasse & Theke' }).waitFor();
@@ -372,13 +372,13 @@ try {
   });
 
   await step('Mitarbeiter: Stufe und Stationen in „Lernen“', async () => {
-    await p.click('a.tab[href="#/learn"]');
+    await nav(p, '#/learn');
     await p.locator('.level-card').waitFor();
     await shot(p, '30-stufe-stationen');
   });
 
   await step('Timer: Haltezeit starten, Ablauf → nur Entsorgen', async () => {
-    await p.click('a.tab[href="#/timer"]');
+    await nav(p, '#/timer');
     await p.locator('.product', { hasText: 'Burger-Filet' }).locator('button[data-kind=hold]').click();
     await p.locator('.timer', { hasText: 'Burger-Filet' }).waitFor();
     await p.locator('.product', { hasText: 'DEMO Test-Timer' }).locator('button[data-kind=hold]').click();
@@ -463,7 +463,7 @@ try {
     for (const a of ['Persönliche Hygiene', 'HACCP', 'Fleischinventur', 'Reinigung']) await f.locator(`input[value="${a}"]`).check();
     await f.locator('button').click();
     await tr2.locator('.flash.ok', { hasText: 'Einweisung eingetragen' }).waitFor();
-    await p.click('a.tab[href="#/learn"]');
+    await nav(p, '#/learn');
     await p.click('a[href="#/handbook"]');
     await p.locator('details.chapter').first().click();
     await p.click('button[data-action=onboarding-confirm]');
@@ -492,7 +492,7 @@ try {
   });
 
   await step('Reinigungsplan: eigener Menüpunkt mit Status, Verantwortlichem, „nach Benutzung“', async () => {
-    await p.click('a.tab[href="#/cleaning"]');
+    await nav(p, '#/cleaning');
     await p.locator('.clean-list').first().waitFor();
     await p.locator('.event-grid button').first().click();
     await p.locator('.flash.ok').waitFor();
@@ -772,6 +772,52 @@ try {
     await nav(hp, '#/allergens');
     await hp.locator('.alg-chips').first().waitFor();
     await shotFull(hp, '74-allergene');
+  });
+
+
+  // --- Einfache Oberfläche: Aufgaben | Akademie ---
+  await step('Einfach: unten nur Aufgaben, Akademie, Mehr – Aufgaben täglich, wöchentlich, monatlich', async () => {
+    const e = await newPage();
+    await e.goto(D + '/');
+    await e.click('[data-persona=employee_halle]');
+    await e.locator('.period-tiles').waitFor();
+    const tabs = await e.locator('nav.tabs a.tab span').allInnerTexts();
+    assert.deepEqual(tabs, ['Aufgaben', 'Akademie', 'Mehr']);
+    await shotFull(e, '75-aufgaben-start');
+    await e.click('a.period-tile[href="#/tasks/weekly"]');
+    await e.locator('.segs.three .seg.on', { hasText: 'Wöchentlich' }).waitFor();
+    await e.locator('.task-list').first().waitFor();
+    await shotFull(e, '76-aufgaben-woche');
+    await e.click('a.seg[href="#/tasks/daily"]');
+    await e.locator('.list-head').first().waitFor();
+    await shotFull(e, '77-aufgaben-heute');
+    await e.click('nav.tabs a.tab[href="#/academy"]');
+    await e.locator('.academy-ok').waitFor();
+    await shotFull(e, '78-akademie-start');
+  });
+
+  await step('Neuer Mitarbeiter: zuerst die Akademie, Aufgaben erst nach Freigabe', async () => {
+    const mg = await newPage();
+    await mg.goto(D + '/');
+    await mg.click('[data-persona=manager_halle]');
+    await mg.locator('header.top').waitFor();
+    const code = await mg.evaluate(() => fetch('/api/staff', { method: 'POST', headers: { 'x-fh-request': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ branch: 1, username: 'neu.akademie.e2e', display_name: 'Neu Akademie (fiktiv)', role: 'employee' }) }).then((x) => x.json()).then((x) => x.invite_code));
+    const n = await newPage();
+    await n.goto(D + '/');
+    await n.locator('summary', { hasText: 'Einladungscode' }).click();
+    await n.fill('form[data-submit=redeem] input[name=code]', code);
+    await n.fill('form[data-submit=redeem] input[name=password]', 'mein-sicheres-pw-2');
+    await n.fill('form[data-submit=redeem] input[name=password2]', 'mein-sicheres-pw-2');
+    await n.click('form[data-submit=redeem] button');
+    await n.locator('header.top').waitFor();
+    await nav(n, '#/shift');
+    await n.locator('.lock-card', { hasText: 'Zuerst die Akademie' }).waitFor();
+    await shotFull(n, '79-gesperrt-zuerst-akademie');
+    await n.click('.lock-card a.primary');
+    await n.locator('.academy-first .path li').first().waitFor();
+    assert.ok(await n.locator('.academy-first .path li').count() >= 12);
+    await shotFull(n, '80-akademie-weg');
   });
 
   // --- Produktion: keine Demo, keine Umgehung ---

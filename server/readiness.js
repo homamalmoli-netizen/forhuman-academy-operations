@@ -9,6 +9,23 @@ import { certStatus } from './accounts.js';
 import { openTrainings } from './inventory.js';
 import { HANDBOOK_VERSION } from './handbook.js';
 
+// Akademie zuerst: Stufe 1 der Pflicht-Bereiche muss bestanden sein (Prüfung + praktische Freigabe), bevor die Leitung
+// für Arbeitsaufgaben freigeben kann. Einstellung je Filiale: '*' = alle aktiven Bereiche (Standard), '' = keine, sonst Codes.
+export function academyRequired(db, branchId) {
+  const v = db.prepare("SELECT value FROM branch_settings WHERE branch_id = ? AND key = 'academy_required'").get(branchId)?.value ?? '*';
+  const areas = db.prepare('SELECT id, code, title FROM train_areas WHERE active = 1 ORDER BY position').all();
+  if (v === '*') return areas;
+  const codes = v.split(',').filter(Boolean);
+  return areas.filter((a) => codes.includes(a.code));
+}
+export function academyStatus(db, userId, branchId) {
+  const mods = academyRequired(db, branchId).map((a) => ({ ...db.prepare('SELECT id FROM train_modules WHERE area_id = ? AND level = 1').get(a.id), code: a.code, title: JSON.parse(a.title) })).filter((m) => m.id);
+  const done = (m) => !!db.prepare('SELECT 1 FROM train_certificates WHERE user_id = ? AND module_id = ? AND branch_id = ?').get(userId, m.id, branchId);
+  const passed = (m) => !!db.prepare('SELECT 1 FROM train_attempts WHERE user_id = ? AND module_id = ? AND branch_id = ? AND passed = 1').get(userId, m.id, branchId);
+  const list = mods.map((m) => ({ id: m.id, code: m.code, title: m.title, state: done(m) ? 'certified' : passed(m) ? 'needs_practical' : 'open' }));
+  return { total: list.length, done: list.filter((m) => m.state === 'certified').length, modules: list };
+}
+
 // Hygiene-Check vor Schichtbeginn: betriebliche Standards (keine medizinischen Fragen, keine Diagnosen, kein Freitext).
 export const HYGIENE_ITEMS = ['clothes', 'shoes', 'hair', 'beard', 'nails', 'no_polish', 'jewelry', 'hands', 'wounds', 'no_ban', 'private_items', 'rules'];
 // „no_ban“ = keine bekannten Gründe für ein Tätigkeitsverbot. Ein „Nein“ darf die Leitung NICHT für Lebensmitteltätigkeit freigeben.
@@ -28,7 +45,10 @@ export function readiness(db, userId, branchId, today = berlinDate()) {
   const metro = certStatus(db, userId, branchId, 'metro_hygiene', today);
   const metroRecent = db.prepare("SELECT 1 FROM certificates WHERE user_id = ? AND type = 'metro_hygiene' AND status = 'approved' AND issued_on >= ?").get(userId, monthsBefore(today, 12));
   const rel = db.prepare('SELECT r.*, u.display_name released_name FROM work_releases r JOIN users u ON u.id = r.released_by WHERE r.user_id = ? AND r.branch_id = ? AND r.revoked_at IS NULL').get(userId, branchId);
+  const ac = academyStatus(db, userId, branchId);
   const items = [
+    { key: 'academy', label: `Akademie: Stufe 1 der Pflicht-Bereiche bestanden (Prüfung + Praxis) – ${ac.done} von ${ac.total}`, ok: ac.done === ac.total, blocking: true,
+      open: ac.modules.filter((m) => m.state !== 'certified').map((m) => m.title.de), academy: ac },
     { key: 'ifsg43', label: 'Belehrung nach §43 IfSG (Gesundheitsamt) – Nachweis bestätigt', ok: ifsg.state === 'approved', blocking: true, issued_on: ifsg.issued_on || null },
     { key: 'employer_instruction', label: 'Arbeitgeberbelehrung nach §43 Abs. 4 IfSG – bei Aufnahme, dann alle 2 Jahre', ok: employerOk, blocking: true, issued_on: employer?.issued_on || null },
     { key: 'onboarding', label: 'Einweisung und Mitarbeiter-Handbuch bestätigt', ok: !!onb?.employee_confirmed_at, blocking: true },
@@ -128,6 +148,13 @@ export function registerReadiness({ route, db, needUser, needBranch, HttpError, 
     const put = (k, v) => db.prepare('INSERT INTO branch_settings (branch_id, key, value) VALUES (?,?,?) ON CONFLICT (branch_id, key) DO UPDATE SET value = excluded.value').run(branchId, k, v);
     if (ctx.body.gate_release !== undefined) put('gate_release', ctx.body.gate_release ? '1' : '0');
     if (ctx.body.gate_hygiene !== undefined) put('gate_hygiene', ctx.body.gate_hygiene ? '1' : '0');
+    if (ctx.body.academy_required !== undefined) {
+      const v = ctx.body.academy_required;
+      const codes = db.prepare('SELECT code FROM train_areas').all().map((a) => a.code);
+      const list = v === '*' ? '*' : (Array.isArray(v) ? v : String(v).split(',')).map((c) => String(c).trim()).filter(Boolean);
+      if (list !== '*' && list.some((c) => !codes.includes(c))) throw bad('academy_required', 'Unbekannter Bereich');
+      put('academy_required', list === '*' ? '*' : list.join(','));
+    }
     if (ctx.body.retention_days !== undefined) {
       const d = Number(ctx.body.retention_days);
       if (!(d >= 1 && d <= 365)) throw bad('retention_days', '1–365 Tage');

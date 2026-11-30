@@ -19,6 +19,8 @@ describe('Einarbeitungs-Freigabe und Hygiene-Check (serverseitige Sperre)', () =
     assert.equal((await neu.post('/api/invite/redeem', { code: r.invite_code, password: 'eigenes-passwort-1' })).status, 200);
     // Pflichtkurse sind hier nicht Gegenstand des Tests
     srv.db.prepare('UPDATE courses SET required = 0').run();
+    // Akademie-Pflicht wird in einem eigenen Test geprüft
+    srv.db.prepare("INSERT INTO branch_settings (branch_id, key, value) VALUES (?, 'academy_required', '') ON CONFLICT (branch_id, key) DO UPDATE SET value = ''").run(HALLE);
   });
   after(() => srv.close());
 
