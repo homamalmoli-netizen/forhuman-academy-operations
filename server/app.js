@@ -8,7 +8,8 @@ import {
   loginAllowed, loginFailed, loginSucceeded, tokenHash,
 } from './auth.js';
 import { classifyCode } from '../shared/codes.js';
-import { seedTemplates, seedStations } from './seed.js';
+import { seedTemplates, seedCalendar, seedStations } from './seed.js';
+import { registerCleaningCalendar, cleaningInfo, ZONES } from './cleaning-calendar.js';
 import { registerStations, stationDashboard, stationAccess, myStationIds } from './stations.js';
 import { registerInventory, inventoryStatus, runReminders, openTrainings } from './inventory.js';
 import { registerDaily, dailyStatus } from './daily.js';
@@ -116,11 +117,12 @@ function taskView(db, row, lang, user) {
     sop_id: row.sop_id, required_course_id: row.required_course_id, qualified: q.ok && stationOk, course_ok: q.ok, station_ok: stationOk,
     completed_by: row.completed_by_name ?? null, completed_at: row.completed_at, measured_value: row.measured_value, note: row.note,
     photos: row.photos ? String(row.photos).split(',').map(Number) : [],
+    ...(row.category === 'cleaning' || row.zone || row.cleaning_product_id ? cleaningInfo(db, row.branch_id, row.zone, row.cleaning_product_id) : {}),
   };
 }
 
 const OCC_SELECT = `SELECT o.*, t.title, t.hint, t.icon, t.category, t.frequency, t.requires_photo, t.measure_unit, t.limit_min, t.limit_max,
-  t.sop_id, t.required_course_id, t.station_id, t.role, t.link, t.action, t.carry_over, t.fryer_id, t.cleaning_agent, s.name AS station_name,
+  t.sop_id, t.required_course_id, t.station_id, t.role, t.link, t.action, t.carry_over, t.fryer_id, t.cleaning_agent, t.zone, t.cleaning_product_id, s.name AS station_name,
   (SELECT display_name FROM users WHERE id = o.assigned_to) AS assigned_name, (SELECT display_name FROM users WHERE id = o.started_by) AS started_name, s.position AS station_pos, u.display_name AS completed_by_name,
   (SELECT group_concat(e.media_id) FROM task_evidence e WHERE e.occurrence_id = o.id) AS photos
   FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id LEFT JOIN users u ON u.id = o.completed_by
@@ -683,13 +685,17 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const interval = b.interval_days !== undefined ? (b.interval_days === '' || b.interval_days == null ? null : Number(b.interval_days)) : t.interval_days;
     if (interval != null && !(Number.isInteger(interval) && interval >= 1 && interval <= 365)) throw bad('interval_days', 'Intervall 1–365 Tage');
     const carry = b.carry_over !== undefined ? (b.carry_over ? 1 : 0) : t.carry_over;
+    const zone = b.zone !== undefined ? (b.zone === '' || b.zone == null ? null : String(b.zone)) : t.zone;
+    if (zone && !ZONES.includes(zone)) throw bad('zone');
+    const product = b.cleaning_product_id !== undefined ? (b.cleaning_product_id === '' || b.cleaning_product_id == null ? null : Number(b.cleaning_product_id)) : t.cleaning_product_id;
+    if (product && !db.prepare('SELECT 1 FROM cleaning_products WHERE id = ?').get(product)) throw bad('cleaning_product');
     const fields = { role, station_id: stationId, active: b.active != null ? (b.active ? 1 : 0) : t.active, requires_photo: b.requires_photo != null ? (b.requires_photo ? 1 : 0) : t.requires_photo,
       weekdays: b.weekdays != null ? String(b.weekdays).replace(/[^1-7]/g, '') || t.weekdays : t.weekdays,
       limit_min: b.limit_min !== undefined ? (b.limit_min === null || b.limit_min === '' ? null : Number(b.limit_min)) : t.limit_min,
       limit_max: b.limit_max !== undefined ? (b.limit_max === null || b.limit_max === '' ? null : Number(b.limit_max)) : t.limit_max,
       limit_source: b.limit_source !== undefined ? String(b.limit_source || '').slice(0, 200) || null : t.limit_source };
-    db.prepare('UPDATE task_templates SET cleaning_agent=?, interval_days=?, carry_over=?, role=?, station_id=?, active=?, requires_photo=?, weekdays=?, limit_min=?, limit_max=?, limit_source=? WHERE id = ?')
-      .run(agent, interval, interval ? 1 : carry, fields.role, fields.station_id, fields.active, fields.requires_photo, fields.weekdays, fields.limit_min, fields.limit_max, fields.limit_source, t.id);
+    db.prepare('UPDATE task_templates SET zone=?, cleaning_product_id=?, cleaning_agent=?, interval_days=?, carry_over=?, role=?, station_id=?, active=?, requires_photo=?, weekdays=?, limit_min=?, limit_max=?, limit_source=? WHERE id = ?')
+      .run(zone, product, agent, interval, interval ? 1 : carry, fields.role, fields.station_id, fields.active, fields.requires_photo, fields.weekdays, fields.limit_min, fields.limit_max, fields.limit_source, t.id);
     audit(db, { actor: u.id, branch: branchId, action: 'update', entity: 'template', id: t.id, payload: fields });
     return { ok: true };
   });
@@ -980,6 +986,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const id = Number(db.prepare('INSERT INTO branches (code, name) VALUES (?,?)').run(code, name.slice(0, 60)).lastInsertRowid);
     seedStations(db, id);
     seedTemplates(db, id);
+    seedCalendar(db, id);
     seedControls(db, id);
     audit(db, { actor: a.id, branch: id, action: 'create', entity: 'branch', id });
     return { id };
@@ -1065,6 +1072,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerStock({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, SEC_HEADERS });
   registerReadiness({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify });
   registerGuides({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound });
+  registerCleaningCalendar({ route, db, needUser, needBranch, bad });
   registerDrivers({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, mediaInBranch, can });
   route('PATCH', '/api/courses/:id', (ctx) => {
     const a = needAdmin(ctx);

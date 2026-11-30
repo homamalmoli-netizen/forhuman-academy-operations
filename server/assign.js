@@ -1,3 +1,4 @@
+import { cleaningInfo } from './cleaning-calendar.js';
 // Persönliche Aufgabenverteilung (ohne Zeiterfassung), Reinigungsplan-Ansicht, Nachreinigung, Wochenbericht.
 // Verteilung: nur an Personen, die für die Schicht eingeteilt/anwesend sind, die Rolle/Schulung/Station haben;
 // faire Verteilung nach aktueller Aufgabenlast; jede Aufgabe genau einer Person; nicht zuweisbar → Eskalation an die Leitung.
@@ -185,7 +186,7 @@ export function registerAssign({ route, db, needUser, needBranch, HttpError, bad
     needUser(ctx);
     const branchId = needBranch(ctx, ctx.query.get('branch'));
     const date = berlinDate();
-    const rows = db.prepare(`SELECT o.*, t.title, t.hint, t.icon, t.frequency, t.requires_photo, t.cleaning_agent, t.sop_id, t.carry_over,
+    const rows = db.prepare(`SELECT o.*, t.title, t.hint, t.icon, t.frequency, t.requires_photo, t.cleaning_agent, t.sop_id, t.carry_over, t.zone, t.cleaning_product_id,
         a.display_name AS assigned_name, c.display_name AS completed_name, s.display_name AS started_name
       FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id
       LEFT JOIN users a ON a.id = o.assigned_to LEFT JOIN users c ON c.id = o.completed_by LEFT JOIN users s ON s.id = o.started_by
@@ -198,7 +199,7 @@ export function registerAssign({ route, db, needUser, needBranch, HttpError, bad
       tasks: rows.map((o) => { const t = JSON.parse(o.title), h = JSON.parse(o.hint);
         return { id: o.id, shift: o.shift, work_date: o.work_date, frequency: o.frequency, icon: o.icon, title: t[L] || t.de, hint: h[L] || h.de, requires_photo: !!o.requires_photo,
           cleaning_agent: o.cleaning_agent, sop_id: o.sop_id, status: status(o), assigned: o.assigned_name, completed_by: o.completed_name, completed_at: o.completed_at,
-          started_by: o.started_name, started_at: o.started_at, note: o.note }; }),
+          started_by: o.started_name, started_at: o.started_at, note: o.note, ...cleaningInfo(db, branchId, o.zone, o.cleaning_product_id) }; }),
       event_areas: EVENT_AREAS.map((a) => ({ area: a, last: db.prepare('SELECT l.created_at, u.display_name AS by FROM cleaning_logs l JOIN users u ON u.id = l.created_by WHERE branch_id = ? AND area = ? ORDER BY l.id DESC LIMIT 1').get(branchId, a) || null })),
     };
   });

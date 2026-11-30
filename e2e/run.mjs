@@ -820,6 +820,35 @@ try {
     await shotFull(n, '80-akademie-weg');
   });
 
+
+  // --- Operationskalender Reinigung ---
+  await step('Reinigung: Leitung legt Farben der Utensilien fest, Aufgabe zeigt Zone und Mittel-Hinweis', async () => {
+    const mg = await newPage();
+    await mg.goto(D + '/');
+    await mg.click('[data-persona=manager_halle]');
+    await mg.locator('header.top').waitFor();
+    await nav(mg, '#/manage/templates');
+    await mg.locator('form[data-submit=zone-colors]').waitFor();
+    await mg.selectOption('form[data-submit=zone-colors] select[name=raw_poultry]', 'red');
+    await mg.selectOption('form[data-submit=zone-colors] select[name=food_contact]', 'blue');
+    await mg.selectOption('form[data-submit=zone-colors] select[name=general]', 'green');
+    await mg.selectOption('form[data-submit=zone-colors] select[name=wc]', 'yellow');
+    await mg.click('form[data-submit=zone-colors] button');
+    await mg.locator('.flash.ok').waitFor();
+    await shot(mg, '81-farben-utensilien');
+    const e = await newPage();
+    await e.goto(D + '/');
+    await e.click('[data-persona=employee_halle]');
+    await e.locator('.period-tiles').waitFor();
+    await nav(e, '#/tasks/daily');
+    await e.locator('a.task-row', { hasText: 'Arbeitsflächen vor Arbeitsbeginn' }).click();
+    await e.locator('.clean-box .zone-dot.c-blue').waitFor();
+    await shotFull(e, '82-reinigung-aufgabe-zone');
+    await nav(e, '#/cleaning');
+    await e.locator('.zone-dot').first().waitFor();
+    await shotFull(e, '83-reinigungsplan-zonen');
+  });
+
   // --- Produktion: keine Demo, keine Umgehung ---
   const pr = await newPage();
   await step('Produktion: nur Anmeldung, keine Demo-Buttons, keine Standardkonten', async () => {

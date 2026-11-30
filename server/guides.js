@@ -71,6 +71,12 @@ export function registerGuides({ route, db, needUser, needBranch, needAdmin, Htt
     for (const f of FIELDS) v[f] = ctx.body[f] === undefined ? p[f] : (String(ctx.body[f]).trim().slice(0, f === 'application' || f === 'material_notes' ? 600 : 200) || null);
     for (const f of ['product_url', 'sds_url']) if (v[f] && !/^https:\/\/\S+$/.test(v[f])) throw bad(f, 'Nur https-Links');
     if (!v.name) throw bad('name');
+    let img = p.image_media_id;
+    if (ctx.body.image_media_id !== undefined) {
+      img = ctx.body.image_media_id === null || ctx.body.image_media_id === '' ? null : Number(ctx.body.image_media_id);
+      if (img && !db.prepare("SELECT 1 FROM media WHERE id = ? AND purpose = 'sop' AND purged_at IS NULL").get(img)) throw bad('media', 'Produktfoto ungültig');
+      db.prepare('UPDATE cleaning_products SET image_media_id = ? WHERE id = ?').run(img, p.id);
+    }
     db.prepare(`UPDATE cleaning_products SET ${FIELDS.map((f) => `${f} = ?`).join(', ')}, status = 'draft', approved_by = NULL, approved_at = NULL WHERE id = ?`).run(...FIELDS.map((f) => v[f]), p.id);
     audit(db, { actor: a.id, action: 'cleaning_product_edit', entity: 'cleaning_product', id: p.id });
     return { ok: true };

@@ -420,6 +420,25 @@ const T = {
   ready_employer_instruction: ['Belehrung durch die Leitung', 'Instruction by the manager', 'تعليمات من المدير', 'Yönetici bilgilendirmesi'],
   ready_onboarding: ['Einweisung und Handbuch bestätigen', 'Confirm induction and handbook', 'تأكيد التعريف والدليل', 'Tanıtım ve el kitabını onayla'],
   ready_trainings: ['Pflichtkurse abschließen', 'Finish required courses', 'إنهاء الدورات الإلزامية', 'Zorunlu kursları bitir'],
+  // --- Operationskalender Reinigung ---
+  utensils: ['Utensilien', 'Utensils', 'الأدوات', 'Araçlar'],
+  zone_raw_poultry: ['Rohgeflügel', 'Raw poultry', 'الدجاج النيء', 'Çiğ tavuk'],
+  zone_food_contact: ['Lebensmittelkontakt', 'Food contact', 'ملامسة الطعام', 'Gıda teması'],
+  zone_general: ['Allgemeine Flächen', 'General surfaces', 'الأسطح العامة', 'Genel yüzeyler'],
+  zone_wc: ['WC', 'Toilet', 'الحمام', 'WC'],
+  color_unset: ['Farbe noch nicht festgelegt – Leitung fragen', 'Colour not set yet – ask the manager', 'اللون غير محدد بعد – اسأل المدير', 'Renk henüz belirlenmedi – yöneticiye sor'],
+  color_red: ['Rot', 'Red', 'أحمر', 'Kırmızı'],
+  color_green: ['Grün', 'Green', 'أخضر', 'Yeşil'],
+  color_blue: ['Blau', 'Blue', 'أزرق', 'Mavi'],
+  color_yellow: ['Gelb', 'Yellow', 'أصفر', 'Sarı'],
+  color_white: ['Weiß', 'White', 'أبيض', 'Beyaz'],
+  color_black: ['Schwarz', 'Black', 'أسود', 'Siyah'],
+  color_purple: ['Lila', 'Purple', 'بنفسجي', 'Mor'],
+  color_orange: ['Orange', 'Orange', 'برتقالي', 'Turuncu'],
+  color_grey: ['Grau', 'Grey', 'رمادي', 'Gri'],
+  color_brown: ['Braun', 'Brown', 'بني', 'Kahverengi'],
+  cp_application: ['Anwendung', 'Application', 'طريقة الاستخدام', 'Uygulama'],
+  cp_not_approved: ['Mittel noch nicht freigegeben – Dosierung bei der Leitung erfragen, nicht schätzen.', 'Product not approved yet – ask the manager for dosage, do not guess.', 'المادة غير معتمدة بعد – اسأل المدير عن الجرعة ولا تخمّن.', 'Ürün henüz onaylı değil – dozajı yöneticiye sor, tahmin etme.'],
 };
 
 const IDX = { de: 0, en: 1, ar: 2, tr: 3 };
