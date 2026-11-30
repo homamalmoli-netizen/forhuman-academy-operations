@@ -286,6 +286,37 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   });
 
   // --- Mitarbeiter: Schicht ---------------------------------------------------
+  // Einfache Übersicht für Mitarbeiter: Täglich (heute), Wöchentlich (diese Woche), Monatlich (dieser Monat).
+  route('GET', '/api/tasks/overview', (ctx) => {
+    const u = needUser(ctx);
+    const branchId = needBranch(ctx, ctx.query.get('branch'));
+    const L = ctx.query.get('lang') || 'de';
+    const today = berlinDate();
+    const gate = workGate(db, u.id, branchId, null, today);
+    if (!gate.ok) return { locked: true, gate };
+    generateTasks(db, branchId, today);
+    const lead = can(u, branchId, 'shift_lead', 'manager', 'admin');
+    const title = (t) => { const x = j(t.title); return x[L] || x.de || ''; };
+    const row = (t, o, date) => ({ id: o?.id || null, template_id: t.id, title: title(t), icon: t.icon, shift: t.shift, date,
+      status: o ? o.status : date < today ? 'missed' : 'upcoming', done_by: o?.done_by || null, done_at: o?.completed_at || null, mine: !o?.assigned_to || o.assigned_to === u.id });
+    const tpls = db.prepare(`SELECT * FROM task_templates WHERE branch_id = ? AND active = 1 ${lead ? '' : "AND role = 'all'"} ORDER BY shift, position`).all(branchId);
+    const occ = db.prepare(`SELECT o.*, cu.display_name done_by FROM task_occurrences o LEFT JOIN users cu ON cu.id = o.completed_by
+      WHERE o.template_id = ? AND o.work_date = ?`);
+    const dow = isoWeekday(today);
+    const monday = addDays(today, 1 - dow);
+    const shiftOrder = { open: 0, run: 1, close: 2 };
+    const daily = tpls.filter((t) => t.frequency === 'daily').flatMap((t) => { const o = occ.get(t.id, today); return o ? [row(t, o, today)] : []; })
+      .sort((a, b) => shiftOrder[a.shift] - shiftOrder[b.shift]);
+    const weekly = tpls.filter((t) => t.frequency === 'weekly' && !t.interval_days && !t.fryer_id).flatMap((t) =>
+      [...t.weekdays].map(Number).filter((d) => d >= 1 && d <= 7).map((d) => { const date = addDays(monday, d - 1); return row(t, occ.get(t.id, date), date); }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const ym = today.slice(0, 8);
+    const monthly = tpls.filter((t) => t.frequency === 'monthly' && t.month_day).map((t) => { const date = ym + String(t.month_day).padStart(2, '0'); return row(t, occ.get(t.id, date), date); })
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const open = (arr) => arr.filter((x) => ['open', 'rework', 'missed'].includes(x.status) && x.date <= today).length;
+    return { today, daily, weekly, monthly, open: { daily: open(daily), weekly: open(weekly), monthly: open(monthly) } };
+  });
+
   route('GET', '/api/shift/next', (ctx) => {
     const u = needUser(ctx);
     const branchId = needBranch(ctx, ctx.query.get('branch'));

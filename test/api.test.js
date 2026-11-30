@@ -19,6 +19,12 @@ describe('Demo-Instanz (fiktive Daten)', () => {
         const r0 = await c.post('/api/daily', { branch, shift: d.shift, submit: true, lines: d.items.map((i) => ({ item_id: i.item_id, counted: 5 })) });
         assert.equal(r0.status, 200, JSON.stringify(r0.data));
       }
+      if (n.link === 'inventory') {
+        // Wöchentliche Inventur (am eingestellten Wochentag fällig): alle Artikel zählen und abschließen
+        const inv = (await c.get(`/api/inventory?branch=${branch}`)).data;
+        await c.req('PUT', '/api/inventory/lines', { branch, lines: inv.items.map((i) => ({ item_id: i.item_id, counted: i.expected })) });
+        assert.equal((await c.post('/api/inventory/submit', { branch })).status, 200);
+      }
       if (n.link === 'pest_check') {
         const pd = (await c.get(`/api/pest?branch=${branch}`)).data;
         assert.equal((await c.post('/api/pest', { branch, areas: pd.areas.map((a) => ({ area: a, finding: false, done: true })) })).status, 200);

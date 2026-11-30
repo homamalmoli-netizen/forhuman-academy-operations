@@ -1,6 +1,6 @@
 # End-to-End-Ergebnis
 
-Ausgeführt: 2026-11-27T05:18:07.746Z · Chrome · Handy-Ansicht 390×844
+Ausgeführt: 2026-11-30T10:16:46.526Z · Chrome · Handy-Ansicht 390×844
 
 - ✅ Startseite: Sprache wählen und Demo ohne Login
 - ✅ Öffnung: eine Aufgabe pro Bildschirm, Erledigt
@@ -58,7 +58,9 @@ Ausgeführt: 2026-11-27T05:18:07.746Z · Chrome · Handy-Ansicht 390×844
 - ✅ Fahrer: Sicherheitsmangel sperrt das Fahrzeug
 - ✅ Leitung: Fahrer & Fahrzeuge – Kontrollen, Sperre aufheben, Führerscheinkontrolle
 - ✅ Hilfe direkt bei der Aufgabe: Deutsch und Arabisch nebeneinander
+- ✅ Einfach: unten nur Aufgaben, Akademie, Mehr – Aufgaben täglich, wöchentlich, monatlich
+- ✅ Neuer Mitarbeiter: zuerst die Akademie, Aufgaben erst nach Freigabe
 - ✅ Produktion: nur Anmeldung, keine Demo-Buttons, keine Standardkonten
 - ✅ Offline: keine falsche Erfolgsmeldung
 
-**58 von 58 bestanden.** Screenshots: `docs/screenshots/`
+**60 von 60 bestanden.** Screenshots: `docs/screenshots/`

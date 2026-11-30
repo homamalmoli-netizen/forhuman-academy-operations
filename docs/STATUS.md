@@ -146,3 +146,10 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Zwei neue Bereiche mit je 3 Stufen (48 Fragen, DE/EN/AR). Quellen: DGUV Vorschrift 1 § 26, BGN ASI 0.90 und 9.30, BGN-Unterweisung Brandschutz, ASR A2.3, LMIV Anhang II. Keine erfundenen Zahlen.
 - Allergene der Marinaden als Auswahl der 14 Hauptallergene (LMIV Anhang II) in der Rezeptur; Mitarbeiter sehen sie unter „Mehr → Allergene“ (ohne Mengen).
 - Offen: vollständige Allergenliste aller Produkte, Standorte von Verbandkasten/Löschern/Sammelstelle, Ersthelfer je Schicht.
+
+## Einfache Oberfläche: Aufgaben | Akademie (30.11.)
+- Unten nur noch drei Knöpfe: **Aufgaben**, **Akademie**, **Mehr** (Leitung zusätzlich „Leitung“). Reinigung, Timer, Kontrolllisten, Fahrzeug und Problem melden sind Knöpfe auf der Aufgaben-Seite.
+- **Aufgaben:** oben die nächste Aufgabe groß, darunter drei Kacheln **Täglich / Wöchentlich / Monatlich** mit Anzahl offen. Die Listen zeigen je Tag (Woche/Monat) bzw. je Schicht (heute), was erledigt ist (mit Name), offen, verpasst oder noch kommt. Schichtführer-Aufgaben sehen nur Schichtführer und Leitung.
+- **Akademie:** alles zum Lernen an einem Ort (Schulungsbereiche, Schulungen, Handbuch, „Wie mache ich das?“, Allergene, Reinigungsmittel, Willkommen & Nachweise).
+- **Akademie zuerst:** Neue Mitarbeiter sehen statt Aufgaben „Zuerst die Akademie“ mit ihrem Weg. Pflicht ist Stufe 1 der Pflicht-Bereiche (Prüfung + praktische Freigabe), dazu die bisherigen Punkte (§43, Belehrung, Einweisung, Pflichtkurse). Erst dann kann die Leitung freigeben.
+- Standard: Stufe 1 **aller** Bereiche ist Pflicht. Die Leitung kann die Pflicht-Bereiche je Filiale einschränken (Einstellung `academy_required`). Bereits freigegebene Mitarbeiter bleiben freigegeben.

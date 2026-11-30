@@ -401,6 +401,25 @@ const T = {
   alg_sulphites: ['Schwefeldioxid und Sulfite', 'Sulphur dioxide and sulphites', 'ثاني أكسيد الكبريت والكبريتيت', 'Kükürt dioksit ve sülfitler'],
   alg_lupin: ['Lupinen', 'Lupin', 'الترمس', 'Acı bakla'],
   alg_molluscs: ['Weichtiere', 'Molluscs', 'الرخويات', 'Yumuşakçalar'],
+  // --- Einfache Oberfläche: Aufgaben | Akademie ---
+  tab_academy: ['Akademie', 'Academy', 'الأكاديمية', 'Akademi'],
+  today: ['heute', 'today', 'اليوم', 'bugün'],
+  open_short: ['offen', 'open', 'مفتوحة', 'açık'],
+  all_ok_short: ['alles erledigt', 'all done', 'كل شيء منجز', 'hepsi tamam'],
+  no_tasks_period: ['Hier gibt es keine Aufgaben.', 'There are no tasks here.', 'لا توجد مهام هنا.', 'Burada görev yok.'],
+  status_missed: ['verpasst', 'missed', 'فائتة', 'kaçırıldı'],
+  status_upcoming: ['kommt noch', 'coming up', 'قادمة', 'yaklaşıyor'],
+  status_skipped: ['übersprungen', 'skipped', 'تم تخطيها', 'atlandı'],
+  academy_first: ['Zuerst die Akademie', 'Academy first', 'الأكاديمية أولًا', 'Önce akademi'],
+  academy_first_text: ['Mach diese Schritte der Reihe nach. Danach gibt dich die Leitung für die Aufgaben frei.', 'Do these steps one by one. Then the manager releases you for tasks.', 'قم بهذه الخطوات بالترتيب. بعدها يسمح لك المدير بالمهام.', 'Bu adımları sırayla yap. Sonra yönetici seni görevler için onaylar.'],
+  academy_locked_text: ['Aufgaben gibt es erst, wenn du die Akademie geschafft hast und die Leitung dich freigegeben hat.', 'You get tasks once you have finished the academy and the manager has released you.', 'تحصل على المهام بعد إنهاء الأكاديمية وموافقة المدير.', 'Akademiyi bitirip yönetici onayladıktan sonra görev alırsın.'],
+  academy_released: ['Du bist freigegeben.', 'You are released.', 'تمت الموافقة عليك.', 'Onaylandın.'],
+  go_tasks: ['Zu den Aufgaben', 'Go to tasks', 'إلى المهام', 'Görevlere git'],
+  go_academy: ['Zur Akademie', 'Go to academy', 'إلى الأكاديمية', 'Akademiye git'],
+  ready_ifsg43: ['Gesundheitsamt-Belehrung (§43) hochladen', 'Upload health office instruction (§43)', 'رفع شهادة دائرة الصحة (§43)', 'Sağlık dairesi belgesini (§43) yükle'],
+  ready_employer_instruction: ['Belehrung durch die Leitung', 'Instruction by the manager', 'تعليمات من المدير', 'Yönetici bilgilendirmesi'],
+  ready_onboarding: ['Einweisung und Handbuch bestätigen', 'Confirm induction and handbook', 'تأكيد التعريف والدليل', 'Tanıtım ve el kitabını onayla'],
+  ready_trainings: ['Pflichtkurse abschließen', 'Finish required courses', 'إنهاء الدورات الإلزامية', 'Zorunlu kursları bitir'],
 };
 
 const IDX = { de: 0, en: 1, ar: 2, tr: 3 };

@@ -76,9 +76,13 @@ function shell(content, { tabs = true } = {}) {
   const dr = S.drafts.pending + S.drafts.rejected;
   const sync = S.me && dr ? `<a class="sync-banner ${S.drafts.rejected ? 'bad' : ''}" href="#/drafts" role="status">${icon('cloud')} ${esc(tr('drafts_unsent'))}: ${dr}${S.drafts.rejected ? ` · ${esc(tr('drafts_rejected'))}: ${S.drafts.rejected}` : ''}</a>` : '';
   const r = location.hash;
-  const tab = (href, ic, label) => `<a href="${href}" class="tab ${r.startsWith(href) ? 'on' : ''}">${icon(ic)}<span>${esc(label)}</span></a>`;
+  // Zwei Bereiche in einer App: Aufgaben und Akademie (dazu „Mehr“ und für Leitung „Leitung“)
+  const ACADEMY_ROUTES = ['#/academy', '#/train', '#/texam', '#/learn', '#/exam', '#/help', '#/handbook', '#/welcome', '#/allergens', '#/chem', '#/sop'];
+  const TASK_ROUTES = ['#/shift', '#/tasks', '#/task', '#/cleaning', '#/timer', '#/control', '#/drive', '#/taskhelp', '#/problem', '#/pest', '#/drafts'];
+  const active = (href) => (href === '#/academy' ? ACADEMY_ROUTES : href === '#/shift' ? TASK_ROUTES : [href]).some((x) => r.startsWith(x)) || (href === '#/shift' && (r === '' || r === '#/'));
+  const tab = (href, ic, label) => `<a href="${href}" class="tab ${active(href) ? 'on' : ''}">${icon(ic)}<span>${esc(label)}</span></a>`;
   const nav = tabs && S.me ? `<nav class="tabs" aria-label="Navigation">
-      ${tab('#/shift', 'list', tr('tab_tasks'))}${tab('#/cleaning', 'spray', tr('tab_cleaning'))}${tab('#/timer', 'history', tr('tab_timer'))}${tab('#/learn', 'school', tr('tab_learn'))}${tab('#/more', 'dash', tr('tab_more'))}
+      ${tab('#/shift', 'list', tr('tab_tasks'))}${tab('#/academy', 'school', tr('tab_academy'))}${tab('#/more', 'dash', tr('tab_more'))}
       ${isManager() || isTrainer() || isShiftLead() ? tab('#/manage', 'settings', tr('tab_manage')) : ''}</nav>` : '';
   const branchName = S.me?.branches.find((b) => b.id === S.branch)?.name;
   const head = S.me ? `<header class="top">
@@ -208,18 +212,73 @@ async function viewShift() {
       ${ctl.reminders.map((m) => `<p class="reminder">${icon('warn')} ${esc(m.message)} <button class="small" data-action="note-read" data-id="${m.id}">${esc(tr('dismiss'))}</button></p>`).join('')}
       ${ctlOpen.map((r) => `<a class="ctl-row ${r.state}" href="#/control/${r.id}">${icon(r.marinated ? 'prep' : 'box')} <b>${esc(r.list)}</b>
         <span>${esc(tr('control_due'))} ${esc(r.due_time)}</span><span class="badge ${r.state === 'overdue' || r.state === 'rework' ? 'change' : 'warn'}">${esc(tr('ctl_' + r.state))}</span></a>`).join('')}</section>` : '';
-  render(__seq, `<div class="segs">${shiftBtns}</div>${presence}${controls}${progress}${trainings}${body}${blocked}`);
+  const [ov, drv] = await Promise.all([get(`/api/tasks/overview?${qs({ branch: S.branch, lang: S.lang })}`).catch(() => null), get(`/api/drivers/me?branch=${S.branch}`).catch(() => ({ driver: false }))]);
+  const periods = ov && !ov.locked ? `<div class="period-tiles">${['daily', 'weekly', 'monthly'].map((p) => `<a class="period-tile ${ov.open[p] ? 'has-open' : 'all-ok'}" href="#/tasks/${p}">
+      <b>${esc(tr(p))}</b><span>${ov.open[p] ? `${ov.open[p]} ${esc(tr('open_short'))}` : `${icon('check')} ${esc(tr('all_ok_short'))}`}</span></a>`).join('')}</div>` : '';
+  const tool = (href, ic, label) => `<a class="tool-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
+  const tools = `<div class="tool-row">${tool('#/cleaning', 'spray', tr('tab_cleaning'))}${tool('#/controls', 'box', tr('control_lists'))}${tool('#/timer', 'history', tr('tab_timer'))}${drv.driver ? tool('#/drive', 'car', tr('drive_title')) : ''}${tool('#/problem/', 'warn', tr('btn_problem'))}</div>`;
+  render(__seq, `<div class="segs">${shiftBtns}</div>${body}${periods}${controls}${tools}${presence}${trainings}${progress}${blocked}`);
+}
+
+// --- Aufgaben-Liste: Täglich / Wöchentlich / Monatlich ----------------------------------------
+const WEEKDAY = (date) => new Date(date + 'T12:00:00Z').toLocaleDateString(S.lang === 'ar' ? 'ar' : S.lang === 'tr' ? 'tr-TR' : S.lang === 'en' ? 'en-GB' : 'de-DE', { weekday: 'long', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
+async function viewTaskList(period) {
+  const __seq = renderSeq;
+  if (!['daily', 'weekly', 'monthly'].includes(period)) period = 'daily';
+  let d;
+  try { d = await get(`/api/tasks/overview?${qs({ branch: S.branch, lang: S.lang })}`); } catch (e) { return render(__seq, errorBox(e)); }
+  if (d.locked) return render(__seq, await lockedCard(d.gate));
+  const list = d[period];
+  const BADGE = { done: 'ok', open: 'warn', rework: 'change', problem: 'change', missed: 'change', upcoming: '', skipped: '' };
+  const row = (t) => {
+    const canDo = t.id && ['open', 'rework'].includes(t.status) && t.date <= d.today;
+    const inner = `${icon(t.status === 'done' ? 'check' : t.icon, 'big')}<div><b>${esc(t.title)}</b>
+      <small>${esc(tr('shift_' + t.shift))}${t.done_by ? ` · ${icon('check')} ${esc(t.done_by)} ${fmtTime(t.done_at)}` : ''}</small></div>
+      <span class="badge ${BADGE[t.status] ?? ''}">${esc(tr('status_' + t.status))}</span>`;
+    return canDo ? `<li><a class="task-row st-${t.status}" href="#/task/${t.id}">${inner}</a></li>` : `<li><div class="task-row st-${t.status}">${inner}</div></li>`;
+  };
+  const groups = period === 'daily'
+    ? ['open', 'run', 'close'].map((sh) => [tr('shift_' + sh), list.filter((t) => t.shift === sh)])
+    : [...new Set(list.map((t) => t.date))].map((dt) => [`${WEEKDAY(dt)}${dt === d.today ? ` · ${tr('today')}` : ''}`, list.filter((t) => t.date === dt)]);
+  const segs = ['daily', 'weekly', 'monthly'].map((p) => `<a class="seg ${p === period ? 'on' : ''}" href="#/tasks/${p}"><span>${esc(tr(p))}</span>${d.open[p] ? ` <b class="count">${d.open[p]}</b>` : ''}</a>`).join('');
+  render(__seq, `<a class="back-link" href="#/shift">${icon('back')} ${esc(tr('tab_tasks'))}</a>
+    <div class="segs three">${segs}</div>
+    ${list.length ? groups.filter(([, arr]) => arr.length).map(([h, arr]) => `<h2 class="list-head">${esc(h)}</h2><ul class="plain task-list">${arr.map(row).join('')}</ul>`).join('')
+      : `<section class="card center">${icon('check', 'huge ok')}<p>${esc(tr('no_tasks_period'))}</p></section>`}`);
+}
+
+// --- Akademie: alles zum Lernen an einem Ort ----------------------------------------------------
+async function viewAcademy() {
+  const __seq = renderSeq;
+  let r;
+  try { r = await get(`/api/readiness/me?branch=${S.branch}`); } catch (e) { return render(__seq, errorBox(e)); }
+  const lead = isManager() || isTrainer() || isShiftLead();
+  const ac = r.items.find((i) => i.key === 'academy')?.academy || { total: 0, done: 0, modules: [] };
+  const LINK = { ifsg43: '#/welcome', employer_instruction: '#/welcome', onboarding: '#/handbook', trainings: '#/learn' };
+  const ST = { certified: ['ok', tr('st_certified')], needs_practical: ['warn', tr('st_needs_practical')], open: ['', tr('st_open')] };
+  const todo = r.items.filter((i) => i.blocking && !i.ok && i.key !== 'academy');
+  const first = !r.released && !lead ? `<section class="card academy-first">
+      <h1>${icon('school')} ${esc(tr('academy_first'))}</h1><p>${esc(tr('academy_first_text'))}</p>
+      <div class="progress"><span>${ac.done} ${esc(tr('of'))} ${ac.total}</span><progress max="${ac.total || 1}" value="${ac.done}"></progress></div>
+      <ol class="path">${ac.modules.map((m) => `<li class="${m.state}"><a href="#/train/${m.id}">${icon(m.state === 'certified' ? 'check' : 'school')}<span>${esc(m.title[S.lang] || m.title.de)}</span><span class="badge ${ST[m.state][0]}">${esc(ST[m.state][1])}</span></a></li>`).join('')}
+        ${todo.map((i) => `<li class="open"><a href="${LINK[i.key] || '#/welcome'}">${icon('warn')}<span>${esc(tr('ready_' + i.key))}</span><span class="badge">${esc(tr('st_open'))}</span></a></li>`).join('')}</ol>
+      ${r.ready ? `<p class="banner">${esc(tr('wait_release'))}</p>` : ''}</section>`
+    : `<section class="card academy-ok">${icon('check', 'big ok')} <b>${esc(tr('academy_released'))}</b><a class="secondary" href="#/shift">${esc(tr('go_tasks'))}</a></section>`;
+  const tile = (href, ic, label) => `<a class="big-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
+  render(__seq, `<h1 class="page-title">${icon('school')} ${esc(tr('tab_academy'))}</h1>${first}
+    <div class="persona-grid more-grid">${tile('#/train', 'school', tr('train_areas'))}${tile('#/learn', 'star', tr('courses'))}${tile('#/handbook', 'book', tr('handbook'))}
+      ${tile('#/help', 'help', tr('help_title'))}${tile('#/allergens', 'book', tr('allergens_title'))}${tile('#/chem', 'spray', tr('cleaning_agents'))}${tile('#/welcome', 'user', tr('welcome'))}</div>`);
 }
 
 // --- Sperre: Einarbeitung / Hygiene-Check ---------------------------------------------------
 async function lockedCard(gate) {
   if (gate.reason === 'not_released') {
     const r = await get(`/api/readiness/me?branch=${S.branch}`);
-    const link = { ifsg43: '#/welcome', employer_instruction: '#/welcome', onboarding: '#/handbook', trainings: '#/learn', annual_hygiene: '#/welcome' };
-    return `<section class="card lock-card"><h1>${icon('lock')} ${esc(tr('locked_title'))}</h1><p>${esc(tr('locked_intro'))}</p>
-      <ul class="plain">${r.items.map((i) => `<li class="ready-item ${i.ok ? 'ok' : ''}">${icon(i.ok ? 'check' : 'warn')} <a href="${link[i.key]}">${esc(i.label)}</a>
-        ${i.open?.length ? `<br><small>${i.open.map(esc).join(', ')}</small>` : ''}${!i.blocking && !i.ok ? ' <small>(Hinweis)</small>' : ''}</li>`).join('')}</ul>
-      ${r.ready ? `<p class="banner">${esc(tr('wait_release'))}</p>` : ''}</section>`;
+    const ac = r.items.find((i) => i.key === 'academy')?.academy;
+    return `<section class="card lock-card center"><h1>${icon('school')} ${esc(tr('academy_first'))}</h1><p>${esc(tr('academy_locked_text'))}</p>
+      ${ac ? `<div class="progress"><span>${ac.done} ${esc(tr('of'))} ${ac.total}</span><progress max="${ac.total || 1}" value="${ac.done}"></progress></div>` : ''}
+      ${r.ready ? `<p class="banner">${esc(tr('wait_release'))}</p>` : ''}
+      <a class="primary block big" href="#/academy">${icon('school')} ${esc(tr('go_academy'))}</a></section>`;
   }
   if (gate.reason === 'hygiene_check_required') {
     const items = ['clothes', 'shoes', 'hair', 'beard', 'nails', 'no_polish', 'jewelry', 'hands', 'wounds', 'no_ban', 'private_items', 'rules'];
@@ -889,8 +948,8 @@ function viewMore() {
   const b = (href, ic, label) => `<a class="big-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
   render(__seq, `<h1 class="page-title">${icon('dash')} ${esc(tr('tab_more'))}</h1><div class="persona-grid more-grid">
     ${b('#/goods', 'scan', tr('tab_goods'))}${b('#/daily/early', 'sun', tr('daily_inventory') + ' ' + tr('early_shift'))}${b('#/daily/late', 'moon', tr('daily_inventory') + ' ' + tr('late_shift'))}
-    ${b('#/inventory', 'box', tr('inventory'))}${b('#/oil', 'oil', tr('tab_oil'))}${b('#/marinade', 'prep', tr('marinade'))}${b('#/pest', 'bug', tr('pest_check'))}${b('#/handbook', 'book', tr('handbook'))}
-    ${b('#/controls', 'box', tr('control_lists'))}${b('#/chem', 'spray', tr('cleaning_agents'))}${b('#/help', 'book', tr('help_title'))}${b('#/train', 'school', tr('train_areas'))}${b('#/problem/', 'warn', tr('btn_problem'))}${b('#/drive', 'car', tr('drive_title'))}${b('#/allergens', 'book', tr('allergens_title'))}${b('#/drafts', 'cloud', tr('drafts_title'))}</div>`);
+    ${b('#/inventory', 'box', tr('inventory'))}${b('#/oil', 'oil', tr('tab_oil'))}${b('#/marinade', 'prep', tr('marinade'))}${b('#/pest', 'bug', tr('pest_check'))}
+    ${b('#/controls', 'box', tr('control_lists'))}${b('#/problem/', 'warn', tr('btn_problem'))}${b('#/drive', 'car', tr('drive_title'))}${b('#/drafts', 'cloud', tr('drafts_title'))}</div>`);
 }
 
 // --- Reinigungsplan ------------------------------------------------------------------------
@@ -1565,6 +1624,8 @@ async function route() {
   if (!S.me.branches.some((x) => x.id === S.branch)) { S.branch = S.me.branches[0]?.id; localStorage.setItem('fh_branch', S.branch); }
   if (!S.branch) return shell('<section class="card">Keiner Filiale zugeordnet. Bitte Betreiber kontaktieren.</section>', { tabs: false });
   switch (a) {
+    case 'academy': return viewAcademy();
+    case 'tasks': return viewTaskList(b);
     case 'learn': return b ? viewCourse(b) : viewLearn();
     case 'exam': return viewExam(b);
     case 'timer': return viewTimer();
