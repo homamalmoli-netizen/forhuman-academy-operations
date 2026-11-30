@@ -149,16 +149,30 @@ function viewStart() {
 }
 
 // --- Mitarbeiter: eine Aufgabe pro Bildschirm -----------------------------------------
+// Farbzone der Utensilien und freigegebenes Reinigungsmittel (nur freigegebene Angaben aus Etikett/Sicherheitsdatenblatt)
+function cleaningBox(n) {
+  if (!n.zone && !n.product) return '';
+  const zone = n.zone ? `<p class="zone-line"><span class="zone-dot ${n.zone_color ? 'c-' + n.zone_color : 'c-none'}"></span>${esc(tr('utensils'))}: <b>${esc(n.zone_color ? tr('color_' + n.zone_color) : tr('color_unset'))}</b> · ${esc(tr('zone_' + n.zone))}</p>` : '';
+  const p = n.product;
+  const prod = p ? `<div class="product-box">${p.image_media_id ? `<img src="/api/media/${p.image_media_id}" alt="" class="product-img">` : ''}<div>
+      <b>${icon('spray')} ${esc(p.name)}</b>
+      ${p.approved ? `<dl class="facts"><dt>${esc(tr('cp_application'))}</dt><dd>${esc(p.application)}</dd><dt>${esc(tr('dosage'))}</dt><dd>${esc(p.dosage)}</dd>
+        <dt>${esc(tr('contact_time'))}</dt><dd>${esc(p.contact_time)}</dd><dt>${esc(tr('ppe'))}</dt><dd>${esc(p.ppe)}</dd></dl>
+        <a href="${esc(p.sds_url)}" target="_blank" rel="noopener">${esc(tr('sds'))}</a>` : `<p class="bad-text">${icon('warn')} ${esc(tr('cp_not_approved'))}</p>`}</div></div>` : '';
+  return `<section class="clean-box">${zone}${prod}</section>`;
+}
+
 function taskCard(n) {
   const sayText = `${n.title}. ${n.hint || ''}`;
   return `<article class="task-card ${n.status === 'rework' ? 'rework' : ''}" data-task="${n.id}">
         ${n.status === 'rework' ? `<div class="tag warn">${icon('history')} ${esc(tr('rework'))}</div>` : `<div class="tag">${esc(tr('next_task'))}</div>`}
         <div class="station-tag">${n.station ? esc(n.station) : esc(tr('general'))}</div>
         ${n.overdue ? `<div class="tag warn">${icon('warn')} ${esc(tr('overdue'))} · ${esc(new Date(n.work_date).toLocaleDateString('de-DE'))}</div>` : ''}
-        ${n.cleaning_agent ? `<p class="note">${esc(tr('cleaning_agent'))}: <b>${esc(n.cleaning_agent)}</b></p>` : ''}
+        ${n.cleaning_agent && !n.product ? `<p class="note">${esc(tr('cleaning_agent'))}: <b>${esc(n.cleaning_agent)}</b></p>` : ''}
         <div class="task-icon">${icon(n.icon, 'huge')}</div>
         <h1 class="task-title">${esc(n.title)}</h1>
         ${n.hint ? `<p class="task-hint">${esc(n.hint)}</p>` : ''}
+        ${cleaningBox(n)}
         ${n.measure_unit ? `<label class="value-input">${esc(tr('enter_value'))}<span><input id="value" inputmode="decimal" type="number" step="0.1" aria-label="${esc(tr('enter_value'))}"> ${esc(n.measure_unit)}</span></label>` : ''}
         ${n.requires_photo ? photoField('evidence', tr('photo_required')) : ''}
         <div class="actions">
@@ -958,7 +972,7 @@ async function viewCleaning() {
   let d;
   try { d = await get(`/api/cleaning?${qs({ branch: S.branch, lang: S.lang })}`); } catch (e) { return render(__seq, errorBox(e)); }
   const badge = { open: '', in_progress: 'warn', done: 'ok', overdue: 'change', rework: 'change', problem: 'change' };
-  const row = (t) => `<li class="clean-row st-${t.status}"><div class="clean-main">${icon(t.icon, 'big')}<div><b>${esc(t.title)}</b>
+  const row = (t) => `<li class="clean-row st-${t.status}"><div class="clean-main">${icon(t.icon, 'big')}<div><b>${t.zone ? `<span class="zone-dot ${t.zone_color ? "c-" + t.zone_color : "c-none"}" title="${esc(tr("zone_" + t.zone))}"></span>` : ""}${esc(t.title)}</b>
       <small>${esc(tr('shift_' + t.shift))}${t.assigned ? ` · ${esc(tr('assigned_to'))}: ${esc(t.assigned)}` : ''}${t.cleaning_agent ? ` · ${esc(t.cleaning_agent)}` : ''}</small>
       ${t.status === 'done' ? `<small>${icon('check')} ${esc(t.completed_by || '')} ${fmtTime(t.completed_at)}</small>` : ''}${t.status === 'in_progress' ? `<small>${esc(t.started_by || '')} · ${fmtTime(t.started_at)}</small>` : ''}
       ${t.status === 'rework' && t.note ? `<small class="bad-text">${esc(t.note)}</small>` : ''}</div>
@@ -1500,11 +1514,19 @@ async function mReport(arg) {
 }
 
 async function mTemplates() {
-  const [list, st] = await Promise.all([get(`/api/templates?branch=${S.branch}`), get(`/api/stations?branch=${S.branch}`)]);
+  const [list, st, col, prods] = await Promise.all([get(`/api/templates?branch=${S.branch}`), get(`/api/stations?branch=${S.branch}`), get(`/api/cleaning/colors?branch=${S.branch}`), get(`/api/cleaning-products?branch=${S.branch}`).catch(() => [])]);
+  const ZDE = { raw_poultry: 'Rohgeflügel', food_contact: 'Lebensmittelkontakt', general: 'Allgemeine Flächen', wc: 'WC' };
+  const CDE = { red: 'Rot', green: 'Grün', blue: 'Blau', yellow: 'Gelb', white: 'Weiß', black: 'Schwarz', purple: 'Lila', orange: 'Orange', grey: 'Grau', brown: 'Braun' };
+  const zoneSel = (tp) => `<select class="small-select" data-change="tpl-zone" data-id="${tp.id}" aria-label="Farbzone"><option value="">Zone –</option>${col.zones.map((z) => `<option value="${z}" ${tp.zone === z ? 'selected' : ''}>${ZDE[z]}</option>`).join('')}</select>`;
+  const prodSel = (tp) => `<select class="small-select" data-change="tpl-product" data-id="${tp.id}" aria-label="Reinigungsmittel"><option value="">Mittel –</option>${prods.map((p) => `<option value="${p.id}" ${tp.cleaning_product_id === p.id ? 'selected' : ''}>${esc(p.name)}${p.status === 'approved' ? '' : ' (Entwurf)'}</option>`).join('')}</select>`;
+  const colorForm = `<form data-submit="zone-colors" class="card form"><h2>${icon('spray')} Farben der Reinigungs-Utensilien</h2>
+    <p class="note">Getrennte Utensilien je Zone, getrennt lagern und trocknen. Die Farben legst du fest – die App gibt keine vor. Jede Zone eine eigene Farbe.</p>
+    <div class="grid2">${col.zones.map((z) => `<label>${ZDE[z]}<select name="${z}"><option value="">– noch nicht festgelegt –</option>${col.colors.map((c) => `<option value="${c}" ${col.scheme[z] === c ? 'selected' : ''}>${CDE[c]}</option>`).join('')}</select></label>`).join('')}</div>
+    <button class="primary">Speichern</button></form>`;
   const stationSel = (tp) => `<select class="small-select" data-change="tpl-station" data-id="${tp.id}" aria-label="Station"><option value="">Allgemein</option>${st.stations.map((x) => `<option value="${x.id}" ${x.id === tp.station_id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
   const byShift = { open: [], run: [], close: [] };
   list.forEach((tp) => byShift[tp.shift].push(tp));
-  return `<h1>${icon('list')} Aufgaben-Vorlagen</h1><p class="note">Reihenfolge, Foto-Pflicht und Wochentage gelten nur für diese Filiale. Grenzwerte nur mit Quelle (HACCP-Plan/Herstellerangabe).</p>
+  return `<h1>${icon('list')} Aufgaben-Vorlagen</h1><p class="note">Reihenfolge, Foto-Pflicht und Wochentage gelten nur für diese Filiale. Grenzwerte nur mit Quelle (HACCP-Plan/Herstellerangabe). Reinigung: Zone und freigegebenes Mittel je Aufgabe wählen – Dosierung & Co. kommen nur aus dem freigegebenen Mittel.</p>${colorForm}
     ${Object.entries(byShift).map(([s, arr]) => `<h2>${SHIFT_DE[s]}</h2><ul class="tpl-list">${arr.map((tp) => `<li class="${tp.active ? '' : 'inactive'}">
       <span>${icon(tp.icon)} <b>${esc(tp.title.de)}</b> <small class="badge">${esc(tp.station_name || 'Allgemein')}</small> <small>${esc(tp.frequency)}${tp.frequency !== 'monthly' ? ' · Tage ' + esc(tp.weekdays) : ' · Tag ' + tp.month_day}${tp.measure_unit ? ' · Messwert ' + esc(tp.measure_unit) + (tp.limit_min != null || tp.limit_max != null ? ` (${tp.limit_min ?? '–'}…${tp.limit_max ?? '–'})` : ' (kein Grenzwert)') : ''}</small></span>
       <span class="tpl-actions">
@@ -1514,7 +1536,7 @@ async function mTemplates() {
         <button class="small" data-action="tpl-active" data-id="${tp.id}" data-val="${tp.active ? 0 : 1}">${tp.active ? 'aktiv' : 'aus'}</button>
         <button class="small ${tp.role === 'shift_lead' ? 'on' : ''}" data-action="tpl-role" data-id="${tp.id}" data-val="${tp.role === 'shift_lead' ? 'all' : 'shift_lead'}">${tp.role === 'shift_lead' ? 'Schichtführer' : 'alle'}</button>
         ${stationSel(tp)}
-        ${tp.category === 'cleaning' ? `<input class="small-select" data-change="tpl-agent" data-id="${tp.id}" value="${esc(tp.cleaning_agent || '')}" placeholder="Reinigungsmittel (laut Plan)" aria-label="Reinigungsmittel">` : ''}
+        ${tp.category === 'cleaning' ? `${zoneSel(tp)}${prodSel(tp)}` : ''}
         ${tp.interval_days ? `<small class="badge">alle ${tp.interval_days} Tage</small>` : ''}
       </span></li>`).join('')}</ul>`).join('')}
     <h2>Neue Aufgabe</h2><form data-submit="tpl-new" class="form"><div class="grid2">
@@ -1739,6 +1761,8 @@ document.addEventListener('change', async (ev) => {
       const roles = [...row.querySelectorAll('input[data-change=staff-role]:checked')].map((x) => x.value);
       await api('PUT', `/api/staff/${row.dataset.user}/roles`, { branch: S.branch, roles }); S.flash = { type: 'ok', text: tr('saved') }; return route();
     }
+    if (C === 'tpl-zone') { await api('PATCH', `/api/templates/${el.dataset.id}`, { zone: el.value }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
+    if (C === 'tpl-product') { await api('PATCH', `/api/templates/${el.dataset.id}`, { cleaning_product_id: el.value }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (C === 'tpl-agent') { await api('PATCH', `/api/templates/${el.dataset.id}`, { cleaning_agent: el.value }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (C === 'task-assign') { await post(`/api/tasks/${el.dataset.id}/assign`, { user_id: el.value ? Number(el.value) : null }); S.flash = { type: 'ok', text: 'Zuständigkeit geändert' }; return route(); }
     if (C === 'marinade-recipe') { marinadeSel.recipe = el.value; return route(); }
@@ -1853,6 +1877,7 @@ document.addEventListener('submit', async (ev) => {
         S.flash = r.blocked ? { type: 'error', text: tr('dv_blocked_now') } : r.defects?.length ? { type: 'warn', text: tr('dv_defect_sent') } : { type: 'ok', text: tr('saved') };
         location.hash = '#/drive'; return;
       }
+      case 'zone-colors': await api('PUT', '/api/cleaning/colors', { branch: S.branch, scheme: { raw_poultry: fd.raw_poultry, food_contact: fd.food_contact, general: fd.general, wc: fd.wc } }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'driver-add': await post('/api/drivers', { branch: S.branch, user_id: Number(fd.user_id), licence_class: fd.licence_class, licence_checked_on: fd.licence_checked_on, licence_note: fd.licence_note }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'vehicle-new': await post('/api/vehicles', { branch: S.branch, label: fd.label, plate: fd.plate }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'vehicle-edit': await api('PUT', `/api/vehicles/${form.dataset.id}`, { label: fd.label, plate: fd.plate, active: !!fd.active }); S.flash = { type: 'ok', text: tr('saved') }; break;

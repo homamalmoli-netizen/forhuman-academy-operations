@@ -963,6 +963,15 @@ const MIGRATIONS = [
   `
   ALTER TABLE marinade_versions ADD COLUMN allergen_codes TEXT;
   `,
+  // 19: ForHuman-Operationskalender Reinigung – Farbzone der Utensilien, Verknüpfung mit freigegebenem Reinigungsmittel,
+  //     Schlüssel für nachträglich ergänzte Standard-Vorlagen, Produktfoto der Reinigungsmittel
+  `
+  ALTER TABLE task_templates ADD COLUMN seed_key TEXT;
+  ALTER TABLE task_templates ADD COLUMN zone TEXT;
+  ALTER TABLE task_templates ADD COLUMN cleaning_product_id INTEGER REFERENCES cleaning_products(id);
+  CREATE UNIQUE INDEX ux_task_templates_seed ON task_templates (branch_id, seed_key) WHERE seed_key IS NOT NULL;
+  ALTER TABLE cleaning_products ADD COLUMN image_media_id INTEGER REFERENCES media(id);
+  `,
 ];
 
 export function openDb(file = ':memory:') {

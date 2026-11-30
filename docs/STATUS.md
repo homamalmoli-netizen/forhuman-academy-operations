@@ -153,3 +153,14 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - **Akademie:** alles zum Lernen an einem Ort (Schulungsbereiche, Schulungen, Handbuch, „Wie mache ich das?“, Allergene, Reinigungsmittel, Willkommen & Nachweise).
 - **Akademie zuerst:** Neue Mitarbeiter sehen statt Aufgaben „Zuerst die Akademie“ mit ihrem Weg. Pflicht ist Stufe 1 der Pflicht-Bereiche (Prüfung + praktische Freigabe), dazu die bisherigen Punkte (§43, Belehrung, Einweisung, Pflichtkurse). Erst dann kann die Leitung freigeben.
 - Standard: Stufe 1 **aller** Bereiche ist Pflicht. Die Leitung kann die Pflicht-Bereiche je Filiale einschränken (Einstellung `academy_required`). Bereits freigegebene Mitarbeiter bleiben freigegeben.
+
+## Operationskalender Reinigung (30.11., Issue #20)
+- Aufbau nach öffentlichem Vorbild großer Systemgastronomie (nur Organisation, keine Chemiewerte): **früh** (Handwaschplätze, Arbeitsflächen, Geräte/Kühlung, Gastraum/WC), **laufend** (Rohgeflügel-Station nach Benutzung, Zangen/Werkzeuge, Verschüttetes), **spät** (Haube/Fettfilter Sichtprüfung – keine Kanalreinigung durch Mitarbeiter, Müll, WC), **wöchentlich** (Dichtungen/Griffe, Sockel/Ecken), **monatlich** (Grundreinigung, Schäden/Schädlingsspuren, Wartungsbedarf für Fachfirma). Zusammen mit den bestehenden Reinigungsaufgaben.
+- Neue Kalender-Aufgaben werden auch in bestehenden Filialen ergänzt (ohne Doppelte).
+- **Farbzonen der Utensilien:** Rohgeflügel, Lebensmittelkontakt, allgemeine Flächen, WC. Die Farben legt die Leitung fest (Leitung → Aufgaben-Vorlagen); die App gibt keine vor. Jede Reinigungsaufgabe zeigt Zone und Farbe.
+- **Reinigungsmittel je Aufgabe:** Die Leitung verknüpft ein Mittel. Dosierung, Einwirkzeit, Schutzausrüstung, Anwendung und Sicherheitsdatenblatt erscheinen nur bei freigegebenem Mittel; sonst „noch nicht freigegeben – nicht schätzen“. Produktfoto pflegt der Betreiber.
+- Bestehend: Pflichtfoto je Aufgabe einstellbar, namentliche Zuweisung, Frist/Überfällig, Nacharbeit und Abnahme durch die Leitung, Anleitung DE/AR.
+- Offen: echte Farben, freigegebene Mittel mit Sicherheitsdatenblatt, Fotos, fachliche Freigabe der Reinigungsanleitungen.
+
+## Automatische Tests (CI)
+- `.github/workflows/test.yml` führt bei jedem Pull Request und auf `main` alle Tests aus (Node 24).

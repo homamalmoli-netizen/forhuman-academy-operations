@@ -405,3 +405,14 @@ a.task-row { border-width: 2px; border-color: var(--warn); }
 .academy-ok { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .academy-ok a { margin-inline-start: auto; }
 .primary.big { font-size: 1.15rem; padding: 16px; }
+
+/* --- Operationskalender Reinigung --- */
+.clean-box { margin: 10px 0; padding: 10px 12px; border-radius: 14px; background: #f6f3ee; text-align: start; }
+.zone-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 6px; }
+.zone-dot { display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 2px solid #333; vertical-align: middle; margin-inline-end: 6px; flex: none; }
+.zone-dot.c-red { background: #d32f2f; } .zone-dot.c-green { background: #2e7d32; } .zone-dot.c-blue { background: #1565c0; }
+.zone-dot.c-yellow { background: #fbc02d; } .zone-dot.c-white { background: #fff; } .zone-dot.c-black { background: #111; }
+.zone-dot.c-purple { background: #7b1fa2; } .zone-dot.c-orange { background: #ef6c00; } .zone-dot.c-grey { background: #9e9e9e; }
+.zone-dot.c-brown { background: #6d4c41; } .zone-dot.c-none { background: repeating-linear-gradient(45deg, #fff, #fff 3px, #bbb 3px, #bbb 6px); }
+.product-box { display: flex; gap: 10px; align-items: flex-start; }
+.product-img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }

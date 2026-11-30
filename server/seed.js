@@ -393,7 +393,7 @@ export function seedBase(db, { dailyItems = true } = {}) {
   seedTraining(db);
   seedGuides(db);
   // Startvorlagen je Filiale (Manager kann sie danach ändern, sortieren, abschalten)
-  for (const b of db.prepare('SELECT id FROM branches').all()) { seedStations(db, b.id); seedTemplates(db, b.id); seedControls(db, b.id); }
+  for (const b of db.prepare('SELECT id FROM branches').all()) { seedStations(db, b.id); seedTemplates(db, b.id); seedCalendar(db, b.id); seedControls(db, b.id); }
 }
 
 function idBy(db, table, code) {
@@ -415,6 +415,71 @@ export function seedTemplates(db, branchId) {
         o.station ? db.prepare('SELECT id FROM stations WHERE branch_id = ? AND code = ?').get(branchId, o.station)?.id ?? null : null,
         o.role || 'all', o.link || null, o.link || o.action || null, o.carry ? 1 : 0);
     }
+  });
+}
+
+
+// --- ForHuman-Operationskalender Reinigung (Issue #20) --------------------------------------------
+// Organisatorische Struktur nach öffentlichem Vorbild großer Systemgastronomie (nur Aufbau: früh / laufend / spät /
+// wöchentlich / monatlich). Keine Chemiewerte, keine fremden Regeln: Mittel, Dosierung, Einwirkzeit und Schutzausrüstung
+// kommen nur aus dem freigegebenen Reinigungsmittel (Etikett/Sicherheitsdatenblatt). Fachfirma-Arbeiten (z. B. Abluftkanal)
+// macht kein ungeschulter Mitarbeiter.
+// Farbzonen der Utensilien: raw_poultry (Rohgeflügel), food_contact (Lebensmittelkontakt), general (allgemeine Flächen), wc.
+const CALENDAR = [
+  ['cal:open-handwash', 'open', 'cleaning', 'hands', 'general', L('Handwaschplätze prüfen', 'Check hand-wash stations', 'افحص أماكن غسل اليدين', 'El yıkama yerlerini kontrol et'),
+    L('Seife, Papiertücher, warmes Wasser, Mülleimer. Fehlt etwas: auffüllen oder melden.', 'Soap, paper towels, warm water, bin. Something missing: refill or report.', 'صابون، مناديل ورقية، ماء دافئ، سلة. إن نقص شيء: املأه أو أبلغ.', 'Sabun, kâğıt havlu, ılık su, çöp kutusu. Eksik varsa: doldur veya bildir.')],
+  ['cal:open-surfaces', 'open', 'cleaning', 'spray', 'food_contact', L('Arbeitsflächen vor Arbeitsbeginn reinigen', 'Clean work surfaces before starting', 'نظّف أسطح العمل قبل البدء', 'Başlamadan önce çalışma yüzeylerini temizle'),
+    L('Erst reinigen, dann nur nach Plan desinfizieren. Mittel und Einwirkzeit laut Etikett. Lebensmittel vorher wegräumen.', 'Clean first, then disinfect only as per plan. Product and contact time as on the label. Remove food first.', 'نظّف أولًا ثم عقّم حسب الخطة فقط. المادة ومدة التأثير حسب الملصق. أبعد الطعام قبلها.', 'Önce temizle, sonra sadece plana göre dezenfekte et. Ürün ve bekleme süresi etikete göre. Önce yiyecekleri kaldır.')],
+  ['cal:open-devices', 'open', 'cleaning', 'snow', 'general', L('Geräte und Kühlung: Sichtcheck', 'Equipment and cooling: visual check', 'الأجهزة والتبريد: فحص بالنظر', 'Cihazlar ve soğutma: göz kontrolü'),
+    L('Sauber? Türen schließen dicht? Nichts tropft? Mängel melden.', 'Clean? Doors close tightly? Nothing dripping? Report defects.', 'نظيفة؟ الأبواب تُغلق جيدًا؟ لا شيء يقطر؟ أبلغ عن العيوب.', 'Temiz mi? Kapılar sıkı kapanıyor mu? Damlama yok mu? Arızaları bildir.')],
+  ['cal:open-guest', 'open', 'cleaning', 'store', 'wc', L('Gastraum und WC: Frühcheck', 'Dining room and toilet: morning check', 'صالة الزبائن والحمام: فحص الصباح', 'Salon ve WC: sabah kontrolü'),
+    L('Sauber, Seife und Papier da, kein Geruch, keine Schäden. WC nur mit WC-Utensilien.', 'Clean, soap and paper there, no smell, no damage. Toilet only with toilet utensils.', 'نظيف، صابون وورق موجودان، لا رائحة، لا أضرار. الحمام بأدوات الحمام فقط.', 'Temiz, sabun ve kâğıt var, koku yok, hasar yok. WC sadece WC araçlarıyla.')],
+  ['cal:run-raw', 'run', 'cleaning', 'prep', 'raw_poultry', L('Rohgeflügel-Station nach Benutzung reinigen', 'Clean raw poultry station after use', 'نظّف محطة الدجاج النيء بعد الاستخدام', 'Çiğ tavuk istasyonunu kullanımdan sonra temizle'),
+    L('Nur Utensilien in der Farbe für Rohgeflügel. Erst reinigen, dann nach Plan desinfizieren. Hände waschen.', 'Only utensils in the raw poultry colour. Clean first, then disinfect as per plan. Wash hands.', 'فقط أدوات بلون الدجاج النيء. نظّف أولًا ثم عقّم حسب الخطة. اغسل يديك.', 'Sadece çiğ tavuk rengindeki araçlar. Önce temizle, sonra plana göre dezenfekte et. Elleri yıka.')],
+  ['cal:run-tools', 'run', 'cleaning', 'shield', 'food_contact', L('Zangen und Werkzeuge tauschen oder reinigen', 'Swap or clean tongs and tools', 'بدّل أو نظّف الملاقط والأدوات', 'Maşaları ve aletleri değiştir veya temizle'),
+    L('Bei Verschmutzung und nach Rohware sofort. Farben nicht mischen.', 'Immediately when dirty and after raw food. Do not mix colours.', 'فورًا عند الاتساخ وبعد المواد النيئة. لا تخلط الألوان.', 'Kirlenince ve çiğ üründen sonra hemen. Renkleri karıştırma.')],
+  ['cal:run-spill', 'run', 'cleaning', 'warn', 'general', L('Verschüttetes sofort aufwischen', 'Wipe up spills at once', 'امسح المسكوب فورًا', 'Dökülenleri hemen sil'),
+    L('Bereich absichern, aufwischen, trocknen. Rutschgefahr!', 'Secure the area, wipe, dry. Slip hazard!', 'أمّن المكان، امسح، جفّف. خطر الانزلاق!', 'Alanı güvenceye al, sil, kurula. Kayma tehlikesi!')],
+  ['cal:close-hood', 'close', 'cleaning', 'eye', 'general', L('Abzugshaube und Fettfilter: Sichtprüfung', 'Extractor hood and grease filters: visual check', 'شفاط المطبخ وفلاتر الدهون: فحص بالنظر', 'Davlumbaz ve yağ filtreleri: göz kontrolü'),
+    L('Viel Fett sichtbar? Melden. Keine Kanalreinigung – das macht nur eine Fachfirma.', 'Lots of grease visible? Report it. No duct cleaning – only a specialist company does that.', 'دهون كثيرة ظاهرة؟ أبلغ. لا تنظف القناة – هذا عمل شركة متخصصة فقط.', 'Çok yağ görünüyor mu? Bildir. Kanal temizliği yok – bunu sadece uzman firma yapar.')],
+  ['cal:close-rubbish', 'close', 'cleaning', 'trash', 'general', L('Müll entsorgen und Behälter reinigen', 'Take out rubbish and clean bins', 'أخرج القمامة ونظّف الحاويات', 'Çöpü at ve kutuları temizle'),
+    L('Deckel und Griffe nicht vergessen. Danach Hände waschen.', 'Do not forget lids and handles. Wash hands afterwards.', 'لا تنسَ الأغطية والمقابض. اغسل يديك بعدها.', 'Kapakları ve tutamakları unutma. Sonra elleri yıka.')],
+  ['cal:close-wc', 'close', 'cleaning', 'clean', 'wc', L('WC Spätreinigung', 'Toilet evening clean', 'تنظيف الحمام المسائي', 'WC akşam temizliği'),
+    L('Nur WC-Utensilien. Seife und Papier auffüllen. Foto.', 'Toilet utensils only. Refill soap and paper. Photo.', 'أدوات الحمام فقط. املأ الصابون والورق. صورة.', 'Sadece WC araçları. Sabun ve kâğıdı doldur. Fotoğraf.'), { photo: 1 }],
+  ['cal:wk-seals', 'close', 'cleaning', 'snow', 'food_contact', L('Kühlschrank-Dichtungen und Griffe reinigen (wöchentlich)', 'Clean fridge seals and handles (weekly)', 'نظّف حشوات ومقابض الثلاجات (أسبوعيًا)', 'Buzdolabı contalarını ve kollarını temizle (haftalık)'),
+    L('Dichtung beschädigt? Melden. Foto.', 'Seal damaged? Report it. Photo.', 'الحشوة تالفة؟ أبلغ. صورة.', 'Conta hasarlı mı? Bildir. Fotoğraf.'), { photo: 1, freq: 'weekly', weekdays: '2', carry: 1 }],
+  ['cal:wk-skirting', 'close', 'cleaning', 'clean', 'general', L('Sockel und Ecken reinigen (wöchentlich)', 'Clean skirting and corners (weekly)', 'نظّف الحواف والزوايا (أسبوعيًا)', 'Süpürgelik ve köşeleri temizle (haftalık)'),
+    L('Auch hinter Türen und unter Regalen, wenn sicher erreichbar.', 'Also behind doors and under shelves, if safely reachable.', 'أيضًا خلف الأبواب وتحت الرفوف إذا أمكن بأمان.', 'Güvenle ulaşılabiliyorsa kapı arkaları ve raf altları da.'), { freq: 'weekly', weekdays: '3', carry: 1 }],
+  ['cal:mo-deep', 'close', 'cleaning', 'clean', 'general', L('Grundreinigung Küche (monatlich)', 'Kitchen deep clean (monthly)', 'تنظيف عميق للمطبخ (شهريًا)', 'Mutfak derin temizliği (aylık)'),
+    L('Nach freigegebenem Plan. Geräte nur sicher abgeschaltet und abgekühlt, nach Herstelleranleitung. Lebensmittel abdecken oder auslagern. Foto.', 'As per approved plan. Equipment only safely switched off and cooled, as per manufacturer. Cover or remove food. Photo.', 'حسب الخطة المعتمدة. الأجهزة فقط بعد إطفائها وتبريدها بأمان وحسب دليل الشركة. غطِّ الطعام أو أخرجه. صورة.', 'Onaylı plana göre. Cihazlar sadece güvenle kapatılıp soğuduktan sonra, üreticiye göre. Yiyecekleri ört veya çıkar. Fotoğraf.'), { photo: 1, freq: 'monthly', monthDay: 15, role: 'shift_lead', carry: 1 }],
+  ['cal:mo-damage', 'close', 'pest', 'bug', 'general', L('Schäden und Schädlingsspuren prüfen (monatlich)', 'Check for damage and pest signs (monthly)', 'افحص الأضرار وآثار الآفات (شهريًا)', 'Hasar ve haşere izlerini kontrol et (aylık)'),
+    L('Wände, Böden, Türen, Fliegengitter, Lager. Funde melden, nichts selbst sprühen. Foto.', 'Walls, floors, doors, fly screens, storage. Report findings, do not spray yourself. Photo.', 'الجدران والأرضيات والأبواب والشبك والمخزن. أبلغ عما تجده ولا ترشّ بنفسك. صورة.', 'Duvarlar, zeminler, kapılar, sinek telleri, depo. Bulguları bildir, kendin ilaçlama. Fotoğraf.'), { photo: 1, freq: 'monthly', monthDay: 8, role: 'shift_lead', carry: 1 }],
+  ['cal:mo-maint', 'close', 'maintenance', 'settings', 'general', L('Wartungsbedarf erfassen (monatlich)', 'Record maintenance needs (monthly)', 'سجّل احتياجات الصيانة (شهريًا)', 'Bakım ihtiyacını kaydet (aylık)'),
+    L('Was muss eine Fachfirma machen (z. B. Abluft, Kälte, Fritteuse)? Als Problem melden. Termine plant die Leitung.', 'What must a specialist company do (e.g. extraction, refrigeration, fryer)? Report it as a problem. The manager plans dates.', 'ما الذي يجب أن تقوم به شركة متخصصة (مثل الشفط، التبريد، القلاية)؟ أبلغ كمشكلة. المدير يحدد المواعيد.', 'Uzman firma ne yapmalı (ör. havalandırma, soğutma, fritöz)? Sorun olarak bildir. Tarihleri yönetici planlar.'), { freq: 'monthly', monthDay: 22, role: 'shift_lead', carry: 1 }],
+];
+// Farbzone der bestehenden Reinigungsaufgaben (nach deutschem Titel)
+const ZONE_OF = {
+  'Panierstation reinigen': 'raw_poultry', 'Marinierstation reinigen': 'raw_poultry', 'Messer und Schneidebretter reinigen': 'food_contact',
+  'Flächen reinigen': 'food_contact', 'Pommes-Station reinigen': 'food_contact', 'Wärmevitrine reinigen': 'food_contact', 'Burger- und Verpackungsstation reinigen': 'food_contact',
+  'Verkaufstheke reinigen': 'food_contact', 'Kühlschrank innen reinigen (wöchentlich)': 'food_contact', 'Toiletten prüfen und reinigen': 'wc',
+  'Türgriffe reinigen': 'general', 'Tische und Stühle abwischen': 'general', 'Küche reinigen': 'general', 'Spülbecken reinigen': 'general', 'Boden reinigen': 'general',
+  'Fritteusen außen reinigen': 'general', 'Abzugshaube und Fettfilter reinigen (wöchentlich)': 'general', 'Wände und Fliesen reinigen (wöchentlich)': 'general',
+  'Unter und hinter Geräten reinigen (wöchentlich)': 'general', 'Regale und Lager reinigen (wöchentlich)': 'general',
+};
+
+/** Ergänzt fehlende Kalender-Aufgaben (auch in bestehenden Filialen) und setzt die Farbzone, wo noch keine gesetzt ist. */
+export function seedCalendar(db, branchId) {
+  const ins = db.prepare(`INSERT OR IGNORE INTO task_templates (branch_id, shift, position, category, frequency, weekdays, month_day, icon, title, hint,
+    requires_photo, role, carry_over, seed_key, zone) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  tx(db, () => {
+    for (const [key, shift, cat, icon, zone, title, hint, o = {}] of CALENDAR) {
+      if (db.prepare('SELECT 1 FROM task_templates WHERE branch_id = ? AND seed_key = ?').get(branchId, key)) continue;
+      const pos = (db.prepare('SELECT MAX(position) m FROM task_templates WHERE branch_id = ? AND shift = ?').get(branchId, shift).m || 0) + 10;
+      ins.run(branchId, shift, pos, cat, o.freq || 'daily', o.weekdays || '1234567', o.monthDay ?? null, icon, JSON.stringify(title), JSON.stringify(hint),
+        o.photo ? 1 : 0, o.role || 'all', o.carry ? 1 : 0, key, zone);
+    }
+    const upd = db.prepare("UPDATE task_templates SET zone = ? WHERE branch_id = ? AND zone IS NULL AND json_extract(title, '$.de') = ?");
+    for (const [t, z] of Object.entries(ZONE_OF)) upd.run(z, branchId, t);
   });
 }
 
