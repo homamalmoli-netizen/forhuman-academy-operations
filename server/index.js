@@ -8,6 +8,10 @@ import { openDb } from './db.js';
 import { createApp, purgeExpiredMedia } from './app.js';
 import { runReminders } from './inventory.js';
 import { runControlReminders } from './controls.js';
+import { runDailyReports } from './reports.js';
+import { escalateProblems } from './incidents.js';
+import { remindMaintenance } from './maintenance.js';
+import { escalateLeaderControl } from './quality.js';
 import { seedBase, seedDemo } from './seed.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -53,6 +57,13 @@ const ctlNotify = (d, branchId, kind, message, ref, userId = null, audience = 'm
 const controlRun = () => { for (const b of db.prepare('SELECT id FROM branches WHERE active = 1').all()) { try { runControlReminders(db, b.id, new Date(), ctlNotify); } catch (e) { console.error('control', e); } } };
 controlRun();
 setInterval(controlRun, 60e3).unref();
+// Tagesbericht nach Tagesabschluss und Eskalation überfälliger/kritischer Störungen
+const opsRun = () => {
+  try { runDailyReports(db, new Date(), ctlNotify); } catch (e) { console.error('report', e); }
+  for (const b of db.prepare('SELECT id FROM branches WHERE active = 1').all()) { try { escalateProblems(db, b.id, new Date(), ctlNotify); remindMaintenance(db, b.id, ctlNotify); escalateLeaderControl(db, b.id, new Date(), ctlNotify); } catch (e) { console.error('escalate', e); } }
+};
+opsRun();
+setInterval(opsRun, 5 * 60e3).unref();
 
 createServer(handler).listen(port, process.env.HOST || '0.0.0.0', () => {
   console.log(`ForHuman Academy & Operations ${demo ? 'DEMO (fiktive Daten, In-Memory)' : 'PRODUKTION'} auf Port ${port}`);

@@ -416,3 +416,30 @@ a.task-row { border-width: 2px; border-color: var(--warn); }
 .zone-dot.c-brown { background: #6d4c41; } .zone-dot.c-none { background: repeating-linear-gradient(45deg, #fff, #fff 3px, #bbb 3px, #bbb 6px); }
 .product-box { display: flex; gap: 10px; align-items: flex-start; }
 .product-img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
+
+/* --- Störungen, Tagesbericht, Betreiber-Übersicht --- */
+.card.crit { border: 2px solid var(--bad); }
+.warn-banner { display: flex; gap: 8px; align-items: center; text-decoration: none; color: #8a1c1c; background: #fde8e9; border: 2px solid var(--bad); font-weight: 700; }
+.tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.tbl tr.late td { background: #fff4f4; }
+.tbl.ops td, .tbl.ops th { white-space: nowrap; text-align: center; }
+.tbl.ops td:first-child, .tbl.ops th:first-child { text-align: start; }
+.person summary { cursor: pointer; padding: 4px 0; }
+.history ol { margin: 6px 0 0; }
+@media print {
+  header.top, nav.tabs, .subnav, .no-print, .demo-banner, .offline-banner, .sync-banner, button, .row a { display: none !important; }
+  body, main { background: #fff; }
+  details { display: block; } details > summary { list-style: none; }
+  .card { break-inside: avoid; border: 1px solid #999; box-shadow: none; }
+}
+.device-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; text-decoration: none; color: inherit; }
+.device-row.blocked { border: 2px solid var(--bad); background: #fff7f7; }
+.ops-branch .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ops-branch .stat { min-width: 0; padding: 10px; }
+.ops-branch .stat b { font-size: 1.4rem; }
+.ops-branch .row { flex-wrap: wrap; gap: 8px; }
+.ops-branch .row a { flex: 1 1 40%; text-align: center; }
+.rep-list { display: grid; gap: 6px; margin-top: 8px; }
+.rep-task { padding: 8px 10px; border-radius: 10px; background: #faf8f4; border: 1px solid var(--line); display: grid; gap: 3px; }
+.rep-task.late { border-color: var(--bad); background: #fff4f4; }
+.rep-meta .badge { margin-inline-end: 4px; }

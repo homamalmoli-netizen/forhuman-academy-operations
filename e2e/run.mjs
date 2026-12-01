@@ -301,7 +301,7 @@ try {
     await l.locator('h1', { hasText: 'Leuna' }).waitFor();
     assert.equal(await l.locator('h1', { hasText: 'Halle' }).count(), 0);
     await l.click('a[href="#/manage/problems"]');
-    await l.locator('text=Keine Probleme.').waitFor();
+    await l.locator('text=Keine Einträge.').waitFor();
   });
 
 
@@ -847,6 +847,90 @@ try {
     await nav(e, '#/cleaning');
     await e.locator('.zone-dot').first().waitFor();
     await shotFull(e, '83-reinigungsplan-zonen');
+  });
+
+
+  // --- Betrieb: Melden & Prüfen, Störungen, Tagesbericht, Inspektion, HACCP, Wartung, Warenverlust ---
+  await step('Mitarbeiter: Melden & Prüfen – Warenverlust erfassen, Ware sperren, Gerät defekt', async () => {
+    const e = await newPage();
+    await e.goto(D + '/');
+    await e.click('[data-persona=employee_halle]');
+    await e.locator('.period-tiles').waitFor();
+    await e.click('a.tool-btn[href="#/report"]');
+    await e.locator('.more-grid a[href="#/waste"]').waitFor();
+    await shot(e, '84-melden-pruefen');
+    await e.click('.more-grid a[href="#/waste"]');
+    await e.selectOption('form[data-submit=waste-entry] select[name=item_id]', { index: 1 });
+    await e.fill('form[data-submit=waste-entry] input[name=qty]', '2');
+    await e.selectOption('form[data-submit=waste-entry] select[name=reason]', 'dropped');
+    await e.click('form[data-submit=waste-entry] button.primary');
+    await e.locator('.flash.ok').waitFor();
+    await shotFull(e, '85-warenverlust-erfassen');
+    await nav(e, '#/hold');
+    await e.fill('form[data-submit=hold] input[name=item_name]', 'DEMO Hähnchen (fiktiv)');
+    await e.fill('form[data-submit=hold] input[name=reason]', 'Kühlung zu warm (fiktiv)');
+    await e.click('form[data-submit=hold] button.primary');
+    await e.locator('.flash.warn').waitFor();
+    await nav(e, '#/devices');
+    await e.locator('a.task-row').first().click();
+    await e.fill('form[data-submit=device-defect] textarea', 'Tür schließt nicht (fiktiv)');
+    await e.setInputFiles('input[data-purpose=problem]', photoPath);
+    await e.locator('.photo-field.ready').waitFor();
+    await e.check('form[data-submit=device-defect] input[name=safety]');
+    await shotFull(e, '86-geraet-defekt');
+    await e.click('form[data-submit=device-defect] button.primary');
+    await e.locator('.flash.error').waitFor();
+  });
+
+  await step('Leitung: Störung zuweisen, Tagesbericht, HACCP-Sperre entscheiden, Inspektion, Wartung, Warenverlust', async () => {
+    const mg = await newPage();
+    await mg.goto(D + '/');
+    await mg.click('[data-persona=manager_halle]');
+    await mg.locator('header.top').waitFor();
+    await nav(mg, '#/manage/problems');
+    await mg.locator('form[data-submit=problem-edit]').first().waitFor();
+    await mg.selectOption('form[data-submit=problem-edit] select[name=priority] >> nth=0', 'high');
+    await mg.click('form[data-submit=problem-edit] button >> nth=0');
+    await mg.locator('.flash.ok').waitFor();
+    await shotFull(mg, '87-stoerungen');
+    await nav(mg, '#/manage/dayreport');
+    await mg.locator('details.person').first().waitFor();
+    await shotFull(mg, '88-tagesbericht');
+    await nav(mg, '#/manage/haccp');
+    await mg.locator('form[data-submit=hold-decide]').first().waitFor();
+    await shotFull(mg, '89-haccp-sperre');
+    await mg.fill('form[data-submit=hold-decide] input[name=correction] >> nth=0', 'Temperatur nicht nachweisbar, entsorgt (fiktiv)');
+    await mg.click('form[data-submit=hold-decide] button[value=disposed] >> nth=0');
+    await mg.locator('.flash.ok').waitFor();
+    await nav(mg, '#/manage/inspect');
+    await mg.click('form[data-submit=insp-new] button');
+    await mg.locator('form[data-submit=insp-save] fieldset').first().waitFor();
+    for (const f of await mg.locator('form[data-submit=insp-save] fieldset').all()) await f.locator('input[value=ok]').check();
+    const last = mg.locator('form[data-submit=insp-save] fieldset').last();
+    await last.locator('input[value=fail]').check();
+    await last.locator('input[type=text], input:not([type])').last().fill('Thermotasche verschmutzt (fiktiv)');
+    await mg.click('form[data-submit=insp-save] button[value=finish]');
+    await mg.locator('.flash', { hasText: 'Score' }).waitFor();
+    await shotFull(mg, '90-inspektion');
+    await nav(mg, '#/manage/devices');
+    await mg.locator('a.device-row').first().waitFor();
+    await mg.locator('a.device-row.blocked').first().click();
+    await mg.locator('form[data-submit=device-unblock]').waitFor();
+    await shotFull(mg, '91-wartung-geraet');
+    await nav(mg, '#/manage/waste/day');
+    await mg.locator('.stats').waitFor();
+    await shotFull(mg, '92-warenverlust-leitung');
+  });
+
+  await step('Betreiber: Übersicht aller Filialen im Vergleich', async () => {
+    const ad = await newPage();
+    await ad.goto(D + '/');
+    await ad.click('[data-persona=admin]');
+    await ad.locator('header.top').waitFor();
+    await nav(ad, '#/manage/ops');
+    await ad.locator('.ops-branch').nth(1).waitFor();
+    assert.equal(await ad.locator('.ops-branch').count(), 2);
+    await shotFull(ad, '93-betreiber-uebersicht');
   });
 
   // --- Produktion: keine Demo, keine Umgehung ---

@@ -164,3 +164,17 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 
 ## Automatische Tests (CI)
 - `.github/workflows/test.yml` führt bei jedem Pull Request und auf `main` alle Tests aus (Node 24).
+
+## Erweiterungsmodule (01.12., Issue #20 Abschnitt 2 und Nachträge)
+- **Täglicher Betreiberbericht** je Filiale und filialübergreifend: je Mitarbeiter Soll- und Serverzeit, verspätet, Fotos (fehlend markiert), Messwerte, Nacharbeit, Freigabe mit Zeit, fehlende Kontrollen, Störungen, Nachschulungen. Tagesabschluss einstellbar (auch nach Mitternacht, Standard 00:00), automatisch erzeugt und versioniert, Korrektur nur als neue Version mit Grund, Excel (CSV), PDF über Drucken, Aufbewahrung einstellbar. Keine Arbeitszeit- oder Anwesenheitsdaten.
+- **Störungsmanagement:** Kategorie, Priorität, Verantwortlicher, Frist, Korrektur, Nachkontrolle (nicht durch sich selbst), Verlauf, wiederkehrende Mängel, Eskalation (überfällig → Leitung, kritisch ohne Verantwortlichen nach 30 Min. → Betreiber).
+- **Nachschulung:** wiederholte Nacharbeit (Standard 3 in 30 Tagen, einstellbar) → Vorschlag; Leitung ordnet Schulungsstufe an; Sicherheitsmängel brauchen praktische Freigabe.
+- **Betreiber-Übersicht** aller Filialen.
+- **Warenverlust** mit manuell gepflegten Einkaufspreisen (nur Leitung sieht Preise; unbekannter Preis ≠ 0); **Ölkosten** je Fritteuse/Filiale.
+- **Wartungsmanager:** Geräte, Seriennummer, Defekt mit Foto, Sicherheitssperre, Dienstleister, Kosten, Historie, Prüfpläne (Haube nach BGN ASI 2.15). **Fettfilter: Vorher/Nachher-Pflichtfoto.**
+- **Interne Inspektion** (0–100, Gewichtung Hygiene 25 / Produkt 25 / Reinigung 20 / Service 10 / Organisation 10 / Fahrzeuge 10, normalisiert; kritische Mängel unabhängig vom Score), Mängel → Störungen, Nachkontrolle.
+- **Schädlings-Kontrollstellen**, Maßnahmen und Fachfirma-Nachweise; **Warensperre** (sperren → Korrektur → freigeben/entsorgen → Warenverlust); **HACCP-Übersicht**; **Produktqualität** nur gegen freigegebene Sollbilder.
+- **Leitung:** Aufgaben Frühkontrolle und Tagesabschluss; fehlende Schichtfreigabe 60 Min. nach Sollzeit → Betreiber.
+- Mitarbeiter: Knopf **„Melden & Prüfen“** auf der Aufgaben-Seite (Problem, Gerät defekt, Ware sperren, Warenverlust, Produktqualität, Kontrollstellen) und „Dir zugewiesene Störungen“.
+- **Backup/Restore** (`scripts/backup.js`, `scripts/restore.js`), **CI** mit API- und Browser-Tests.
+- **Handbuch:** 11 SOP-Entwürfe DE/AR mit Quellen, ohne Werte – Freigabe durch den Betreiber.

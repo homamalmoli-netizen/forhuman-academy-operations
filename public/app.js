@@ -78,7 +78,7 @@ function shell(content, { tabs = true } = {}) {
   const r = location.hash;
   // Zwei Bereiche in einer App: Aufgaben und Akademie (dazu „Mehr“ und für Leitung „Leitung“)
   const ACADEMY_ROUTES = ['#/academy', '#/train', '#/texam', '#/learn', '#/exam', '#/help', '#/handbook', '#/welcome', '#/allergens', '#/chem', '#/sop'];
-  const TASK_ROUTES = ['#/shift', '#/tasks', '#/task', '#/cleaning', '#/timer', '#/control', '#/drive', '#/taskhelp', '#/problem', '#/pest', '#/drafts'];
+  const TASK_ROUTES = ['#/shift', '#/tasks', '#/task', '#/cleaning', '#/timer', '#/control', '#/drive', '#/taskhelp', '#/problem', '#/pest', '#/drafts', '#/report', '#/hold', '#/waste', '#/quality', '#/devices', '#/myproblems'];
   const active = (href) => (href === '#/academy' ? ACADEMY_ROUTES : href === '#/shift' ? TASK_ROUTES : [href]).some((x) => r.startsWith(x)) || (href === '#/shift' && (r === '' || r === '#/'));
   const tab = (href, ic, label) => `<a href="${href}" class="tab ${active(href) ? 'on' : ''}">${icon(ic)}<span>${esc(label)}</span></a>`;
   const nav = tabs && S.me ? `<nav class="tabs" aria-label="Navigation">
@@ -174,7 +174,7 @@ function taskCard(n) {
         ${n.hint ? `<p class="task-hint">${esc(n.hint)}</p>` : ''}
         ${cleaningBox(n)}
         ${n.measure_unit ? `<label class="value-input">${esc(tr('enter_value'))}<span><input id="value" inputmode="decimal" type="number" step="0.1" aria-label="${esc(tr('enter_value'))}"> ${esc(n.measure_unit)}</span></label>` : ''}
-        ${n.requires_photo ? photoField('evidence', tr('photo_required')) : ''}
+        ${n.photo_pair ? `${photoField('before', tr('photo_before'))}${photoField('evidence', tr('photo_after'))}` : n.requires_photo ? photoField('evidence', tr('photo_required')) : ''}
         <div class="actions">
           ${canSpeak() ? `<button class="act" data-action="speak" data-text="${esc(sayText)}">${icon('speak')}<span>${esc(tr('btn_speak'))}</span></button>` : ''}
           <a class="act" href="#/taskhelp/${n.id}">${icon('help')}<span>${esc(tr('btn_help'))}</span></a>
@@ -226,12 +226,120 @@ async function viewShift() {
       ${ctl.reminders.map((m) => `<p class="reminder">${icon('warn')} ${esc(m.message)} <button class="small" data-action="note-read" data-id="${m.id}">${esc(tr('dismiss'))}</button></p>`).join('')}
       ${ctlOpen.map((r) => `<a class="ctl-row ${r.state}" href="#/control/${r.id}">${icon(r.marinated ? 'prep' : 'box')} <b>${esc(r.list)}</b>
         <span>${esc(tr('control_due'))} ${esc(r.due_time)}</span><span class="badge ${r.state === 'overdue' || r.state === 'rework' ? 'change' : 'warn'}">${esc(tr('ctl_' + r.state))}</span></a>`).join('')}</section>` : '';
-  const [ov, drv] = await Promise.all([get(`/api/tasks/overview?${qs({ branch: S.branch, lang: S.lang })}`).catch(() => null), get(`/api/drivers/me?branch=${S.branch}`).catch(() => ({ driver: false }))]);
+  const [ov, drv, myp] = await Promise.all([get(`/api/tasks/overview?${qs({ branch: S.branch, lang: S.lang })}`).catch(() => null), get(`/api/drivers/me?branch=${S.branch}`).catch(() => ({ driver: false })), get(`/api/problems/mine?branch=${S.branch}`).catch(() => [])]);
   const periods = ov && !ov.locked ? `<div class="period-tiles">${['daily', 'weekly', 'monthly'].map((p) => `<a class="period-tile ${ov.open[p] ? 'has-open' : 'all-ok'}" href="#/tasks/${p}">
       <b>${esc(tr(p))}</b><span>${ov.open[p] ? `${ov.open[p]} ${esc(tr('open_short'))}` : `${icon('check')} ${esc(tr('all_ok_short'))}`}</span></a>`).join('')}</div>` : '';
   const tool = (href, ic, label) => `<a class="tool-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
-  const tools = `<div class="tool-row">${tool('#/cleaning', 'spray', tr('tab_cleaning'))}${tool('#/controls', 'box', tr('control_lists'))}${tool('#/timer', 'history', tr('tab_timer'))}${drv.driver ? tool('#/drive', 'car', tr('drive_title')) : ''}${tool('#/problem/', 'warn', tr('btn_problem'))}</div>`;
-  render(__seq, `<div class="segs">${shiftBtns}</div>${body}${periods}${controls}${tools}${presence}${trainings}${progress}${blocked}`);
+  const tools = `<div class="tool-row">${tool('#/cleaning', 'spray', tr('tab_cleaning'))}${tool('#/controls', 'box', tr('control_lists'))}${tool('#/timer', 'history', tr('tab_timer'))}${drv.driver ? tool('#/drive', 'car', tr('drive_title')) : ''}${tool('#/report', 'warn', tr('report_hub'))}</div>`;
+  const myProb = myp.length ? `<a class="banner warn-banner" href="#/myproblems">${icon('warn')} ${esc(tr('my_problems'))}: <b>${myp.length}</b></a>` : '';
+  render(__seq, `<div class="segs">${shiftBtns}</div>${myProb}${body}${periods}${controls}${tools}${presence}${trainings}${progress}${blocked}`);
+}
+
+// --- Ware sperren, Kontrollstellen, Produktqualität (Mitarbeiter) ----------------------------------
+function viewReportHub() {
+  const b = (href, ic, label) => `<a class="big-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
+  shell(`<a class="back-link" href="#/shift">${icon('back')} ${esc(tr('tab_tasks'))}</a><h1 class="page-title">${icon('warn')} ${esc(tr('report_hub'))}</h1>
+    <div class="persona-grid more-grid">${b('#/problem/', 'warn', tr('btn_problem'))}${b('#/devices', 'settings', tr('device_defect'))}${b('#/hold', 'lock', tr('hold_title'))}
+      ${b('#/waste', 'trash', tr('waste_title'))}${b('#/quality', 'star', tr('quality_title'))}${b('#/pestpoints', 'bug', tr('pest_points'))}</div>`);
+}
+async function viewHold() {
+  const __seq = renderSeq;
+  let items, holds;
+  try { [items, holds] = await Promise.all([get('/api/items'), get(`/api/holds?branch=${S.branch}`)]); } catch (e) { return render(__seq, errorBox(e)); }
+  render(__seq, `<a class="back-link" href="#/shift">${icon('back')} ${esc(tr('tab_tasks'))}</a>
+    <form data-submit="hold" class="card form"><h1>${icon('lock')} ${esc(tr('hold_title'))}</h1><p class="note">${esc(tr('hold_intro'))}</p>
+      <label>${esc(tr('waste_item'))}<select name="item_id"><option value="">${esc(tr('waste_other_item'))}</option>${items.map((i) => `<option value="${i.id}">${esc(i.name)} (${esc(i.unit)})</option>`).join('')}</select></label>
+      <label>${esc(tr('waste_free'))}<input name="item_name" maxlength="80"></label><label>${esc(tr('waste_qty'))}<input name="qty" inputmode="decimal"></label>
+      <label>${esc(tr('hold_reason'))}<select name="source"><option value="temperature">${esc(tr('hs_temperature'))}</option><option value="goods">${esc(tr('hs_goods'))}</option><option value="quality">${esc(tr('hs_quality'))}</option><option value="manual">${esc(tr('hs_manual'))}</option></select></label>
+      <label>${esc(tr('describe_problem'))}<input name="reason" required maxlength="300"></label>${photoField('evidence', tr('take_photo'))}
+      <button class="primary block">${icon('lock')} ${esc(tr('hold_btn'))}</button></form>
+    <h2>${esc(tr('hold_open'))}</h2><ul class="plain">${holds.map((h) => `<li><b>${esc(h.item_name)}</b>${h.qty ? ` · ${h.qty} ${esc(h.unit || '')}` : ''} · ${esc(h.reason)} <small>${fmtTime(h.created_at)}</small></li>`).join('') || `<li>${esc(tr('none'))}</li>`}</ul>`);
+}
+async function viewPestPoints() {
+  const __seq = renderSeq;
+  let pts;
+  try { pts = await get(`/api/pest/points?branch=${S.branch}`); } catch (e) { return render(__seq, errorBox(e)); }
+  render(__seq, `<a class="back-link" href="#/shift">${icon('back')} ${esc(tr('tab_tasks'))}</a><h1 class="page-title">${icon('bug')} ${esc(tr('pest_points'))}</h1>
+    <p class="note">${esc(tr('pest_points_intro'))}</p>
+    ${pts.map((p) => `<form data-submit="pest-point" data-id="${p.id}" class="card form"><b>${esc(p.code)} · ${esc(p.location)}</b><small>${p.last_at ? `${esc(tr('last'))}: ${fmtTime(p.last_at)} · ${esc(tr('pr_' + p.last_result))}` : ''}</small>
+      <div class="yn-opts">${['ok', 'activity', 'damaged', 'missing'].map((r) => `<label class="option"><input type="radio" name="result" value="${r}" ${r === 'ok' ? 'checked' : ''}><span>${esc(tr('pr_' + r))}</span></label>`).join('')}</div>
+      ${photoField('problem', tr('take_photo'))}<input name="note" maxlength="300" placeholder="${esc(tr('note'))}"><button class="primary">${esc(tr('save'))}</button></form>`).join('') || `<p class="note">${esc(tr('pest_points_none'))}</p>`}`);
+}
+async function viewQuality() {
+  const __seq = renderSeq;
+  let st;
+  try { st = await get('/api/quality/standards'); } catch (e) { return render(__seq, errorBox(e)); }
+  render(__seq, `<a class="back-link" href="#/shift">${icon('back')} ${esc(tr('tab_tasks'))}</a><h1 class="page-title">${icon('star')} ${esc(tr('quality_title'))}</h1>
+    ${st.length ? `<ul class="plain task-list">${st.map((x) => `<li><a class="task-row" href="#/quality/${x.id}">${x.image_media_id ? `<img class="mini" src="/api/media/${x.image_media_id}" alt="">` : icon('star', 'big')}<div><b>${esc(x.name)}</b></div></a></li>`).join('')}</ul>`
+      : `<p class="banner">${esc(tr('quality_none'))}</p>`}`);
+}
+async function viewQualityCheck(id) {
+  const __seq = renderSeq;
+  let st;
+  try { st = await get('/api/quality/standards'); } catch (e) { return render(__seq, errorBox(e)); }
+  const x = st.find((s) => s.id === Number(id));
+  if (!x) return render(__seq, errorBox({ message: tr('error') }));
+  render(__seq, `<a class="back-link" href="#/quality">${icon('back')} ${esc(tr('quality_title'))}</a>
+    <section class="card"><h1>${esc(x.name)}</h1>${x.image_media_id ? `<img class="step-photo" src="/api/media/${x.image_media_id}" alt="">` : ''}
+      ${x.portion ? `<p><b>${esc(tr('portion'))}:</b> ${esc(x.portion)}</p>` : ''}<p>${esc(x.criteria || '')}</p></section>
+    <form data-submit="quality-check" data-id="${x.id}" class="card form"><div class="yn-opts"><label class="option"><input type="radio" name="result" value="ok" checked><span>${esc(tr('q_ok'))}</span></label><label class="option"><input type="radio" name="result" value="deviation"><span>${esc(tr('q_dev'))}</span></label></div>
+      <label>${esc(tr('q_what'))}<input name="deviation" maxlength="300"></label><label>${esc(tr('q_fix'))}<input name="correction" maxlength="300"></label>
+      ${photoField('evidence', tr('photo_required'))}<button class="primary block">${esc(tr('save'))}</button></form>`);
+}
+
+// --- Gerät defekt melden ------------------------------------------------------------------------
+async function viewDevices() {
+  const __seq = renderSeq;
+  let list;
+  try { list = await get(`/api/devices?branch=${S.branch}`); } catch (e) { return render(__seq, errorBox(e)); }
+  render(__seq, `<a class="back-link" href="#/shift">${icon('back')} ${esc(tr('tab_tasks'))}</a><h1 class="page-title">${icon('settings')} ${esc(tr('device_defect'))}</h1>
+    <p class="note">${esc(tr('device_pick'))}</p>
+    <ul class="plain task-list">${list.map((d) => `<li><a class="task-row ${d.blocked ? 'st-missed' : ''}" href="#/devices/${d.id}">${icon(d.kind === 'fryer' ? 'fryer' : d.kind === 'cooling' || d.kind === 'freezer' ? 'snow' : 'settings', 'big')}<div><b>${esc(d.name)}</b><small>${esc(d.location || '')}</small></div>
+      ${d.blocked ? `<span class="badge change">${esc(tr('dv_blocked'))}</span>` : ''}</a></li>`).join('') || `<li class="note">${esc(tr('none'))}</li>`}</ul>`);
+}
+async function viewDeviceDefect(id) {
+  const __seq = renderSeq;
+  let list;
+  try { list = await get(`/api/devices?branch=${S.branch}`); } catch (e) { return render(__seq, errorBox(e)); }
+  const d = list.find((x) => x.id === Number(id));
+  if (!d) return render(__seq, errorBox({ message: tr('error') }));
+  render(__seq, `<a class="back-link" href="#/devices">${icon('back')} ${esc(tr('device_defect'))}</a>
+    ${d.blocked ? `<div class="banner bad-text">${icon('warn')} ${esc(tr('device_blocked_hint'))}: ${esc(d.blocked_reason || '')}</div>` : ''}
+    <form data-submit="device-defect" data-id="${d.id}" class="card form"><h1>${icon('settings')} ${esc(d.name)}</h1>
+      <label>${esc(tr('device_what'))}<textarea name="description" rows="3" required minlength="3"></textarea></label>
+      <label class="check"><input type="checkbox" name="safety"> ${esc(tr('device_safety'))}</label>
+      ${photoField('problem', tr('photo_required'))}
+      <button class="primary block">${icon('check')} ${esc(tr('send'))}</button></form>`);
+}
+
+// --- Warenverlust erfassen (ohne Preise für Mitarbeiter) ---------------------------------------
+const WASTE_REASONS = ['expired', 'spoiled', 'overproduction', 'dropped', 'quality', 'returned', 'cooling_failure', 'other'];
+async function viewWaste() {
+  const __seq = renderSeq;
+  let items, mine;
+  try { [items, mine] = await Promise.all([get('/api/items'), get(`/api/waste?branch=${S.branch}`)]); } catch (e) { return render(__seq, errorBox(e)); }
+  render(__seq, `<a class="back-link" href="#/shift">${icon('back')} ${esc(tr('tab_tasks'))}</a>
+    <form data-submit="waste-entry" class="card form"><h1>${icon('trash')} ${esc(tr('waste_title'))}</h1>
+      <label>${esc(tr('waste_item'))}<select name="item_id"><option value="">${esc(tr('waste_other_item'))}</option>${items.map((i) => `<option value="${i.id}">${esc(i.name)} (${esc(i.unit)})</option>`).join('')}</select></label>
+      <label>${esc(tr('waste_free'))}<input name="item_name" maxlength="80"></label>
+      <div class="grid2"><label>${esc(tr('waste_qty'))}<input name="qty" inputmode="decimal" required></label><label>${esc(tr('waste_unit'))}<input name="unit" maxlength="20" placeholder="${esc(tr('waste_unit_hint'))}"></label></div>
+      <label>${esc(tr('waste_reason'))}<select name="reason" required>${WASTE_REASONS.map((r) => `<option value="${r}">${esc(tr('wr_' + r))}</option>`).join('')}</select></label>
+      <p class="note">${esc(tr('waste_photo_hint'))}</p>${photoField('evidence', tr('take_photo'))}
+      <label>${esc(tr('note'))}<input name="note" maxlength="300"></label>
+      <button class="primary block">${icon('check')} ${esc(tr('save'))}</button></form>
+    <h2>${esc(tr('waste_today'))}</h2><ul class="plain">${mine.map((w) => `<li>${fmtTime(w.created_at)} · <b>${w.qty} ${esc(w.unit)} ${esc(w.item_name)}</b> · ${esc(tr('wr_' + w.reason))}</li>`).join('') || `<li>${esc(tr('none'))}</li>`}</ul>`);
+}
+
+// --- Mir zugewiesene Störungen ---------------------------------------------------------------
+async function viewMyProblems() {
+  const __seq = renderSeq;
+  let list;
+  try { list = await get(`/api/problems/mine?branch=${S.branch}`); } catch (e) { return render(__seq, errorBox(e)); }
+  render(__seq, `<a class="back-link" href="#/shift">${icon('back')} ${esc(tr('tab_tasks'))}</a><h1 class="page-title">${icon('warn')} ${esc(tr('my_problems'))}</h1>
+    ${list.map((p) => `<section class="card ${p.priority === 'critical' ? 'crit' : ''}"><p>${p.priority === 'critical' ? `<span class="badge change">${esc(tr('critical'))}</span> ` : ''}<small>${esc(tr('pc_' + (p.category || 'other')))}${p.due_at ? ` · ${esc(tr('due_until'))} ${fmtTime(p.due_at)}` : ''}</small></p>
+      <p><b>${esc(p.description)}</b></p>${p.media_id ? `<img class="evidence" src="/api/media/${p.media_id}" alt="" loading="lazy">` : ''}${p.manager_note ? `<p class="note">${esc(p.manager_note)}</p>` : ''}
+      <form data-submit="problem-fix" data-id="${p.id}" class="form"><label>${esc(tr('what_done'))}<input name="note" required minlength="2"></label>${photoField('problem', tr('take_photo'))}
+      <button class="primary block">${icon('check')} ${esc(tr('fix_done'))}</button></form></section>`).join('') || `<p class="note">${esc(tr('no_problems_mine'))}</p>`}`);
 }
 
 // --- Aufgaben-Liste: Täglich / Wöchentlich / Monatlich ----------------------------------------
@@ -388,20 +496,24 @@ async function completeTask(id) {
   const n = S.current;
   const body = {};
   if (n?.measure_unit) body.value = document.getElementById('value')?.value;
-  if (S.photo?.purpose === 'evidence') body.media_id = S.photo.id;
+  if (S.photos.evidence?.id) body.media_id = S.photos.evidence.id; else if (S.photo?.purpose === 'evidence') body.media_id = S.photo.id;
+  if (n?.photo_pair && S.photos.before?.id) body.before_media_id = S.photos.before.id;
   try {
     const r = await post(`/api/tasks/${id}/complete`, body);
-    S.photo = null;
+    S.photo = null; S.photos = {};
     S.flash = { type: r.deviation ? 'error' : 'ok', text: r.deviation ? 'Grenzwert verletzt – Leitung ist informiert.' : tr('saved') };
     if (location.hash.startsWith('#/task/')) { history.back(); return; }
     route();
   } catch (e) { showError(e); }
 }
 
+const PROBLEM_CATS = ['other', 'hygiene', 'cooling', 'equipment', 'power', 'fire', 'glass', 'pest', 'injury', 'allergy', 'spoiled', 'cleaning', 'vehicle', 'goods'];
 function viewProblem(taskId) {
   shell(`<section class="card"><h1>${icon('warn')} ${esc(tr('btn_problem'))}</h1>
       <form data-submit="problem" data-task="${taskId || ''}" class="form">
+        <label>${esc(tr('problem_kind'))}<select name="category">${PROBLEM_CATS.map((c) => `<option value="${c}">${esc(tr('pc_' + c))}</option>`).join('')}</select></label>
         <label>${esc(tr('describe_problem'))}<textarea name="description" rows="3" required minlength="2"></textarea></label>
+        <label class="check"><input type="checkbox" name="critical"> ${esc(tr('problem_critical'))}</label>
         ${photoField('problem', tr('take_photo'))}
         <div class="row"><a class="secondary" href="#/shift">${esc(tr('cancel'))}</a><button class="primary">${esc(tr('send'))}</button></div>
       </form></section>`);
@@ -1106,10 +1218,10 @@ async function viewOil() {
 
 // --- Leitung ----------------------------------------------------------------------------
 function manageNav(active) {
-  const items = [['dashboard', 'dash', 'Übersicht'], ['positions', 'store', 'Positionsplan'], ['observe', 'eye', 'Stationscheck'], ['stations', 'star', 'Stationen & Stufen'],
-    ['staff', 'lock', 'Mitarbeiter & Zugänge'], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Probleme'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
+  const items = [['ops', 'dash', 'Betreiber-Übersicht'], ['dayreport', 'report', 'Tagesbericht'], ['dashboard', 'dash', 'Übersicht'], ['positions', 'store', 'Positionsplan'], ['observe', 'eye', 'Stationscheck'], ['stations', 'star', 'Stationen & Stufen'],
+    ['staff', 'lock', 'Mitarbeiter & Zugänge'], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Störungen'], ['haccp', 'thermo', 'HACCP & Sperren'], ['inspect', 'shield', 'Inspektion'], ['pestctl', 'bug', 'Schädlingskontrolle'], ['devices', 'settings', 'Wartung & Geräte'], ['waste', 'trash', 'Warenverlust'], ['prices', 'box', 'Einkaufspreise'], ['retrain', 'school', 'Nachschulung'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
     ['readiness', 'shield', 'Einarbeitung & Hygiene'], ['chem', 'spray', 'Reinigungsmittel'], ['controls', 'box', 'Kontrolllisten'], ['reorder', 'box', 'Nachbestellliste'], ['academy', 'school', 'Schulungsbereiche'], ['drivers', 'car', 'Fahrer & Fahrzeuge'], ['training', 'school', 'Schulung & Freigaben'], ['stock', 'box', 'Bestand & Codes'], ['oil', 'oil', 'Öl-Grenzwerte'], ['audit', 'history', 'Protokoll']];
-  if (S.me.is_admin) items.push(['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['users', 'user', 'Benutzer & Filialen']);
+  if (S.me.is_admin) items.push(['standards', 'star', 'Sollvorgaben Produkte'], ['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['users', 'user', 'Benutzer & Filialen']);
   const allowed = { dashboard: true, staffing: isShiftLead(), week: isShiftLead(), daily: isShiftLead(), onboarding: isTrainer(), positions: isShiftLead(), observe: isTrainer(), stations: isShiftLead() || isTrainer(), training: isTrainer() || isManager() };
   const visible = items.filter(([k]) => isManager() || allowed[k]);
   return `<nav class="subnav">${visible.map(([k, ic, l]) => `<a href="#/manage/${k}" class="${active === k ? 'on' : ''}">${icon(ic)} ${l}</a>`).join('')}</nav>`;
@@ -1118,7 +1230,7 @@ function manageNav(active) {
 async function viewManage(sub = 'dashboard', arg) {
   const __seq = renderSeq;
   try {
-    const fn = { dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, users: mUsers }[sub] || mDashboard;
+    const fn = { haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, users: mUsers }[sub] || mDashboard;
     const html = await fn(arg);
     render(__seq, `${manageNav(sub)}<div class="manage">${html}</div>`);
   } catch (e) { render(__seq, `${manageNav(sub)}${errorBox(e)}`); }
@@ -1483,16 +1595,207 @@ async function mProducts() {
       <label>Station<select name="station_id"><option value="">–</option>${st.stations.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></label></div><button class="primary">${icon('add')} Anlegen</button></form>`;
 }
 
-async function mProblems() {
-  const list = await get(`/api/problems?branch=${S.branch}`);
-  return `<h1>${icon('warn')} Probleme & Abweichungen</h1>${list.map((p) => `<section class="card problem ${p.status}">
-      <p><span class="badge ${p.status === 'resolved' ? 'ok' : 'warn'}">${esc({ open: 'offen', rework: 'Nacharbeit', resolved: 'erledigt' }[p.status])}</span> <small>${fmtTime(p.reported_at)} · ${esc(p.reported_by_name)} · Quelle: ${esc(p.source)}</small></p>
+const PRIO_DE = { low: 'niedrig', normal: 'normal', high: 'hoch', critical: 'kritisch' };
+const PCAT_DE = { other: 'Sonstiges', hygiene: 'Hygiene', cooling: 'Kühlung', equipment: 'Gerät', power: 'Strom', fire: 'Brand/Fettbrand', glass: 'Glasbruch', pest: 'Schädlinge', injury: 'Verletzung', allergy: 'Allergie', spoiled: 'Verdorbene Ware', cleaning: 'Reinigung', vehicle: 'Fahrzeug', goods: 'Ware' };
+async function mProblems(arg) {
+  const filter = arg || 'open';
+  const [list, st, staff] = await Promise.all([get(`/api/problems?branch=${S.branch}`), get(`/api/problems/stats?branch=${S.branch}`), get(`/api/staff?branch=${S.branch}`).catch(() => [])]);
+  const people = (Array.isArray(staff) ? staff : staff.staff || []).filter((x) => x.active);
+  const shown = list.filter((p) => filter === 'all' ? true : filter === 'verify' ? p.status === 'resolved' && !p.verified_at : filter === 'done' ? p.verified_at : p.status !== 'resolved');
+  const state = (p) => p.verified_at ? ['ok', 'nachkontrolliert'] : p.status === 'resolved' ? ['warn', 'Nachkontrolle offen'] : p.status === 'rework' ? ['change', 'Nacharbeit'] : ['warn', 'offen'];
+  const card = (p) => `<section class="card problem ${p.status} ${p.priority === 'critical' ? 'crit' : ''}">
+      <p><span class="badge ${state(p)[0]}">${state(p)[1]}</span> <span class="badge ${p.priority === 'critical' ? 'change' : ''}">${PRIO_DE[p.priority] || p.priority}</span>
+        ${p.overdue ? '<span class="badge change">überfällig</span>' : ''} <small>${esc(PCAT_DE[p.category] || 'ohne Kategorie')} · ${fmtTime(p.reported_at)} · ${esc(p.reported_by_name)}</small></p>
       ${p.task_title ? `<p><b>${esc(p.task_title)}</b></p>` : ''}<p>${esc(p.description)}</p>
-      ${p.media_id ? `<img class="evidence" src="/api/media/${p.media_id}" alt="Foto zum Problem" loading="lazy">` : ''}
-      ${p.manager_note ? `<p class="note">Leitung: ${esc(p.manager_note)}</p>` : ''}
-      ${p.status !== 'resolved' ? `<form data-submit="problem-action" data-id="${p.id}" class="form"><label>Maßnahme / Notiz<input name="note" required minlength="2"></label>
-        <div class="row">${p.occurrence_id ? '<button class="secondary" name="act" value="rework">Nacharbeit anfordern</button>' : ''}<button class="primary" name="act" value="resolve">Erledigt bestätigen</button></div></form>` : ''}
-    </section>`).join('') || '<p>Keine Probleme.</p>'}`;
+      ${p.media_id ? `<img class="evidence" src="/api/media/${p.media_id}" alt="Foto zur Störung" loading="lazy">` : ''}
+      ${p.manager_note ? `<p class="note">${esc(p.manager_note)}</p>` : ''}
+      ${p.status !== 'resolved' ? `<form data-submit="problem-edit" data-id="${p.id}" class="form grid2">
+        <label>Kategorie<select name="category">${Object.entries(PCAT_DE).map(([k, v]) => `<option value="${k}" ${p.category === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        <label>Priorität<select name="priority">${Object.entries(PRIO_DE).map(([k, v]) => `<option value="${k}" ${p.priority === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        <label>Verantwortlich<select name="assigned_to"><option value="">–</option>${people.map((x) => `<option value="${x.user_id ?? x.id}" ${(x.user_id ?? x.id) === p.assigned_to ? 'selected' : ''}>${esc(x.display_name)}</option>`).join('')}</select></label>
+        <label>Frist<input type="datetime-local" name="due_at" value="${p.due_at ? localInput(p.due_at) : ''}"></label>
+        <button class="secondary">Speichern</button></form>
+        <form data-submit="problem-action" data-id="${p.id}" class="form"><label>Maßnahme / Notiz<input name="note" required minlength="2"></label>
+        <div class="row">${p.occurrence_id ? '<button class="secondary" name="act" value="rework">Nacharbeit anfordern</button>' : ''}<button class="primary" name="act" value="resolve">Korrektur erledigt</button></div></form>` : ''}
+      ${p.status === 'resolved' && !p.verified_at ? `<form data-submit="problem-verify" data-id="${p.id}" class="form"><label>Nachkontrolle – Notiz<input name="note"></label>
+        <div class="row"><button class="secondary" name="act" value="no">Nicht in Ordnung</button><button class="primary" name="act" value="ok">In Ordnung</button></div></form>` : ''}
+      <details data-history="${p.id}"><summary>Verlauf</summary><div class="history" id="hist-${p.id}"></div></details></section>`;
+  const tabs = [['open', 'Offen'], ['verify', 'Nachkontrolle'], ['done', 'Abgeschlossen'], ['all', 'Alle']];
+  return `<h1>${icon('warn')} Störungen</h1>
+    <div class="stats"><article class="stat ${st.overdue ? 'bad' : ''}"><small>Überfällig</small><b>${st.overdue}</b></article><article class="stat"><small>Nachkontrolle offen</small><b>${st.unverified}</b></article>
+      <article class="stat"><small>Ø bis Korrektur</small><b>${st.avg_hours ?? '–'} h</b></article></div>
+    ${st.recurring.length ? `<p class="banner">${icon('warn')} Wiederkehrend (${st.days} Tage): ${st.recurring.map((c) => esc(PCAT_DE[c] || c)).join(', ')}</p>` : ''}
+    <div class="segs">${tabs.map(([k, l]) => `<a class="seg ${filter === k ? 'on' : ''}" href="#/manage/problems/${k}">${l}</a>`).join('')}</div>
+    ${shown.map(card).join('') || '<p>Keine Einträge.</p>'}`;
+}
+const localInput = (iso) => { const d = new Date(iso); const p = (n) => String(n).padStart(2, '0');
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map((x) => [x.type, x.value]));
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}` || p(0); };
+
+const eur = (c) => (c == null ? '–' : (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' }));
+const WR_DE = { expired: 'abgelaufen', spoiled: 'verdorben', overproduction: 'zu viel vorbereitet', dropped: 'heruntergefallen', quality: 'Qualität mangelhaft', returned: 'Reklamation', cooling_failure: 'Kühlungsausfall', other: 'Sonstiges' };
+async function mWaste(arg) {
+  const per = ['day', 'week', 'month'].includes(arg) ? arg : 'week';
+  const [sum, today] = await Promise.all([get(`/api/waste/summary?${qs({ branch: S.branch, period: per })}`), get(`/api/waste?branch=${S.branch}`)]);
+  const b = sum.branches[0], c = b.current, p = b.previous;
+  const diff = c.value_cents - p.value_cents;
+  return `<h1>${icon('trash')} Warenverlust</h1>
+    <div class="segs">${[['day', 'Tag'], ['week', 'Woche'], ['month', 'Monat']].map(([k, l]) => `<a class="seg ${per === k ? 'on' : ''}" href="#/manage/waste/${k}">${l}</a>`).join('')}</div>
+    <div class="stats"><article class="stat"><small>Einträge</small><b>${c.entries}</b></article><article class="stat"><small>Wert (bekannte Preise)</small><b>${eur(c.value_cents)}</b></article>
+      <article class="stat ${c.unknown_price_entries ? 'bad' : ''}"><small>Preis unbekannt</small><b>${c.unknown_price_entries}</b></article><article class="stat"><small>Vorperiode</small><b>${eur(p.value_cents)}</b><small>${diff > 0 ? '+' : ''}${eur(diff)}</small></article></div>
+    ${c.unknown_price_entries ? `<p class="banner">${c.unknown_price_entries} Einträge ohne Einkaufspreis – Wert unbekannt, nicht 0. <a href="#/manage/prices">Preise pflegen</a></p>` : ''}
+    <h2>Nach Grund</h2><table class="tbl"><thead><tr><th>Grund</th><th>Einträge</th><th>Wert</th><th>ohne Preis</th></tr></thead><tbody>${c.by_reason.map((r) => `<tr><td>${esc(WR_DE[r.key] || r.key)}</td><td>${r.entries}</td><td>${eur(r.value_cents)}</td><td>${r.unknown || ''}</td></tr>`).join('') || '<tr><td colspan="4">Keine</td></tr>'}</tbody></table>
+    <h2>Nach Artikel</h2><table class="tbl"><thead><tr><th>Artikel</th><th>Menge</th><th>Wert</th></tr></thead><tbody>${c.by_item.map((r) => `<tr><td>${esc(r.key)}</td><td>${Math.round(r.qty * 100) / 100} ${esc(r.unit)}</td><td>${r.unknown ? 'teils unbekannt' : eur(r.value_cents)}</td></tr>`).join('') || '<tr><td colspan="3">Keine</td></tr>'}</tbody></table>
+    <h2>Heute</h2><ul class="plain">${today.map((w) => `<li>${fmtTime(w.created_at)} · ${w.qty} ${esc(w.unit)} ${esc(w.item_name)} · ${esc(WR_DE[w.reason])} · ${esc(w.by_name)} · ${eur(w.value_cents)}${w.media_id ? ` · <a href="/api/media/${w.media_id}" target="_blank" rel="noopener">Foto</a>` : ''}</li>`).join('') || '<li>Keine</li>'}</ul>`;
+}
+async function mHaccp() {
+  const [o, all] = await Promise.all([get(`/api/haccp/overview?branch=${S.branch}`), get(`/api/holds?branch=${S.branch}&all=1`)]);
+  return `<h1>${icon('thermo')} HACCP & Warensperren</h1><p class="note">Grenzwerte nur aus freigegebenem HACCP-Plan mit Quelle. Messwerte ohne freigegebenen Wert werden nur dokumentiert.</p>
+    <div class="stats"><article class="stat ${o.deviations ? 'bad' : ''}"><small>Abweichungen (7 Tage)</small><b>${o.deviations}</b></article><article class="stat ${o.holds.length ? 'bad' : ''}"><small>Gesperrte Ware</small><b>${o.holds.length}</b></article><article class="stat ${o.controls_missed ? 'bad' : ''}"><small>Kontrollen verpasst</small><b>${o.controls_missed}</b></article></div>
+    <h2>Gesperrte Ware</h2>${o.holds.map((h) => `<form data-submit="hold-decide" data-id="${h.id}" class="card form alert-row"><b>${icon('lock')} ${esc(h.item_name)}${h.qty ? ` · ${h.qty} ${esc(h.unit || '')}` : ''}</b><small>${esc(h.reason)} · ${fmtTime(h.created_at)}</small>
+      ${h.media_id ? `<a href="/api/media/${h.media_id}" target="_blank" rel="noopener">Foto</a>` : ''}<label>Korrektur / Begründung<input name="correction" required minlength="3"></label>
+      <div class="row"><button class="secondary" name="act" value="disposed">Entsorgen (→ Warenverlust)</button><button class="primary" name="act" value="released">Freigeben</button></div></form>`).join('') || '<p>Keine gesperrte Ware.</p>'}
+    <h2>Messwerte (7 Tage)</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Aufgabe</th><th>Wert</th><th>Grenze</th><th>Wer / Wann</th></tr></thead><tbody>${o.measures.map((m) => `<tr class="${m.deviation ? 'late' : ''}"><td>${esc(m.title)}</td><td>${m.measured_value} ${esc(m.measure_unit || '')}</td>
+      <td>${m.has_limit ? `${m.limit_min ?? '–'} … ${m.limit_max ?? '–'}<br><small>${esc(m.limit_source || '')}</small>` : '<small>kein freigegebener Wert</small>'}</td><td>${esc(m.by_name || '')}<br><small>${fmtTime(m.completed_at)}</small></td></tr>`).join('') || '<tr><td colspan="4">Keine</td></tr>'}</tbody></table></div>
+    <h2>Temperaturen Kontrolllisten</h2><ul class="plain">${o.temperatures.map((t) => `<li>${esc(t.due_date)} · ${esc(t.list)} · ${t.temperature} °C${t.temp_alarm ? ' <span class="badge change">Alarm</span>' : ''}</li>`).join('') || '<li>Keine</li>'}</ul>
+    <h2>Entscheidungen</h2><ul class="plain">${all.filter((h) => h.status !== 'blocked').map((h) => `<li>${esc(h.item_name)} · ${h.status === 'released' ? 'freigegeben' : 'entsorgt'} · ${esc(h.correction || '')} · ${esc(h.decided_name || '')} ${fmtTime(h.decided_at)}</li>`).join('') || '<li>Keine</li>'}</ul>`;
+}
+const AREA_DE = { hygiene: 'Hygiene', product: 'Produktqualität', cleaning: 'Reinigung', service: 'Kundenservice', organisation: 'Organisation', vehicles: 'Fahrzeuge' };
+async function mInspect() {
+  const [list, items] = await Promise.all([get(`/api/inspections?branch=${S.branch}`), get(`/api/inspection/items?branch=${S.branch}`)]);
+  return `<h1>${icon('shield')} Interne Inspektion</h1><p class="note">0–100 Punkte, gewichtet (${Object.entries(items.weights).map(([k, v]) => `${AREA_DE[k]} ${v}`).join(', ')}); nicht zutreffende Bereiche werden herausgerechnet. Kritische Mängel gelten unabhängig vom Score und gehen an den Betreiber. Jeder Mangel wird zur Störung mit Frist und Nachkontrolle.</p>
+    <form data-submit="insp-new" class="row"><button class="primary">${icon('add')} Neue Inspektion</button></form>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Datum</th><th>Score</th><th>Kritisch</th><th>Offene Mängel</th><th></th></tr></thead><tbody>${list.map((i) => `<tr><td><a href="#/manage/inspection/${i.id}">${fmtTime(i.finished_at || i.started_at)}</a>${i.followup_of ? '<br><small>Nachkontrolle</small>' : ''}</td>
+      <td>${i.status === 'done' ? `<b>${i.score ?? '–'}</b>` : 'Entwurf'}</td><td class="${i.critical_fails ? 'bad-text' : ''}">${i.critical_fails ?? ''}</td><td>${i.open_items}</td>
+      <td>${i.status === 'done' && i.open_items ? `<form data-submit="insp-new" data-follow="${i.id}"><button class="secondary small">Nachkontrolle</button></form>` : ''}</td></tr>`).join('') || '<tr><td colspan="5">Noch keine.</td></tr>'}</tbody></table></div>`;
+}
+async function mInspection(id) {
+  const [i, staff] = await Promise.all([get(`/api/inspections/${id}`), get(`/api/staff?branch=${S.branch}`).catch(() => [])]);
+  const done = i.status === 'done';
+  const byArea = {};
+  i.items.forEach((it) => (byArea[it.area] ||= []).push(it));
+  return `<a class="back-link" href="#/manage/inspect">${icon('back')} Inspektion</a><h1>${icon('shield')} ${i.followup_of ? 'Nachkontrolle' : 'Inspektion'} ${done ? `· Score ${i.score ?? '–'}` : ''}</h1>
+    ${done && i.area_scores ? `<div class="stats">${Object.entries(i.area_scores).map(([k, v]) => `<article class="stat"><small>${AREA_DE[k]}</small><b>${v}</b></article>`).join('')}<article class="stat ${i.critical_fails ? 'bad' : ''}"><small>Kritisch</small><b>${i.critical_fails}</b></article></div>` : ''}
+    <form data-submit="insp-save" data-id="${i.id}" class="form">${Object.entries(byArea).map(([a, arr]) => `<h2>${AREA_DE[a]}</h2>${arr.map((it) => `<fieldset class="yn card" data-item="${it.id}"><legend>${esc(it.text)}${it.critical ? ' <span class="badge change">kritisch</span>' : ''}</legend>
+      <div class="yn-opts">${[['ok', 'in Ordnung'], ['fail', 'Mangel'], ['na', 'entfällt']].map(([v, l]) => `<label class="option"><input type="radio" name="r${it.id}" value="${v}" ${it.answer?.result === v ? 'checked' : ''} ${done ? 'disabled' : ''}><span>${l}</span></label>`).join('')}</div>
+      <input name="n${it.id}" maxlength="300" placeholder="Mangel beschreiben" value="${esc(it.answer?.note || '')}" ${done ? 'disabled' : ''}></fieldset>`).join('')}`).join('')}
+      ${done ? '' : `<div class="grid2"><label>Frist für Nacharbeit<input type="date" name="due_date"></label><label>Verantwortlich<select name="assigned_to"><option value="">–</option>${staff.filter((x) => x.active).map((x) => `<option value="${x.id}">${esc(x.display_name)}</option>`).join('')}</select></label></div>
+      <div class="row"><button class="secondary" name="act" value="save">Zwischenspeichern</button><button class="primary" name="act" value="finish">Abschließen</button></div>`}</form>`;
+}
+async function mPestCtl() {
+  const [pts, log] = await Promise.all([get(`/api/pest/points?branch=${S.branch}`), get(`/api/pest/log?branch=${S.branch}`)]);
+  const PR = { ok: 'in Ordnung', activity: 'Befall/Spuren', damaged: 'beschädigt', missing: 'fehlt' };
+  return `<h1>${icon('bug')} Schädlingskontrolle</h1><p class="note">Kontrollstellen nach dem Plan der Fachfirma anlegen. Befall löst sofort einen kritischen Alarm aus. Keine eigenen Bekämpfungsmittel – Maßnahmen durch die Fachfirma.</p>
+    <h2>Kontrollstellen</h2><ul class="plain">${pts.map((p) => `<li><b>${esc(p.code)}</b> · ${esc(p.location)} · ${p.last_result ? `${PR[p.last_result]} (${fmtTime(p.last_at)})` : 'noch nicht geprüft'}</li>`).join('') || '<li>Keine</li>'}</ul>
+    <form data-submit="pest-point-new" class="card form grid2"><label>Nummer<input name="code" required maxlength="20"></label><label>Ort<input name="location" required maxlength="120"></label>
+      <label>Art<select name="kind"><option value="bait">Köderstation</option><option value="trap">Falle</option><option value="monitor">Monitoring</option><option value="uv">UV-Gerät</option><option value="other">Sonstiges</option></select></label><button class="secondary">Kontrollstelle anlegen</button></form>
+    <form data-submit="pest-action" class="card form"><h3>Maßnahme / Besuch Fachfirma</h3><div class="grid2"><label>Art<select name="kind"><option value="provider_visit">Besuch Fachfirma</option><option value="measure">Maßnahme</option></select></label>
+      <label>Fachfirma<input name="provider" maxlength="120"></label><label>Was wurde gemacht?<input name="description" required maxlength="500"></label><label>Datum<input type="date" name="done_on"></label></div>${photoField('evidence', 'Bericht / Foto')}<button class="primary">Speichern</button></form>
+    <h2>Verlauf</h2><ul class="plain">${log.actions.map((a) => `<li>${esc(a.done_on)} · <b>${a.kind === 'provider_visit' ? 'Fachfirma' : 'Maßnahme'}</b> · ${esc(a.description)}${a.provider ? ` · ${esc(a.provider)}` : ''}${a.media_id ? ` · <a href="/api/media/${a.media_id}" target="_blank" rel="noopener">Nachweis</a>` : ''}</li>`).join('')}
+      ${log.checks.map((c) => `<li>${fmtTime(c.created_at)} · ${esc(c.code)} ${esc(c.location)} · ${PR[c.result]} · ${esc(c.by_name)}${c.media_id ? ` · <a href="/api/media/${c.media_id}" target="_blank" rel="noopener">Foto</a>` : ''}</li>`).join('') || ''}</ul>`;
+}
+async function mStandards() {
+  const list = await get('/api/quality/standards');
+  const CAT = { chicken: 'Chicken', fries: 'Pommes', burger: 'Burger', wrap: 'Wrap', sauce: 'Sauce', drink: 'Getränk', packaging: 'Verpackung', other: 'Sonstiges' };
+  return `<h1>${icon('star')} Sollvorgaben Produkte</h1><p class="note">Nur freigegebene Vorgaben mit Original-Sollbild werden geprüft. Portionen, Kerntemperaturen und Warmhaltezeiten nur aus freigegebener Rezeptur/HACCP-Plan mit Quelle. Jede Änderung setzt auf Entwurf zurück.</p>
+    ${list.map((x) => `<form data-submit="std-edit" data-id="${x.id}" class="card form"><h3>${esc(x.name)} <small>${CAT[x.category]}</small> <span class="badge ${x.status === 'approved' ? 'ok' : 'warn'}">${x.status === 'approved' ? 'freigegeben' : 'Entwurf'}</span></h3>
+      ${x.image_media_id ? `<img class="mini" src="/api/media/${x.image_media_id}" alt="">` : '<p class="bad-text">Sollbild fehlt</p>'}${photoField('sop-std', 'Sollbild (Original)')}
+      <label>Portion (laut Rezeptur)<input name="portion" value="${esc(x.portion || '')}"></label><label>Kriterien<textarea name="criteria" rows="2">${esc(x.criteria || '')}</textarea></label><label>Quelle<input name="source" value="${esc(x.source || '')}"></label>
+      <div class="row"><button class="secondary">Speichern</button>${x.status !== 'approved' ? `<button type="button" class="primary" data-action="std-approve" data-id="${x.id}">Freigeben</button>` : ''}</div></form>`).join('') || '<p>Noch keine Sollvorgaben.</p>'}
+    <form data-submit="std-new" class="card form"><h3>Neue Sollvorgabe</h3><div class="grid2"><label>Produkt<input name="name" required maxlength="80"></label><label>Art<select name="category">${Object.entries(CAT).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+      <label>Portion<input name="portion" maxlength="200"></label><label>Quelle<input name="source" maxlength="300"></label></div><label>Kriterien (Panade, Farbe, Frische, Verpackung …)<textarea name="criteria" rows="2" maxlength="1000"></textarea></label><button class="primary">Anlegen</button></form>`;
+}
+const KIND_DE = { fryer: 'Fritteuse', cooling: 'Kühlung', freezer: 'Tiefkühlung', hood: 'Abzugshaube', ventilation: 'Lüftung', oven: 'Ofen', grill: 'Grill', dishwasher: 'Spülmaschine', ice: 'Eismaschine', coffee: 'Kaffeemaschine', other: 'Sonstiges' };
+async function mDevices() {
+  const list = await get(`/api/devices?branch=${S.branch}`);
+  return `<h1>${icon('settings')} Wartung & Geräte</h1><p class="note">Defekte melden alle Mitarbeiter mit Foto. Sicherheitsmangel sperrt das Gerät sofort. Prüfpläne legst du an; für Abzugshauben werden die Prüfungen aus BGN ASI 2.15 vorgeschlagen.</p>
+    ${list.map((d) => `<a class="card device-row ${d.blocked ? 'blocked' : ''}" href="#/manage/device/${d.id}"><b>${esc(d.name)}</b> <small>${KIND_DE[d.kind]} · ${esc(d.serial || 'ohne Seriennr.')}</small>
+      ${d.blocked ? `<span class="badge change">gesperrt</span>` : ''}${d.plans.filter((p) => p.overdue).length ? `<span class="badge warn">${d.plans.filter((p) => p.overdue).length} Prüfung fällig</span>` : ''}${d.next_service_on ? `<small>Termin ${esc(d.next_service_on)}</small>` : ''}</a>`).join('') || '<p>Noch keine Geräte.</p>'}
+    <form data-submit="device-new" class="card form"><h3>Gerät hinzufügen</h3><div class="grid2"><label>Bezeichnung<input name="name" required maxlength="80"></label>
+      <label>Art<select name="kind">${Object.entries(KIND_DE).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+      <label>Hersteller<input name="manufacturer" maxlength="80"></label><label>Modell<input name="model" maxlength="80"></label><label>Seriennummer<input name="serial" maxlength="80"></label>
+      <label>Standort<input name="location" maxlength="80"></label><label>Dienstleister<input name="provider" maxlength="120"></label></div><button class="primary">Hinzufügen</button></form>`;
+}
+async function mDevice(id) {
+  const d = await get(`/api/devices/${id}`);
+  const T = { defect: 'Defekt', service: 'Wartung', repair: 'Reparatur', inspection: 'Prüfung', unblock: 'Freigabe' };
+  return `<a class="back-link" href="#/manage/devices">${icon('back')} Wartung & Geräte</a><h1>${icon('settings')} ${esc(d.name)}</h1>
+    ${d.blocked ? `<form data-submit="device-unblock" data-id="${d.id}" class="card form alert-row"><b>${icon('warn')} Gesperrt: ${esc(d.blocked_reason || '')}</b><small>${fmtTime(d.blocked_at)}</small>
+      <label>Wie wurde der Mangel behoben?<input name="note" required maxlength="300"></label><button class="primary">Wieder freigeben</button></form>` : ''}
+    <div class="stats"><article class="stat"><small>Kosten gesamt</small><b>${eur(d.cost_cents)}</b></article><article class="stat"><small>Einträge</small><b>${d.events.length}</b></article></div>
+    <h2>Prüfpläne</h2><ul class="plain">${d.plans.map((p) => `<li><b>${esc(p.title)}</b> · alle ${p.interval_months} Monat(e)${p.specialist ? ' · Fachpersonal' : ''} · ${p.last_done_on ? `zuletzt ${esc(p.last_done_on)}, fällig ${esc(p.due_on)}` : '<span class="bad-text">noch nie erfasst</span>'}${p.source ? `<br><small>Quelle: ${esc(p.source)}</small>` : ''}</li>`).join('') || '<li>Keine.</li>'}</ul>
+    <form data-submit="device-service" data-id="${d.id}" class="card form"><h3>Wartung / Reparatur / Prüfung erfassen</h3><div class="grid2">
+      <label>Art<select name="type"><option value="inspection">Prüfung</option><option value="service">Wartung</option><option value="repair">Reparatur</option></select></label>
+      <label>Prüfplan (optional)<select name="plan_id"><option value="">–</option>${d.plans.map((p) => `<option value="${p.id}">${esc(p.title)}</option>`).join('')}</select></label>
+      <label>Was wurde gemacht?<input name="description" required maxlength="500"></label><label>Dienstleister<input name="provider" maxlength="120" value="${esc(d.provider || '')}"></label>
+      <label>Kosten € (optional)<input name="cost" inputmode="decimal"></label><label>Datum<input type="date" name="done_on"></label></div>${photoField('evidence', tr('take_photo'))}<button class="primary">Speichern</button></form>
+    <h2>Historie</h2><ul class="plain">${d.events.map((e) => `<li>${fmtTime(e.created_at)} · <b>${T[e.type]}</b>${e.safety ? ' <span class="badge change">Sicherheit</span>' : ''} · ${esc(e.description)} · ${esc(e.by_name)}${e.provider ? ` · ${esc(e.provider)}` : ''}${e.cost_cents != null ? ` · ${eur(e.cost_cents)}` : ''}${e.media_id ? ` · <a href="/api/media/${e.media_id}" target="_blank" rel="noopener">Foto</a>` : ''}</li>`).join('') || '<li>Keine Einträge.</li>'}</ul>
+    <form data-submit="device-edit" data-id="${d.id}" class="card form"><h3>Stammdaten</h3><div class="grid2"><label>Bezeichnung<input name="name" value="${esc(d.name)}"></label><label>Hersteller<input name="manufacturer" value="${esc(d.manufacturer || '')}"></label>
+      <label>Modell<input name="model" value="${esc(d.model || '')}"></label><label>Seriennummer<input name="serial" value="${esc(d.serial || '')}"></label><label>Standort<input name="location" value="${esc(d.location || '')}"></label>
+      <label>Dienstleister<input name="provider" value="${esc(d.provider || '')}"></label><label>Nächster Wartungstermin<input type="date" name="next_service_on" value="${esc(d.next_service_on || '')}"></label></div><button class="secondary">Speichern</button></form>
+    <form data-submit="device-plan" data-id="${d.id}" class="card form"><h3>Prüfplan hinzufügen</h3><div class="grid2"><label>Was prüfen?<input name="title" required maxlength="120"></label><label>Alle … Monate<input type="number" name="interval_months" min="1" max="60" required></label>
+      <label>Quelle (Hersteller/Plan)<input name="source" maxlength="300"></label><label class="check"><input type="checkbox" name="specialist"> nur Fachpersonal</label></div><button class="secondary">Hinzufügen</button></form>`;
+}
+async function mPrices() {
+  const list = await get(`/api/prices?branch=${S.branch}`);
+  return `<h1>${icon('box')} Einkaufspreise</h1><p class="note">Nur für die Bewertung von Warenverlust. Preis je Einheit des Artikels, gültig ab Datum. Mitarbeiter sehen keine Preise. Ohne Preis bleibt der Wert unbekannt.</p>
+    ${list.map((i) => `<form data-submit="price" data-id="${i.id}" class="card form price-row"><b>${esc(i.name)}</b><small>${esc(i.category)} · je ${esc(i.unit)} · aktuell ${eur(i.price_cents)}</small>
+      <div class="grid2"><label>Preis €<input name="price" inputmode="decimal" required value="${i.price_cents != null ? (i.price_cents / 100).toFixed(2).replace('.', ',') : ''}"></label><label>gültig ab<input type="date" name="valid_from"></label></div><button class="secondary small">Speichern</button></form>`).join('')}`;
+}
+
+async function mOps() {
+  const d = await get('/api/ops/overview');
+  const k = (label, v, bad) => `<article class="stat ${v && bad ? 'bad' : ''}"><small>${label}</small><b>${v}</b></article>`;
+  return `<h1>${icon('dash')} Betreiber-Übersicht · ${esc(d.date)}</h1><p class="note">Alle Filialen im Vergleich. Rot = braucht Aufmerksamkeit.</p>
+    ${d.branches.map((b) => `<section class="card ops-branch"><h2>${esc(b.branch.name)}</h2>
+      <div class="stats">${k('Aufgaben heute', `${b.tasks_done}/${b.tasks}`, 0)}${k('Überfällig', b.tasks_overdue, 1)}${k('Kontrollen verpasst', b.controls_missed, 1)}
+        ${k('Störungen offen', b.problems_open, 0)}${k('davon überfällig', b.problems_overdue, 1)}${k('kritisch', b.problems_critical, 1)}
+        ${k('Bestandsalarme', b.stock_alerts, 1)}${k('Gesperrt (Fahrzeug/Gerät)', b.vehicles_blocked + b.fryers_blocked, 1)}${k('Nachschulung', b.retrainings_open, 0)}</div>
+      <p class="note">Bericht gestern: ${b.report_yesterday ? `Version ${b.report_yesterday.version}` : 'noch keiner'}</p>
+      <div class="row"><a class="secondary" href="#/manage/dashboard" data-action="switch-branch" data-id="${b.branch.id}">Details</a><a class="secondary" href="#/manage/dayreport" data-action="switch-branch" data-id="${b.branch.id}">Tagesbericht</a><a class="secondary" href="#/manage/problems" data-action="switch-branch" data-id="${b.branch.id}">Störungen</a></div></section>`).join('')}`;
+}
+
+async function mDayReport(arg) {
+  const date = arg || new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date());
+  const r = await get(`/api/reports/daily?${qs({ branch: S.branch, date })}`);
+  const rep = r.report;
+  const SH = { open: 'Öffnung', run: 'Betrieb', close: 'Schließung' };
+  const t = (x) => `<li class="rep-task ${x.late ? 'late' : ''} st-${x.status}"><div><b>${esc(x.title)}</b> <small>${SH[x.shift]}</small></div>
+      <div class="rep-meta"><span class="badge ${x.done ? 'ok' : 'warn'}">${esc(STATUS_DE[x.status] || x.status)}</span>${x.rework ? ' <span class="badge change">Nacharbeit</span>' : ''}${x.late ? ' <span class="badge change">verspätet</span>' : ''}${x.photo_missing ? ' <span class="badge change">Foto fehlt</span>' : ''}</div>
+      <small>Soll: ${x.due_at ? fmtTime(x.due_at) : '–'} · Erledigt: ${x.completed_at ? fmtTime(x.completed_at) : '–'} · Fotos: ${x.photos}${x.measured_value != null ? ` · Wert ${x.measured_value} ${esc(x.unit || '')}` : ''}${x.approved_by ? ` · Freigabe ${esc(x.approved_by)} ${fmtTime(x.approved_at)}` : ''}</small></li>`;
+  const prev = new Date(date + 'T12:00:00Z'); prev.setUTCDate(prev.getUTCDate() - 1);
+  const next = new Date(date + 'T12:00:00Z'); next.setUTCDate(next.getUTCDate() + 1);
+  return `<h1>${icon('report')} Tagesbericht ${esc(rep.branch.name)} · ${esc(date)}</h1>
+    <div class="row"><a class="secondary" href="#/manage/dayreport/${prev.toISOString().slice(0, 10)}">${icon('back')} Vortag</a><a class="secondary" href="#/manage/dayreport/${next.toISOString().slice(0, 10)}">Folgetag</a>
+      <a class="secondary" href="/api/reports/daily.csv?${qs({ branch: S.branch, date })}" download>${icon('box')} Excel (CSV)</a><button class="secondary" data-action="print">PDF / Drucken</button></div>
+    <p class="banner ${r.final ? 'ok' : ''}">${r.final ? `Abgeschlossen · Version ${r.version} · erstellt ${fmtTime(r.generated_at)}` : 'Vorläufig – der Tag ist noch nicht abgeschlossen'}</p>
+    ${r.versions.length > 1 ? `<p class="note">Versionen: ${r.versions.map((v) => `<a href="#/manage/dayreport/${date}" data-action="noop">v${v.version}</a> ${fmtTime(v.generated_at)}${v.reason ? ` (${esc(v.reason)}, ${esc(v.by_name || '')})` : ''}`).join(' · ')}</p>` : ''}
+    <div class="stats"><article class="stat"><small>Erledigt</small><b>${rep.totals.done}/${rep.totals.tasks}</b></article><article class="stat ${rep.totals.late ? 'bad' : ''}"><small>Verspätet</small><b>${rep.totals.late}</b></article>
+      <article class="stat ${rep.totals.rework ? 'bad' : ''}"><small>Nacharbeit</small><b>${rep.totals.rework}</b></article><article class="stat ${rep.totals.photo_missing ? 'bad' : ''}"><small>Foto fehlt</small><b>${rep.totals.photo_missing}</b></article>
+      <article class="stat ${rep.totals.controls_missed ? 'bad' : ''}"><small>Kontrollen verpasst</small><b>${rep.totals.controls_missed}</b></article></div>
+    ${rep.people.map((p) => `<details class="card person" ${rep.people.length <= 3 ? 'open' : ''}><summary><b>${esc(p.name)}</b> · ${p.done}/${p.assigned} erledigt${p.open ? ` · ${p.open} offen` : ''}${p.late ? ` · <span class="bad-text">${p.late} verspätet</span>` : ''}${p.rework ? ` · ${p.rework} Nacharbeit` : ''}</summary>
+      <ul class="plain rep-list">${p.tasks.map(t).join('')}</ul></details>`).join('') || '<p>Keine Aufgaben mit Namen.</p>'}
+    ${rep.unassigned_open.length ? `<h2>Offen und niemandem zugewiesen (${rep.unassigned_open.length})</h2><ul class="plain">${rep.unassigned_open.map((x) => `<li>${esc(x.title)} · ${SH[x.shift]}</li>`).join('')}</ul>` : ''}
+    ${rep.controls_missed.length ? `<h2>Fehlende Kontrollen</h2><ul class="plain">${rep.controls_missed.map((c) => `<li>${esc(c.list)} · ${esc(c.due_time)} · ${esc(c.assigned || 'nicht zugewiesen')}</li>`).join('')}</ul>` : ''}
+    <h2>Freigabe der Schichten</h2><ul class="plain">${rep.approvals.map((a) => `<li>${SH[a.shift]}: ${a.by ? `${esc(a.by)} · ${fmtTime(a.at)}` : '<span class="bad-text">nicht freigegeben</span>'}</li>`).join('')}</ul>
+    ${rep.problems.length ? `<h2>Störungen des Tages</h2><ul class="plain">${rep.problems.map((x) => `<li>${esc(PCAT_DE[x.category] || '')} ${esc(x.description)} · ${PRIO_DE[x.priority] || ''}</li>`).join('')}</ul>` : ''}
+    ${rep.retraining.length ? `<h2>Nachschulungen</h2><ul class="plain">${rep.retraining.map((x) => `<li>${esc(x.name)} · ${esc(x.reason)}</li>`).join('')}</ul>` : ''}
+    <form data-submit="report-correct" data-date="${date}" class="card form no-print"><h3>Korrektur (neue Version)</h3><label>Grund<input name="reason" required minlength="3"></label><button class="secondary">Neue Version erzeugen</button></form>
+    <form data-submit="report-settings" class="card form no-print"><h3>Einstellungen</h3><p class="note">Tagesabschluss = Filialschluss (Uhrzeiten vor 06:00 zählen zum Folgetag). Sollzeiten je Schicht optional – ohne Sollzeit wird nichts als verspätet markiert. Keine Arbeitszeiterfassung.</p>
+      <div class="grid2"><label>Tagesabschluss<input type="time" name="day_close_time" value="${esc(rep.settings.day_close_time)}"></label>
+      <label>Soll Öffnung<input type="time" name="due_open" value="${esc(rep.settings.due.open || '')}"></label><label>Soll Betrieb<input type="time" name="due_run" value="${esc(rep.settings.due.run || '')}"></label><label>Soll Schließung<input type="time" name="due_close" value="${esc(rep.settings.due.close || '')}"></label>
+      <label>Aufbewahrung in Tagen (leer = unbegrenzt)<input type="number" min="30" max="3650" name="retention_days" value="${rep.settings.retention_days ?? ''}"></label></div><button class="primary">Speichern</button></form>`;
+}
+
+async function mRetrain() {
+  const [list, areas] = await Promise.all([get(`/api/retrainings?branch=${S.branch}`), get(`/api/train?branch=${S.branch}&lang=de`)]);
+  const mods = areas.flatMap((a) => (a.levels || a.modules || []).map((m) => ({ id: m.id ?? m.module_id, label: `${a.title?.de || a.title} – Stufe ${m.level}` }))).filter((m) => m.id);
+  const ST = { proposed: ['warn', 'Vorschlag'], open: ['warn', 'angeordnet'], done: ['ok', 'erledigt'], dismissed: ['', 'verworfen'] };
+  return `<h1>${icon('school')} Nachschulung</h1><p class="note">Bei wiederkehrender dokumentierter Nacharbeit schlägt die App eine Nachschulung vor. Die Leitung prüft und ordnet an. Bei Sicherheitsmängeln ist zusätzlich die praktische Freigabe nötig.</p>
+    ${list.map((r) => `<section class="card"><p><span class="badge ${ST[r.status][0]}">${ST[r.status][1]}</span> ${r.safety ? '<span class="badge change">Sicherheit</span>' : ''} <b>${esc(r.name)}</b> <small>${fmtTime(r.created_at)}</small></p>
+      <p>${esc(r.reason)}</p>${r.area_title ? `<p class="note">${esc(r.area_title.de)} – Stufe ${r.level}</p>` : ''}
+      ${r.status === 'proposed' ? `<form data-submit="retrain-review" data-id="${r.id}" class="form"><label>Schulungsstufe<select name="module_id">${mods.map((m) => `<option value="${m.id}">${esc(m.label)}</option>`).join('')}</select></label>
+        <label>Notiz<input name="note"></label><div class="row">${r.safety ? '' : '<button class="secondary" name="act" value="no">Verwerfen</button>'}<button class="primary" name="act" value="yes">Anordnen</button></div></form>` : ''}</section>`).join('') || '<p>Keine Nachschulungen.</p>'}`;
 }
 
 async function mReport(arg) {
@@ -1579,8 +1882,14 @@ async function mStock() {
 }
 
 async function mOil() {
-  const fryers = await get(`/api/oil?branch=${S.branch}`);
-  return `<h1>${icon('oil')} Öl-Grenzwerte</h1><p class="note">Nur Werte aus Herstellerangabe oder freigegebenem HACCP-Plan eintragen – mit Quelle. Ohne Grenzwert entscheidet die Leitung; die App gibt dann keine Freigabe.</p>
+  const [fryers, costs] = await Promise.all([get(`/api/oil?branch=${S.branch}`), get(`/api/oil/costs?branch=${S.branch}`).catch(() => null)]);
+  const oc = costs?.branches[0];
+  const costHtml = oc ? `<section class="card"><h2>${icon('oil')} Ölverbrauch und Kosten (Monat)</h2>
+    <div class="stats"><article class="stat"><small>Liter</small><b>${oc.current.litres}</b></article><article class="stat"><small>Kosten</small><b>${eur(oc.current.cost_cents)}</b></article>
+      <article class="stat ${oc.current.unknown_price_litres ? 'bad' : ''}"><small>Liter ohne Preis</small><b>${oc.current.unknown_price_litres}</b></article><article class="stat"><small>Vormonat</small><b>${eur(oc.previous.cost_cents)}</b><small>${oc.previous.litres} l</small></article></div>
+    <table class="tbl"><thead><tr><th>Fritteuse</th><th>Wechsel</th><th>Nachfüllen</th><th>Liter</th><th>Kosten</th></tr></thead><tbody>${oc.current.fryers.map((f) => `<tr><td>${esc(f.fryer)}</td><td>${f.changes}</td><td>${f.topups}</td><td>${Math.round(f.litres * 10) / 10}</td><td>${f.unknown_litres ? 'teils unbekannt' : eur(f.cost_cents)}</td></tr>`).join('') || '<tr><td colspan="5">Keine Einträge</td></tr>'}</tbody></table>
+    <form data-submit="oil-price" class="form grid2"><label>Ölpreis € je Liter (aktuell ${eur(oc.price_cents_per_l)})<input name="price_per_l" inputmode="decimal" required></label><label>gültig ab<input type="date" name="valid_from"></label><label>Notiz<input name="note" maxlength="120"></label><button class="secondary">Speichern</button></form></section>` : '';
+  return `${costHtml}<h1>${icon('oil')} Öl-Grenzwerte</h1><p class="note">Nur Werte aus Herstellerangabe oder freigegebenem HACCP-Plan eintragen – mit Quelle. Ohne Grenzwert entscheidet die Leitung; die App gibt dann keine Freigabe.</p>
     ${fryers.map((f) => `<form data-submit="oil-limits" data-id="${f.id}" class="card form"><h2>${esc(f.name)} <small>${esc(f.manufacturer || '')} ${esc(f.model || '')}</small></h2><div class="grid2">
       <label>Wechsel ab TPM %<input name="tpm_limit" type="number" step="0.5" min="1" max="100" value="${f.tpm_limit ?? ''}"></label>
       <label>Warnung ab TPM %<input name="tpm_warn" type="number" step="0.5" min="1" max="100" value="${f.tpm_warn ?? ''}"></label>
@@ -1648,6 +1957,13 @@ async function route() {
   switch (a) {
     case 'academy': return viewAcademy();
     case 'tasks': return viewTaskList(b);
+    case 'myproblems': return viewMyProblems();
+    case 'waste': return viewWaste();
+    case 'report': return viewReportHub();
+    case 'hold': return viewHold();
+    case 'pestpoints': return viewPestPoints();
+    case 'quality': return b ? viewQualityCheck(b) : viewQuality();
+    case 'devices': return b ? viewDeviceDefect(b) : viewDevices();
     case 'learn': return b ? viewCourse(b) : viewLearn();
     case 'exam': return viewExam(b);
     case 'timer': return viewTimer();
@@ -1697,6 +2013,8 @@ document.addEventListener('click', async (ev) => {
     if (A === 'set-lang') { setLang(el.dataset.lang); return route(); }
     if (A === 'demo') { await post('/api/demo/session', { persona: el.dataset.persona }); await loadMe(); S.branch = S.me.branches[0]?.id; localStorage.setItem('fh_branch', S.branch); location.hash = el.dataset.persona.startsWith('employee') ? '#/shift' : '#/manage/dashboard'; return route(); }
     if (A === 'speak-lang') { const old = S.lang; S.lang = el.dataset.lang; speak(el.dataset.text); S.lang = old; return; }
+    if (A === 'std-approve') { await post(`/api/quality/standards/${el.dataset.id}/approve`); S.flash = { type: 'ok', text: 'Freigegeben.' }; return route(); }
+    if (A === 'switch-branch') { S.branch = Number(el.dataset.id); try { localStorage.setItem('fh_branch', S.branch); } catch {} }
     if (A === 'drive-shift') { S.driveShift = el.dataset.shift; return route(); }
     if (A === 'sync-now') { await syncNow(true); return route(); }
     if (A === 'draft-discard') { if (!confirm(tr('draft_discard_q'))) return; await Drafts.deleteDraft(el.dataset.id); await refreshDrafts(); return route(); }
@@ -1776,7 +2094,7 @@ document.addEventListener('change', async (ev) => {
       const label = el.closest('.photo-field');
       label?.classList.add('busy');
       const purpose = el.dataset.purpose;
-      const apiPurpose = purpose.startsWith('oil-') ? 'oil' : purpose.startsWith('sop-') ? 'sop' : ['fuel', 'interior'].includes(purpose) ? 'evidence' : purpose;
+      const apiPurpose = purpose.startsWith('oil-') ? 'oil' : purpose.startsWith('sop-') ? 'sop' : ['fuel', 'interior', 'before'].includes(purpose) ? 'evidence' : purpose;
       const preview = f.type.startsWith('image/') ? URL.createObjectURL(f) : null;
       try {
         const r = await uploadPhoto(f, apiPurpose);
@@ -1824,7 +2142,7 @@ document.addEventListener('submit', async (ev) => {
       case 'cert-followup': await post('/api/certificates/followup', { branch: S.branch, user_id: Number(form.dataset.user), issued_on: fd.issued_on }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'cert-links': await api('PUT', '/api/admin/cert-links', { ifsg43: { url: fd.ifsg_url, text: fd.ifsg_text }, metro_hygiene: { url: fd.metro_url, text: fd.metro_text } }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'problem': {
-        const body = { description: fd.description, media_id: S.photo?.purpose === 'problem' ? S.photo.id : undefined };
+        const body = { description: fd.description, category: fd.category, priority: fd.critical ? 'critical' : 'normal', media_id: S.photo?.purpose === 'problem' ? S.photo.id : undefined };
         if (form.dataset.task) await post(`/api/tasks/${form.dataset.task}/problem`, body); else await post('/api/problems', { ...body, branch: S.branch });
         S.photo = null; S.flash = { type: 'ok', text: tr('problem_sent') }; location.hash = '#/shift'; break;
       }
@@ -1942,7 +2260,40 @@ document.addEventListener('submit', async (ev) => {
         break;
       }
       case 'count': { const r = await post('/api/stock/count', { branch: S.branch, item_id: Number(form.dataset.item), counted: fd.counted }); S.flash = { type: 'ok', text: `Inventur gebucht (Differenz ${r.diff})` }; break; }
+      case 'hold': await post('/api/holds', { branch: S.branch, item_id: fd.item_id || null, item_name: fd.item_name, qty: fd.qty, source: fd.source, reason: fd.reason, media_id: S.photo?.purpose === 'evidence' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: 'warn', text: tr('hold_done') }; return route();
+      case 'pest-point': await post(`/api/pest/points/${form.dataset.id}/check`, { result: fd.result, note: fd.note, media_id: S.photo?.purpose === 'problem' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: fd.result === 'ok' ? 'ok' : 'error', text: fd.result === 'ok' ? tr('saved') : tr('problem_sent') }; return route();
+      case 'quality-check': await post('/api/quality/checks', { branch: S.branch, standard_id: Number(form.dataset.id), result: fd.result, deviation: fd.deviation, correction: fd.correction, media_id: S.photo?.purpose === 'evidence' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: 'ok', text: tr('saved') }; location.hash = '#/quality'; return;
+      case 'hold-decide': await post(`/api/holds/${form.dataset.id}/decide`, { decision: submitter?.value, correction: fd.correction }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'insp-new': { const r = await post('/api/inspections', { branch: S.branch, followup_of: form.dataset.follow || undefined }); location.hash = `#/manage/inspection/${r.id}`; return; }
+      case 'insp-save': case 'insp-finish': {
+        const ids = [...form.querySelectorAll('[data-item]')].map((x) => Number(x.dataset.item));
+        const answers = ids.filter((i) => fd['r' + i]).map((i) => ({ item_id: i, result: fd['r' + i], note: fd['n' + i] }));
+        await api('PUT', `/api/inspections/${form.dataset.id}/answers`, { answers });
+        if (submitter?.value === 'finish') { const r = await post(`/api/inspections/${form.dataset.id}/finish`, { due_date: fd.due_date || undefined, assigned_to: fd.assigned_to || undefined }); S.flash = { type: r.critical_fails ? 'error' : 'ok', text: `Score ${r.score ?? '–'} · kritische Mängel: ${r.critical_fails}` }; }
+        else S.flash = { type: 'ok', text: tr('saved') };
+        break;
+      }
+      case 'pest-point-new': await post('/api/pest/points', { branch: S.branch, code: fd.code, location: fd.location, kind: fd.kind }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'pest-action': await post('/api/pest/actions', { branch: S.branch, kind: fd.kind, description: fd.description, provider: fd.provider, done_on: fd.done_on || undefined, media_id: S.photo?.purpose === 'evidence' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'std-new': await post('/api/quality/standards', { name: fd.name, category: fd.category, portion: fd.portion, criteria: fd.criteria, source: fd.source }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'std-edit': await api('PUT', `/api/quality/standards/${form.dataset.id}`, { portion: fd.portion, criteria: fd.criteria, source: fd.source, image_media_id: S.photos['sop-std']?.id }); S.photos = {}; S.flash = { type: 'ok', text: 'Gespeichert – als Entwurf, bitte erneut freigeben.' }; break;
+      case 'device-defect': { const r = await post(`/api/devices/${form.dataset.id}/defect`, { description: fd.description, safety: !!fd.safety, media_id: S.photo?.purpose === 'problem' ? S.photo.id : undefined }); S.photo = null;
+        S.flash = r.blocked ? { type: 'error', text: tr('device_blocked_now') } : { type: 'ok', text: tr('problem_sent') }; location.hash = '#/devices'; return; }
+      case 'device-new': await post('/api/devices', { branch: S.branch, name: fd.name, kind: fd.kind, manufacturer: fd.manufacturer, model: fd.model, serial: fd.serial, location: fd.location, provider: fd.provider }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'device-edit': await api('PUT', `/api/devices/${form.dataset.id}`, { name: fd.name, manufacturer: fd.manufacturer, model: fd.model, serial: fd.serial, location: fd.location, provider: fd.provider, next_service_on: fd.next_service_on }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'device-service': await post(`/api/devices/${form.dataset.id}/service`, { type: fd.type, description: fd.description, provider: fd.provider, cost: fd.cost, done_on: fd.done_on || undefined, plan_id: fd.plan_id || undefined, media_id: S.photo?.purpose === 'evidence' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'device-unblock': await post(`/api/devices/${form.dataset.id}/unblock`, { note: fd.note }); S.flash = { type: 'ok', text: 'Gerät wieder freigegeben.' }; break;
+      case 'device-plan': await post(`/api/devices/${form.dataset.id}/plans`, { title: fd.title, interval_months: Number(fd.interval_months), specialist: !!fd.specialist, source: fd.source }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'waste': await post('/api/stock/movement', { branch: S.branch, item_id: Number(form.dataset.item), type: 'waste', quantity: fd.quantity, note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'waste-entry': await post('/api/waste', { branch: S.branch, item_id: fd.item_id || null, item_name: fd.item_name, qty: fd.qty, unit: fd.unit, reason: fd.reason, note: fd.note, media_id: S.photo?.purpose === 'evidence' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: 'ok', text: tr('saved') }; return route();
+      case 'price': await api('PUT', `/api/prices/${form.dataset.id}`, { branch: S.branch, price: fd.price, valid_from: fd.valid_from || undefined }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'oil-price': await api('PUT', '/api/oil/price', { branch: S.branch, price_per_l: fd.price_per_l, valid_from: fd.valid_from || undefined, note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'problem-edit': await api('PATCH', `/api/problems/${form.dataset.id}`, { category: fd.category, priority: fd.priority, assigned_to: fd.assigned_to, due_at: fd.due_at }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'problem-verify': await post(`/api/problems/${form.dataset.id}/verify`, { ok: submitter?.value === 'ok', note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'problem-fix': await post(`/api/problems/${form.dataset.id}/fix`, { note: fd.note, media_id: S.photo?.purpose === 'problem' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'report-correct': await post('/api/reports/daily/regenerate', { branch: S.branch, date: form.dataset.date, reason: fd.reason }); S.flash = { type: 'ok', text: 'Neue Version erzeugt' }; break;
+      case 'report-settings': await api('PUT', '/api/reports/settings', { branch: S.branch, day_close_time: fd.day_close_time, due_open: fd.due_open, due_run: fd.due_run, due_close: fd.due_close, retention_days: fd.retention_days }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'retrain-review': await post(`/api/retrainings/${form.dataset.id}/review`, { approve: submitter?.value === 'yes', module_id: Number(fd.module_id), note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'problem-action': await post(`/api/problems/${form.dataset.id}/${submitter?.value === 'rework' ? 'rework' : 'resolve'}`, { note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'approve-shift': await post('/api/shifts/approve', { branch: S.branch, shift: form.dataset.shift, date: form.dataset.date, note: fd.note }); S.flash = { type: 'ok', text: 'Schicht freigegeben' }; break;
       case 'tpl-new': await post('/api/templates', { branch: S.branch, shift: fd.shift, title_de: fd.title_de, hint_de: fd.hint_de, requires_photo: !!fd.requires_photo, station_id: fd.station_id || null, category: fd.category, interval_days: fd.interval_days }); S.flash = { type: 'ok', text: tr('saved') }; break;
@@ -2031,6 +2382,17 @@ document.addEventListener('submit', async (ev) => {
 
 window.addEventListener('hashchange', () => { if (!location.hash.startsWith('#/shift')) { S.photo = null; S.photos = {}; } if (!location.hash.startsWith('#/timer')) clearInterval(timerTick); route(); });
 const toggleOffline = () => { const b = document.getElementById('offline-banner'); if (b) b.hidden = navigator.onLine; };
+// Verlauf einer Störung beim Aufklappen laden
+document.addEventListener('toggle', async (ev) => {
+  const d = ev.target;
+  if (!(d instanceof HTMLDetailsElement) || !d.dataset.history || !d.open || d.dataset.loaded) return;
+  d.dataset.loaded = '1';
+  try {
+    const evs = await get(`/api/problems/${d.dataset.history}/events`);
+    const LBL = { reported: 'gemeldet', update: 'geändert', rework: 'Nacharbeit angefordert', fixed: 'Korrektur gemeldet', resolved: 'als erledigt bestätigt', reopened: 'Nachkontrolle nicht bestanden', verified: 'nachkontrolliert' };
+    d.querySelector('.history').innerHTML = `<ol class="plain">${evs.map((e) => `<li><small>${fmtTime(e.created_at)}</small> · ${esc(e.actor || 'System')}: ${esc(LBL[e.action] || e.action)}${e.note ? ` – ${esc(e.note)}` : ''}</li>`).join('')}</ol>`;
+  } catch { d.dataset.loaded = ''; }
+}, true);
 window.addEventListener('online', () => { toggleOffline(); syncNow(); });
 window.addEventListener('offline', toggleOffline);
 

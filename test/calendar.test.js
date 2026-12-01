@@ -16,13 +16,13 @@ describe('Operationskalender Reinigung: früh/laufend/spät/wöchentlich/monatli
   test('Kalender-Aufgaben in allen Rhythmen vorhanden; erneutes Ergänzen erzeugt keine Doppelten', async () => {
     const q = (sql, ...a) => srv.db.prepare(sql).all(...a);
     const cal = q("SELECT seed_key, shift, frequency, month_day, zone FROM task_templates WHERE branch_id = ? AND seed_key LIKE 'cal:%'", HALLE);
-    assert.equal(cal.length, 15);
+    assert.equal(cal.length, 17);
     for (const sh of ['open', 'run', 'close']) assert.ok(cal.some((c) => c.shift === sh && c.frequency === 'daily'), sh);
     assert.ok(cal.filter((c) => c.frequency === 'weekly').length >= 2);
     assert.ok(cal.filter((c) => c.frequency === 'monthly' && c.month_day).length >= 3);
-    assert.ok(cal.every((c) => c.zone));
+    assert.ok(cal.filter((c) => !c.seed_key.startsWith('cal:lead') && !c.seed_key.startsWith('cal:mo-maint') && !c.seed_key.startsWith('cal:mo-damage')).every((c) => c.zone));
     seedCalendar(srv.db, HALLE);
-    assert.equal(q("SELECT 1 FROM task_templates WHERE branch_id = ? AND seed_key LIKE 'cal:%'", HALLE).length, 15);
+    assert.equal(q("SELECT 1 FROM task_templates WHERE branch_id = ? AND seed_key LIKE 'cal:%'", HALLE).length, 17);
     // bestehende Reinigungsaufgaben bekommen eine Zone
     assert.equal(q("SELECT zone FROM task_templates WHERE branch_id = ? AND json_extract(title, '$.de') = 'Panierstation reinigen'", HALLE)[0].zone, 'raw_poultry');
     assert.equal(q("SELECT zone FROM task_templates WHERE branch_id = ? AND json_extract(title, '$.de') = 'Toiletten prüfen und reinigen'", HALLE)[0].zone, 'wc');

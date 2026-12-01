@@ -5,6 +5,7 @@ on:
   pull_request:
 jobs:
   test:
+    name: API- und Unit-Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -13,3 +14,26 @@ jobs:
           node-version: 24
       - run: node --version
       - run: npm test
+  e2e:
+    name: Browser-E2E (Handy 390×844)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Playwright (nur für den Test, nicht Teil der App)
+        run: mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm install --no-audit --no-fund playwright@1
+      - name: E2E
+        env:
+          PLAYWRIGHT_MODULE: /tmp/pw/node_modules/
+          CHROME_PATH: /usr/bin/google-chrome
+        run: npm run e2e
+      - name: Screenshots und Ergebnis
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ github.sha }}
+          path: |
+            docs/screenshots
+            docs/E2E_RESULTS.md
