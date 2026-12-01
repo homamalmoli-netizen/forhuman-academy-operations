@@ -21,6 +21,85 @@ export const AREA_GUIDES = [
   ['bereich-notfall', 'Sicherheit', 'warn', 'Notfall und Problem melden', ['Bei Gefahr: Menschen zuerst, Notruf 112.', 'Notfallplan der Filiale befolgen.', 'Problem in der App melden, Foto.', 'Leitung informieren.']],
 ];
 
+
+// Handbuch-SOPs (Issue #20, Kommentar 30.11.): Entwürfe DE + AR (AR ungeprüft). Aufbau je SOP: Wann · Wer · Material ·
+// Schritte · Richtig/Falsch · Qualitätskriterium · Fehlerkorrektur. Keine Rezeptur-, Chemie-, Temperatur- oder Gerätewerte –
+// diese kommen nur aus freigegebenen Plänen. Quellen: BfR „Hygieneregeln in der Gemeinschaftsgastronomie“, IHK „HACCP in der Praxis“,
+// DGUV Regel 110-003 / BGN. Fachliche Freigabe durch den Betreiber erforderlich.
+const BFR = 'Quelle: BfR Hygieneregeln Gemeinschaftsgastronomie (bfr.bund.de)';
+const IHK = 'Quelle: IHK „HACCP in der Praxis“ (ihk.de)';
+const DGUV = 'Quelle: DGUV Regel 110-003 Küchenbetriebe (BGN)';
+// [code, Kategorie, Icon, [Titel DE, Titel AR], [[Icon, DE, AR], …]]
+export const HANDBOOK_SOPS = [
+  ['hb-arbeitsplatz', 'Hygiene', 'hands', ['Verhalten am Arbeitsplatz', 'السلوك في مكان العمل'], [
+    ['check', 'Wann: jede Schicht. Wer: alle.', 'متى: كل وردية. من: الجميع.'],
+    ['check', 'Saubere, getrennte Arbeitskleidung; Haare bedeckt; kurze, saubere, unlackierte Nägel; kein Schmuck an Händen und Armen.', 'ملابس عمل نظيفة ومنفصلة؛ الشعر مغطى؛ أظافر قصيرة ونظيفة بدون طلاء؛ لا مجوهرات في اليدين والذراعين.'],
+    ['warn', 'Nicht essen, trinken oder rauchen im Küchenbereich; Handy nicht an Lebensmittelflächen.', 'لا أكل ولا شرب ولا تدخين في المطبخ؛ الهاتف بعيدًا عن أسطح الطعام.'],
+    ['check', 'Richtig: Wunde mit wasserfestem, farbigem Pflaster und Handschuh abdecken. Falsch: offene Wunde an Lebensmitteln.', 'صحيح: تغطية الجرح بلاصق ملون مقاوم للماء وقفاز. خطأ: جرح مكشوف قرب الطعام.'],
+    ['warn', 'Krank (Durchfall, Erbrechen, Fieber, eitrige Wunden): nicht arbeiten, Leitung sofort informieren.', 'مريض (إسهال، قيء، حمى، جروح ملتهبة): لا تعمل وأبلغ المدير فورًا.'],
+    ['book', BFR, BFR]]],
+  ['hb-haendewaschen', 'Hygiene', 'hands', ['Händewaschen – wann und wie', 'غسل اليدين – متى وكيف'], [
+    ['check', 'Wann: vor Arbeitsbeginn, nach Pause/WC, nach Rohgeflügel, nach Müll, nach Naseputzen, nach Reinigen.', 'متى: قبل العمل، بعد الاستراحة/الحمام، بعد الدجاج النيء، بعد القمامة، بعد تنظيف الأنف، بعد التنظيف.'],
+    ['hands', 'Hände nass machen, Seife, alle Stellen einreiben (Daumen, Fingerkuppen, Zwischenräume), abspülen, mit Einmaltuch trocknen.', 'بلّل اليدين، صابون، افرك كل المناطق (الإبهام، أطراف الأصابع، ما بينها)، اشطف، جفف بمنديل للاستعمال مرة واحدة.'],
+    ['warn', 'Handschuhe ersetzen das Händewaschen nicht. Handschuhe wechseln wie Hände waschen.', 'القفازات لا تغني عن غسل اليدين. بدّل القفازات كما تغسل يديك.'],
+    ['check', 'Richtig: Wasserhahn mit dem Tuch schließen. Falsch: an der Schürze abtrocknen.', 'صحيح: أغلق الصنبور بالمنديل. خطأ: التجفيف بالمريلة.'],
+    ['book', BFR, BFR]]],
+  ['hb-kuehllagerung', 'HACCP', 'snow', ['Kühllagerung', 'التخزين المبرد'], [
+    ['check', 'Wer: alle beim Einräumen; Kontrolle durch Schichtführung.', 'من: الجميع عند الترتيب؛ المراقبة من مسؤول الوردية.'],
+    ['check', 'Rohgeflügel getrennt und ganz unten lagern; verzehrfertige Ware oben.', 'الدجاج النيء منفصل وفي الأسفل؛ الطعام الجاهز في الأعلى.'],
+    ['check', 'Nur geschlossene, beschriftete Behälter (Inhalt, Datum, Verbrauch bis laut Plan).', 'فقط حاويات مغلقة وعليها ملصق (المحتوى، التاريخ، الاستهلاك حتى حسب الخطة).'],
+    ['check', 'FEFO: was zuerst abläuft, zuerst verwenden. Nichts auf dem Boden.', 'ما تنتهي صلاحيته أولًا يُستخدم أولًا. لا شيء على الأرض.'],
+    ['warn', 'Temperaturen und Grenzwerte nur laut HACCP-Plan. Abweichung: Ware sperren, Leitung informieren.', 'درجات الحرارة والحدود حسب خطة HACCP فقط. عند الانحراف: احجز البضاعة وأبلغ المدير.'],
+    ['book', IHK, IHK]]],
+  ['hb-wareneingang', 'HACCP', 'box', ['Wareneingang', 'استلام البضاعة'], [
+    ['check', 'Wann: bei jeder Lieferung. Wer: eingewiesene Person, Kontrolle durch Schichtführung.', 'متى: مع كل توريد. من: شخص مدرّب، والمراقبة من مسؤول الوردية.'],
+    ['check', 'Menge mit Lieferschein vergleichen; Verpackung unbeschädigt; Verbrauchsfrist prüfen.', 'قارن الكمية بإيصال التسليم؛ التغليف سليم؛ افحص تاريخ الاستهلاك.'],
+    ['thermo', 'Temperatur produktspezifisch messen – Werte nur laut HACCP-Plan bzw. Hersteller.', 'قِس الحرارة حسب المنتج – القيم فقط حسب خطة HACCP أو الشركة المصنعة.'],
+    ['warn', 'Abweichung: Foto, Ware sperren („Ware sperren“ in der App), Leitung informieren, nicht einräumen.', 'عند الانحراف: صورة، احجز البضاعة (في التطبيق)، أبلغ المدير، لا تخزّنها.'],
+    ['check', 'Kühlware sofort einräumen; Lieferschein in der App erfassen.', 'خزّن المبرد فورًا؛ سجّل الإيصال في التطبيق.'],
+    ['book', IHK, IHK]]],
+  ['hb-ausgabequalitaet', 'Qualität', 'star', ['Ausgabequalität', 'جودة التقديم'], [
+    ['check', 'Chicken, Pommes, Burger, Wrap, Saucen, Getränke, Verpackung: nur wie im freigegebenen Sollbild.', 'الدجاج، البطاطا، البرغر، الراب، الصلصات، المشروبات، التغليف: فقط كما في الصورة المرجعية المعتمدة.'],
+    ['warn', 'Kerntemperatur und Warmhaltezeit nur aus freigegebenen Werten. Farbe ist kein Garbeweis.', 'حرارة القلب ومدة التسخين فقط من القيم المعتمدة. اللون ليس دليلًا على النضج.'],
+    ['check', 'Richtig: abgelaufene Haltezeit → entsorgen und erfassen. Falsch: „noch schnell“ verkaufen.', 'صحيح: انتهاء مدة الحفظ → تخلص وسجّل. خطأ: البيع „بسرعة“.'],
+    ['check', 'Abweichung: korrigieren, in „Produktqualität“ mit Foto erfassen.', 'عند الانحراف: صحّح وسجّل في „جودة المنتج“ مع صورة.'],
+    ['book', IHK, IHK]]],
+  ['hb-leerlauf', 'Organisation', 'list', ['Wenig los: Aufgaben für Küche und Fahrer', 'وقت الهدوء: مهام للمطبخ والسائقين'], [
+    ['check', 'Küche: Station auffüllen, Flächen reinigen, Vorbereitung nach Plan, Lager ordnen (FEFO).', 'المطبخ: املأ المحطة، نظّف الأسطح، التحضير حسب الخطة، رتّب المخزن.'],
+    ['car', 'Fahrer: Thermotaschen reinigen, Fahrzeug innen sauber, Verpackung auffüllen – nur im eigenen Bereich.', 'السائق: نظّف الحقائب الحرارية، داخل المركبة نظيف، املأ التغليف – فقط في مجالك.'],
+    ['warn', 'Keine Arbeiten an Geräten ohne Freigabe; keine Chemie ohne Einweisung.', 'لا عمل على الأجهزة بدون إذن؛ لا مواد كيميائية بدون تدريب.'],
+    ['book', 'Betriebsinterne Vorgabe (vom Betreiber freizugeben)', 'تعليمات داخلية (تحتاج اعتماد المشغّل)']]],
+  ['hb-stoerfaelle', 'Sicherheit', 'warn', ['Störfälle', 'الأعطال والحوادث'], [
+    ['snow', 'Kühlung zu warm/defekt: Tür zu, Ware prüfen und ggf. sperren, „Gerät defekt“ melden.', 'التبريد دافئ/معطل: أغلق الباب، افحص البضاعة واحجزها إن لزم، أبلغ „جهاز معطل“.'],
+    ['power', 'Stromausfall: Geräte sicher aus, Kühlgeräte geschlossen halten, Leitung informieren.', 'انقطاع الكهرباء: أطفئ الأجهزة بأمان، أبقِ الثلاجات مغلقة، أبلغ المدير.'],
+    ['fryer', 'Fettbrand: nie Wasser! Energie aus (wenn gefahrlos), Fettbrandlöscher Klasse F, Notruf 112.', 'حريق الزيت: لا ماء أبدًا! اقطع الطاقة إن أمكن، طفاية الفئة F، اتصل بـ112.'],
+    ['warn', 'Glasbruch: Bereich sperren, offene Lebensmittel in der Nähe entsorgen, sicher aufnehmen, melden.', 'كسر الزجاج: أغلق المنطقة، تخلص من الطعام المكشوف القريب، اجمع بأمان، أبلغ.'],
+    ['bug', 'Schädlinge: nichts anfassen, Foto, Leitung/Fachfirma informieren.', 'الآفات: لا تلمس، صورة، أبلغ المدير/الشركة المختصة.'],
+    ['shield', 'Verletzung: Erste Hilfe, ggf. 112, dokumentieren. Allergie-Vorfall: 112, Leitung.', 'إصابة: إسعافات أولية، 112 عند الحاجة، توثيق. حادث حساسية: 112، المدير.'],
+    ['book', DGUV, DGUV]]],
+  ['hb-uebergabe', 'Organisation', 'history', ['Schichtübergabe und Schließkontrolle', 'تسليم الوردية وفحص الإغلاق'], [
+    ['check', 'Übergabe: offene Aufgaben, Störungen, gesperrte Ware, Bestand knapp – mündlich und in der App.', 'التسليم: المهام المفتوحة، الأعطال، البضاعة المحجوزة، المخزون القليل – شفهيًا وفي التطبيق.'],
+    ['lock', 'Schließen: Geräte aus nach Anleitung, Kühlung zu, Müll raus, Türen/Fenster zu, Kasse nach Vorgabe.', 'الإغلاق: أطفئ الأجهزة حسب الدليل، الثلاجات مغلقة، القمامة خارجًا، الأبواب والنوافذ مغلقة.'],
+    ['check', 'Schichtführung prüft Fotos und gibt die Schicht in der App frei.', 'مسؤول الوردية يراجع الصور ويعتمد الوردية في التطبيق.'],
+    ['book', 'Betriebsinterne Vorgabe (vom Betreiber freizugeben)', 'تعليمات داخلية (تحتاج اعتماد المشغّل)']]],
+  ['hb-reklamation', 'Service', 'user', ['Reklamation', 'شكوى الزبون'], [
+    ['check', 'Ruhig zuhören, entschuldigen, Problem verstehen.', 'استمع بهدوء، اعتذر، افهم المشكلة.'],
+    ['check', 'Lösung nach Vorgabe der Leitung (z. B. neu zubereiten).', 'الحل حسب تعليمات المدير (مثلًا إعادة التحضير).'],
+    ['warn', 'Gesundheitliche Beschwerde oder Allergie: sofort Leitung; Rest des Produkts nach Vorgabe aufbewahren.', 'شكوى صحية أو حساسية: المدير فورًا؛ احتفظ بباقي المنتج حسب التعليمات.'],
+    ['check', 'In der App als Störung bzw. Warenverlust „Reklamation“ erfassen.', 'سجّل في التطبيق كعطل أو هدر „شكوى“.'],
+    ['book', 'Betriebsinterne Vorgabe (vom Betreiber freizugeben)', 'تعليمات داخلية (تحتاج اعتماد المشغّل)']]],
+  ['hb-rueckruf', 'HACCP', 'shield', ['Rückruf und Chargen', 'الاستدعاء والدفعات'], [
+    ['check', 'Rückverfolgbarkeit: Lieferscheine und Chargen (Marinade) dokumentieren.', 'التتبع: وثّق إيصالات التسليم والدفعات (التتبيلة).'],
+    ['warn', 'Rückruf gemeldet: betroffene Ware sofort sperren, nicht verwenden, Leitung informieren.', 'عند الإبلاغ عن استدعاء: احجز البضاعة فورًا، لا تستخدمها، أبلغ المدير.'],
+    ['check', 'Leitung klärt Rückgabe/Entsorgung mit Lieferant und dokumentiert.', 'المدير ينسق الإرجاع/التخلص مع المورد ويوثّق.'],
+    ['book', IHK, IHK]]],
+  ['hb-tagesabnahme', 'Leitung', 'star', ['Manager-Tagesabnahme', 'اعتماد المدير اليومي'], [
+    ['check', 'Täglich: Aufgaben und Fotos prüfen, ablehnen mit Nacharbeit oder freigeben.', 'يوميًا: راجع المهام والصور، ارفض مع إعادة عمل أو اعتمد.'],
+    ['check', 'Kontrolllisten, Temperaturen, gesperrte Ware, Störungen, Warenverlust und Nachbestellung prüfen.', 'راجع قوائم المراقبة والحرارة والبضاعة المحجوزة والأعطال والهدر والطلبات.'],
+    ['check', 'Schicht freigeben; Tagesbericht prüfen und bei Fehlern korrigieren (neue Version mit Grund).', 'اعتمد الوردية؛ راجع التقرير اليومي وصححه عند الخطأ (نسخة جديدة مع السبب).'],
+    ['book', 'Betriebsinterne Vorgabe (vom Betreiber freizugeben)', 'تعليمات داخلية (تحتاج اعتماد المشغّل)']]],
+];
+
 // Reinigungsmittel aus den Betreiberangaben – alle fachlichen Felder offen.
 export const CLEANING_PRODUCTS = [
   ['aro Vollglanz Bodenreiniger 5 L', 'METRO (Eigenmarke aro)'], ['METRO PROFESSIONAL Fettlöser 750 ml', 'METRO'],
@@ -36,6 +115,13 @@ export function seedGuides(db) {
       const sid = db.prepare('SELECT id FROM sops WHERE code = ?').get(code).id;
       if (db.prepare('SELECT 1 FROM sop_versions WHERE sop_id = ?').get(sid)) continue;
       const content = { de: { title, steps: [...steps.map((t) => S(t)), OPEN] } };
+      db.prepare("INSERT INTO sop_versions (sop_id, version_no, status, content, reviewed_langs) VALUES (?, 1, 'draft', ?, 'de')").run(sid, JSON.stringify(content));
+    }
+    for (const [code, cat, icon, [tde, tar], steps] of HANDBOOK_SOPS) {
+      insS.run(code, cat, icon);
+      const sid = db.prepare('SELECT id FROM sops WHERE code = ?').get(code).id;
+      if (db.prepare('SELECT 1 FROM sop_versions WHERE sop_id = ?').get(sid)) continue;
+      const content = { de: { title: tde, steps: steps.map(([i, d]) => ({ icon: i, text: d })) }, ar: { title: tar, steps: steps.map(([i, , a]) => ({ icon: i, text: a })) } };
       db.prepare("INSERT INTO sop_versions (sop_id, version_no, status, content, reviewed_langs) VALUES (?, 1, 'draft', ?, 'de')").run(sid, JSON.stringify(content));
     }
     const insP = db.prepare('INSERT INTO cleaning_products (name, manufacturer) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM cleaning_products WHERE name = ?)');

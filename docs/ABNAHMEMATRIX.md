@@ -1,4 +1,4 @@
-# Abnahmematrix Issue #20 (Stand 01.12.2026, `main` @ ffdaac6)
+# Abnahmematrix Issue #20 (Stand 01.12.2026, Branch `feat/erweiterungsmodule`)
 
 Legende: ✅ vorhanden und getestet · 🟡 teilweise · ❌ fehlt · ⛔ blockiert (braucht Betreiber/externe Unterlagen oder Zugänge)
 
@@ -13,35 +13,35 @@ Grundsätze gelten weiter: kein POS, keine Arbeitszeit-/Anwesenheitserfassung, k
 | 3 | Persönliche Konten und Aufgaben | ✅ | Einladungscode, eigenes Passwort, Zuweisung, „Akademie zuerst“-Freigabe. |
 | 4 | Einfache Oberfläche Aufgaben / Akademie | ✅ | Navigation Aufgaben · Akademie · Mehr; Täglich/Wöchentlich/Monatlich. |
 | 5 | Reinigung | ✅ ⛔ | Operationskalender früh/laufend/spät/wöchentlich/monatlich, Farbzonen, Mittel je Aufgabe, Nacharbeit, Abnahme. **Blockiert:** Farben, freigegebene Mittel mit SDB. |
-| 6 | Abzugshaube / Fettfilter | 🟡 | Tägliche Sichtkontrolle ✅, wöchentliche Filterreinigung ✅, Fachfirma-Hinweis ✅. **Fehlt:** Vorher/Nachher-Pflichtfoto, monatliche Prüfung Lüftungsdecke, halbjährliche Prüfung Abluftleitungen/Ventilatoren durch Fachpersonal (Quelle BGN ASI 2.15). |
-| 7 | HACCP-Messungen | 🟡 | Messwerte an Aufgaben, Grenzwert nur mit Quelle, Abweichung → Meldung; Kühltemperatur-Alarm mariniertes Fleisch. **Fehlt:** HACCP-Übersicht für die Leitung, Warensperre → Korrektur → Freigabe als Ablauf. |
-| 8 | Öl | 🟡 | TPM, Filtern, Nachfüllen/Wechsel in Litern, Grenzwert mit Quelle, Sperre, Import. **Fehlt:** Ölpreis, Verbrauch/Kosten je Fritteuse und Filialvergleich. |
+| 6 | Abzugshaube / Fettfilter | ✅ | Tägliche Sichtkontrolle, wöchentliche Filterreinigung mit **Vorher/Nachher-Pflichtfoto**, Prüfpläne Lüftungsdecke (monatlich) und Abluftleitungen/Ventilatoren (halbjährlich, nur Fachpersonal) mit Quelle BGN ASI 2.15 im Wartungsmanager. ⛔ Hersteller-SOP der Haube. |
+| 7 | HACCP-Messungen | ✅ ⛔ | HACCP-Übersicht (Messwerte 7 Tage, Grenzwert nur mit Quelle, Abweichungen, Temperaturen, verpasste Kontrollen); **Warensperre → Korrektur → Freigabe/Entsorgung** (Entsorgung bucht Warenverlust). ⛔ Grenzwerte aus HACCP-Plan. |
+| 8 | Öl | ✅ | Zusätzlich Ölpreis je Filiale mit Gültigkeit, Verbrauch in Litern und Kosten je Fritteuse, Vormonat, Filialvergleich; ohne Preis „unbekannt“, nicht 0. |
 | 9 | Akademie | ✅ 🟡 | 12 Bereiche × 3 Stufen, 648 Fragen, Prüfung + Praxis, Zertifikate. **Abgleich 30-Themen-Curriculum offen:** u. a. Gerätemodelle (Henny Penny, Frymaster, HCW-5, DHC-22S), Stress, Kundenservice, Warenverlust, Filialleitung, Betreiber. ⛔ Herstellerunterlagen. |
-| 10 | Handbuch-SOPs | 🟡 ⛔ | Händewaschen, Flächen, Schließen, Fritteuse GGM, 13 Bereichs-Entwürfe, Hilfe DE/AR. **Fehlt als SOP:** Kühllagerung, Wareneingang, Ausgabequalität, Leerlauf Küche/Fahrer, Störfälle, Schichtübergabe/Schließkontrolle, Reklamation, Rückruf/Chargen, Manager-Tagesabnahme. ⛔ fachliche Freigabe, Originalbilder. |
+| 10 | Handbuch-SOPs | ✅ ⛔ | Zusätzlich 11 Entwürfe DE/AR: Arbeitsplatzverhalten, Händewaschen, Kühllagerung, Wareneingang, Ausgabequalität, Leerlauf Küche/Fahrer, Störfälle, Schichtübergabe/Schließkontrolle, Reklamation, Rückruf/Chargen, Manager-Tagesabnahme – je mit Wann/Wer, Schritten, Richtig/Falsch, Fehlerkorrektur und Quelle (BfR, IHK, DGUV/BGN), ohne Werte. Hilfe-Knopf zeigt sie nach Freigabe. ⛔ fachliche Freigabe, Originalbilder, geprüfte AR-Übersetzung. |
 | 11 | Bestandskontrolle, manuelle Nachbestellung | ✅ | Kontrolllisten, Mindest-/Zielmengen, Alarme, Nachbestellliste (Mengen, keine Preise). |
 | 12 | Fahrer | ✅ | Fahrzeugkontrolle mit Fotos, Sperre, Führerscheinprüfung ohne Kopie. |
 | 13 | Offline-Entwürfe | ✅ | Gilt erst nach Serverannahme als erledigt. |
 | 14 | Filialleitung: Nachweisprüfung, Ablehnung, Nacharbeit | ✅ | Abnahme mit Nacharbeit. |
-| 15 | Leitung: eigene Früh-/Spät-Checkliste, Eskalation an Betreiber | 🟡 | Schichtführer-Aufgaben vorhanden. **Fehlt:** persönliche Leitungscheckliste, Eskalation bei fehlender Leitungskontrolle. |
-| 16 | Betreiber-Dashboard filialübergreifend | 🟡 | Dashboard je Filiale, Wochenbericht, Schichtbericht. **Fehlt:** Vergleich der Filialen, Drilldown. |
-| 17 | Automatischer täglicher Betreiberbericht | ❌ | Je Mitarbeiter zugewiesen/erledigt/offen/verspätet, Soll- vs. Serverzeit, Fotos, Messwerte, Nacharbeit, Freigabe, fehlende Kontrollen; Tagesabschluss nach Filialschluss über Mitternacht; versionierte Korrekturen; PDF/Excel. |
+| 15 | Leitung: eigene Früh-/Spät-Checkliste, Eskalation an Betreiber | ✅ | Leitungsaufgaben „Frühkontrolle“ und „Tagesabschluss“; fehlende Schichtfreigabe 60 Min. nach Sollzeit → Betreiber. |
+| 16 | Betreiber-Dashboard filialübergreifend | ✅ | Betreiber-Übersicht aller Filialen (Aufgaben, Überfälliges, Kontrollen, Störungen, kritisch, Bestandsalarme, Sperren, Nachschulung, Bericht) mit Sprung in die Filiale. |
+| 17 | Automatischer täglicher Betreiberbericht | ✅ ⛔ | Je Mitarbeiter namentlich: zugewiesen/erledigt/offen/verspätet, Sollzeit vs. Serverzeit (Europe/Berlin), Fotos (fehlend markiert), Messwerte, Nacharbeit, Freigabe mit Zeitpunkt, fehlende Kontrollen, Störungen, Nachschulungen. Tagesabschluss einstellbar (auch nach Mitternacht), automatisch erzeugt, **versionierte Korrekturen**, Excel (CSV), PDF über Drucken, Aufbewahrung einstellbar, In-App-Benachrichtigung. ⛔ E-Mail/Push erst mit Dienst. |
 | 18 | Kritische Alarme sofort | ✅ ⛔ | In-App sofort. **Blockiert:** Push/E-Mail/Telefon erst mit konfiguriertem Dienst. |
-| 19 | Zentrales Störungsmanagement | 🟡 | Meldungen offen/Nacharbeit/gelöst mit Foto. **Fehlt:** Kategorie, Priorität, Verantwortlicher, Frist, Nachkontrolle, Historie, Auswertung wiederkehrender Mängel. |
-| 20 | Automatische Nachschulung bei wiederkehrenden Fehlern | ❌ | Mit Leitungsprüfung, praktische Freigabe bei Sicherheitsmängeln. |
+| 19 | Zentrales Störungsmanagement | ✅ | Kategorie, Priorität, Verantwortlicher, Frist, Korrektur durch Verantwortlichen, Nachkontrolle (nicht durch sich selbst), Historie, Auswertung wiederkehrender Mängel, Eskalation überfällig/kritisch. |
+| 20 | Automatische Nachschulung bei wiederkehrenden Fehlern | ✅ | Wiederholte Nacharbeit (Schwelle je Filiale) → Vorschlag; Leitung ordnet Schulungsstufe an; Sicherheitsmängel nicht verwerfbar und nur mit praktischer Freigabe erledigt. |
 | 21 | Rollen-/Filialtrennung | ✅ | Serverseitig, in Tests geprüft. |
-| 22 | Backup / Restore | 🟡 | Tägliches Backup (Anleitung). **Fehlt:** Restore-Skript mit Test. |
-| 23 | CI am exakten Commit | 🟡 | API-/Unit-Tests bei jedem PR (GitHub Actions). **Fehlt:** Browser-E2E in CI. |
+| 22 | Backup / Restore | ✅ | `scripts/backup.js` (konsistent im Betrieb) und `scripts/restore.js` (Prüfung, Sicherheitskopie) mit Test. |
+| 23 | CI am exakten Commit | ✅ | API-/Unit-Tests und Browser-E2E (Handy) in GitHub Actions, Screenshots als Artefakt je Commit. |
 
 ## B. Sechs Erweiterungsmodule (Abschnitt 2)
 
 | # | Modul | Status | Stand / was fehlt |
 |---|---|---|---|
-| 24 | Wartungsmanager | ❌ | Geräte je Filiale, Seriennummer, Defektfoto, Sicherheitssperre, Termin, Dienstleister, Kosten, Historie (heute nur Fritteusen). |
-| 25 | Ölmanager erweitert | 🟡 | siehe #8: Preis, Verbrauch, Kostenvergleich fehlen. |
-| 26 | Schädlingskontrolle | 🟡 | Kontrolle mit Foto und Alarm. **Fehlt:** Kontrollstellen, Maßnahmen, Fachfirma, Nachweise. |
-| 27 | Interne Filialinspektion | ❌ | Konfigurierbare Checkliste, 0–100 Punkte, Gewichtung (Vorschlag Hygiene 25, Produkt 25, Reinigung 20, Service 10, Organisation 10, Fahrzeuge 10, normalisiert), kritische Mängel unabhängig vom Score, Nacharbeit mit Frist, Nachkontrolle. |
-| 28 | Produktqualität | ❌ ⛔ | Gerüst möglich; **blockiert:** freigegebene Sollbilder, Portionen, Temperatur-/Warmhaltewerte. |
-| 29 | Warenverlust | ❌ | Artikel, Menge, Grund, Foto, Wert aus manuell gepflegten Einkaufspreisen (unbekannt ≠ 0), Tag/Woche/Monat. |
+| 24 | Wartungsmanager | ✅ | Geräte je Filiale, Seriennummer, Defekt mit Pflichtfoto, Sicherheitssperre (Freigabe nur Leitung, nicht selbst), Wartungstermin, Dienstleister, Kosten, Historie, Prüfpläne mit Erinnerung. |
+| 25 | Ölmanager erweitert | ✅ | siehe #8. |
+| 26 | Schädlingskontrolle | ✅ ⛔ | Kontrollstellen, Prüfung mit Foto, Befall → kritischer Alarm und Störung, Maßnahmen und Besuche der Fachfirma mit Nachweis. ⛔ Plan der Fachfirma. |
+| 27 | Interne Filialinspektion | ✅ | Konfigurierbare Checkliste (Startliste als Vorschlag), 0–100 Punkte mit Gewichtung, normalisiert, kritische Mängel unabhängig vom Score → Betreiber, jeder Mangel → Störung mit Frist und Verantwortlichem, Nachkontrolle nur der Mängel. |
+| 28 | Produktqualität | ✅ ⛔ | Sollvorgaben (Sollbild, Portion, Kriterien, Quelle) nur nach Freigabe prüfbar; Prüfung mit Foto, Abweichung + Korrektur → Störung. ⛔ Originalbilder, Portionen, Werte. |
+| 29 | Warenverlust | ✅ | Artikel/Freitext, Menge/Einheit, Grund, Foto bei verdorben/Qualität/Kühlung, Wert aus manuellen Einkaufspreisen (Mitarbeiter sehen keine Preise; unbekannt ≠ 0), Tag/Woche/Monat mit Vorperiode, Filialvergleich. |
 
 ## C. Blocker beim Betreiber
 
@@ -56,13 +56,7 @@ Grundsätze gelten weiter: kein POS, keine Arbeitszeit-/Anwesenheitserfassung, k
 9. Haltbarkeit mariniertes Fleisch mit Quelle; fehlende Mindestwerte einzelner Waren
 10. Datenschutzhinweis für Mitarbeiter (Fotos, Berichte)
 
-## D. Vorgeschlagene Reihenfolge
+## D. Noch offen (Code)
 
-1. Täglicher Betreiberbericht (#17) und zentrales Störungsmanagement (#19) – darauf bauen die übrigen Module auf
-2. Warenverlust (#29) und Ölkosten (#25)
-3. Wartungsmanager (#24) mit Haube/Abluft-Prüfungen (#6)
-4. Interne Inspektion (#27) und Leitungscheckliste mit Eskalation (#15)
-5. Schädlingskontrollstellen (#26), HACCP-Sperrablauf (#7)
-6. SOP-Entwürfe (#10), Curriculum-Abgleich (#9), Nachschulung (#20)
-7. Browser-E2E in CI (#23), Restore (#22), Filialvergleich (#16)
-8. Produktqualität als Gerüst (#28), Werte nach Freigabe
+1. Abgleich 30-Themen-Curriculum mit den 12 Lernbereichen (Gerätemodule erst mit Herstellerunterlagen)
+2. Demo-URL (⛔ Server)

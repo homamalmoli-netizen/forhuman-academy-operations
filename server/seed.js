@@ -1,3 +1,5 @@
+import { HOOD_PLANS } from './maintenance.js';
+import { seedInspectionItems } from './quality.js';
 // Stammdaten (Vorlagen, Kurse, Anleitungen) und eindeutig fiktive Demo-Daten.
 // Keine echten Mitarbeiter, keine Rezepturen, keine erfundenen Grenzwerte oder Geräteverfahren.
 // Übersetzungen EN/AR/TR sind Entwürfe: reviewed_langs = 'de' -> App zeigt "Übersetzung nicht geprüft".
@@ -392,6 +394,7 @@ export function seedBase(db, { dailyItems = true } = {}) {
   if (dailyItems) seedDailyItems(db);
   seedTraining(db);
   seedGuides(db);
+  seedInspectionItems(db);
   // Startvorlagen je Filiale (Manager kann sie danach ändern, sortieren, abschalten)
   for (const b of db.prepare('SELECT id FROM branches').all()) { seedStations(db, b.id); seedTemplates(db, b.id); seedCalendar(db, b.id); seedControls(db, b.id); }
 }
@@ -454,6 +457,10 @@ const CALENDAR = [
     L('Nach freigegebenem Plan. Geräte nur sicher abgeschaltet und abgekühlt, nach Herstelleranleitung. Lebensmittel abdecken oder auslagern. Foto.', 'As per approved plan. Equipment only safely switched off and cooled, as per manufacturer. Cover or remove food. Photo.', 'حسب الخطة المعتمدة. الأجهزة فقط بعد إطفائها وتبريدها بأمان وحسب دليل الشركة. غطِّ الطعام أو أخرجه. صورة.', 'Onaylı plana göre. Cihazlar sadece güvenle kapatılıp soğuduktan sonra, üreticiye göre. Yiyecekleri ört veya çıkar. Fotoğraf.'), { photo: 1, freq: 'monthly', monthDay: 15, role: 'shift_lead', carry: 1 }],
   ['cal:mo-damage', 'close', 'pest', 'bug', 'general', L('Schäden und Schädlingsspuren prüfen (monatlich)', 'Check for damage and pest signs (monthly)', 'افحص الأضرار وآثار الآفات (شهريًا)', 'Hasar ve haşere izlerini kontrol et (aylık)'),
     L('Wände, Böden, Türen, Fliegengitter, Lager. Funde melden, nichts selbst sprühen. Foto.', 'Walls, floors, doors, fly screens, storage. Report findings, do not spray yourself. Photo.', 'الجدران والأرضيات والأبواب والشبك والمخزن. أبلغ عما تجده ولا ترشّ بنفسك. صورة.', 'Duvarlar, zeminler, kapılar, sinek telleri, depo. Bulguları bildir, kendin ilaçlama. Fotoğraf.'), { photo: 1, freq: 'monthly', monthDay: 8, role: 'shift_lead', carry: 1 }],
+  ['cal:lead-open', 'open', 'routine', 'star', null, L('Leitung: Frühkontrolle', 'Manager: morning check', 'المدير: فحص الصباح', 'Yönetici: sabah kontrolü'),
+    L('Hygiene, Bestand, Kühlung, Geräte und Vorbereitung prüfen. Mängel als Störung erfassen.', 'Check hygiene, stock, cooling, equipment and prep. Record defects as problems.', 'افحص النظافة والمخزون والتبريد والأجهزة والتحضير. سجّل العيوب كمشاكل.', 'Hijyen, stok, soğutma, cihazlar ve hazırlığı kontrol et. Eksikleri sorun olarak kaydet.'), { role: 'shift_lead' }],
+  ['cal:lead-close', 'close', 'routine', 'star', null, L('Leitung: Tagesabschluss', 'Manager: day close', 'المدير: إغلاق اليوم', 'Yönetici: gün sonu'),
+    L('Fotos der Aufgaben abnehmen, Nachbestellung, Warenverlust und offene Störungen prüfen, Schicht freigeben.', 'Approve task photos, check reorder, waste and open problems, approve the shift.', 'اعتمد صور المهام، راجع الطلبات والهدر والمشاكل المفتوحة، اعتمد الوردية.', 'Görev fotoğraflarını onayla, sipariş, fire ve açık sorunları kontrol et, vardiyayı onayla.'), { role: 'shift_lead' }],
   ['cal:mo-maint', 'close', 'maintenance', 'settings', 'general', L('Wartungsbedarf erfassen (monatlich)', 'Record maintenance needs (monthly)', 'سجّل احتياجات الصيانة (شهريًا)', 'Bakım ihtiyacını kaydet (aylık)'),
     L('Was muss eine Fachfirma machen (z. B. Abluft, Kälte, Fritteuse)? Als Problem melden. Termine plant die Leitung.', 'What must a specialist company do (e.g. extraction, refrigeration, fryer)? Report it as a problem. The manager plans dates.', 'ما الذي يجب أن تقوم به شركة متخصصة (مثل الشفط، التبريد، القلاية)؟ أبلغ كمشكلة. المدير يحدد المواعيد.', 'Uzman firma ne yapmalı (ör. havalandırma, soğutma, fritöz)? Sorun olarak bildir. Tarihleri yönetici planlar.'), { freq: 'monthly', monthDay: 22, role: 'shift_lead', carry: 1 }],
 ];
@@ -480,6 +487,8 @@ export function seedCalendar(db, branchId) {
     }
     const upd = db.prepare("UPDATE task_templates SET zone = ? WHERE branch_id = ? AND zone IS NULL AND json_extract(title, '$.de') = ?");
     for (const [t, z] of Object.entries(ZONE_OF)) upd.run(z, branchId, t);
+    // Fettfilter: Vorher/Nachher-Pflichtfoto
+    db.prepare("UPDATE task_templates SET photo_pair = 1, requires_photo = 1 WHERE branch_id = ? AND json_extract(title, '$.de') = 'Abzugshaube und Fettfilter reinigen (wöchentlich)'").run(branchId);
   });
 }
 
@@ -515,9 +524,14 @@ export function seedDemo(db) {
     // Fiktive Fahrzeuge und ein fiktiver Fahrer (Führerscheinkontrolle durch die Leitung dokumentiert – nur Klasse und Datum)
     const insV = db.prepare('INSERT INTO vehicles (branch_id, label, plate) VALUES (?,?,?)');
     insV.run(halle, 'DEMO Fahrzeug 1 (fiktiv)', 'DEMO-1'); insV.run(halle, 'DEMO Fahrzeug 2 (fiktiv)', 'DEMO-2'); insV.run(leuna, 'DEMO Fahrzeug 3 (fiktiv)', 'DEMO-3');
+    // Fiktive Geräte (Abzugshaube mit Prüfplänen nach BGN ASI 2.15)
+    for (const [br, name, kind] of [[halle, 'DEMO Abzugshaube (fiktiv)', 'hood'], [halle, 'DEMO Kühlraum (fiktiv)', 'cooling'], [leuna, 'DEMO Abzugshaube (fiktiv)', 'hood']]) {
+      const did = Number(db.prepare("INSERT INTO devices (branch_id, name, kind, serial, location, provider) VALUES (?,?,?,'DEMO-SN','Küche','DEMO Dienstleister (fiktiv)')").run(br, name, kind).lastInsertRowid);
+      if (kind === 'hood') for (const p of HOOD_PLANS) db.prepare('INSERT INTO device_plans (device_id, title, interval_months, specialist, source) VALUES (?,?,?,?,?)').run(did, p.title, p.interval_months, p.specialist, p.source);
+    }
     db.prepare("INSERT INTO driver_profiles (user_id, branch_id, licence_class, licence_checked_on, licence_checked_by, licence_note) VALUES (?,?,'B', date('now'), ?, 'DEMO')").run(users.driverHalle, halle, users.mgrHalle);
     // Bereichsanleitungen (Issue #20) bleiben auch in der Demo gesperrte Entwürfe, bis Fotos/Werte vom Betreiber vorliegen
-    db.prepare("UPDATE sop_versions SET status = 'approved', approved_by = ?, approved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE sop_id NOT IN (SELECT id FROM sops WHERE code LIKE 'bereich-%')").run(users.admin);
+    db.prepare("UPDATE sop_versions SET status = 'approved', approved_by = ?, approved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE sop_id NOT IN (SELECT id FROM sops WHERE code LIKE 'bereich-%' OR code LIKE 'hb-%')").run(users.admin);
 
     // Fiktiver Artikelstamm. GTINs aus dem GS1-Bereich 20-29 (nur für interne Nutzung, kollidiert nie mit echten Produkten), gültige Prüfziffer.
     const insItem = db.prepare('INSERT INTO items (name, unit, category, metro_article_no, needs_temperature) VALUES (?,?,?,?,?)');

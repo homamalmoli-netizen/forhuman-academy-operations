@@ -23,6 +23,11 @@ import { registerStock } from './stock.js';
 import { registerReadiness, workGate } from './readiness.js';
 import { registerGuides } from './guides.js';
 import { registerDrivers } from './drivers.js';
+import { registerReports } from './reports.js';
+import { registerWaste } from './waste.js';
+import { registerMaintenance } from './maintenance.js';
+import { registerQuality } from './quality.js';
+import { registerIncidents, event as problemEvent, checkRetraining, CATEGORIES as PROBLEM_CATEGORIES, PRIORITIES, TEMPLATE_CAT_TO_INCIDENT } from './incidents.js';
 
 export const LANGS = ['de', 'ar', 'en', 'tr'];
 const SHIFTS = ['open', 'run', 'close'];
@@ -117,12 +122,13 @@ function taskView(db, row, lang, user) {
     sop_id: row.sop_id, required_course_id: row.required_course_id, qualified: q.ok && stationOk, course_ok: q.ok, station_ok: stationOk,
     completed_by: row.completed_by_name ?? null, completed_at: row.completed_at, measured_value: row.measured_value, note: row.note,
     photos: row.photos ? String(row.photos).split(',').map(Number) : [],
+    photo_pair: !!row.photo_pair,
     ...(row.category === 'cleaning' || row.zone || row.cleaning_product_id ? cleaningInfo(db, row.branch_id, row.zone, row.cleaning_product_id) : {}),
   };
 }
 
 const OCC_SELECT = `SELECT o.*, t.title, t.hint, t.icon, t.category, t.frequency, t.requires_photo, t.measure_unit, t.limit_min, t.limit_max,
-  t.sop_id, t.required_course_id, t.station_id, t.role, t.link, t.action, t.carry_over, t.fryer_id, t.cleaning_agent, t.zone, t.cleaning_product_id, s.name AS station_name,
+  t.sop_id, t.required_course_id, t.station_id, t.role, t.link, t.action, t.carry_over, t.fryer_id, t.cleaning_agent, t.zone, t.cleaning_product_id, t.photo_pair, s.name AS station_name,
   (SELECT display_name FROM users WHERE id = o.assigned_to) AS assigned_name, (SELECT display_name FROM users WHERE id = o.started_by) AS started_name, s.position AS station_pos, u.display_name AS completed_by_name,
   (SELECT group_concat(e.media_id) FROM task_evidence e WHERE e.occurrence_id = o.id) AS photos
   FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id LEFT JOIN users u ON u.id = o.completed_by
@@ -434,6 +440,9 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     }
     const photo = mediaInBranch(ctx.body.media_id, branchId);
     if (row.requires_photo && !photo) throw bad('photo_required', 'Foto ist Pflicht');
+    const before = row.photo_pair ? mediaInBranch(ctx.body.before_media_id, branchId) : null;
+    if (row.photo_pair && (!before || !photo)) throw bad('photo_pair_required', 'Vorher- und Nachher-Foto sind Pflicht');
+    if (row.photo_pair && before === photo) throw bad('photo_pair_required', 'Vorher und Nachher müssen zwei verschiedene Fotos sein');
     let value = null;
     if (row.measure_unit) {
       value = Number(ctx.body.value);
@@ -443,7 +452,8 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     return tx(db, () => {
       db.prepare("UPDATE task_occurrences SET status = 'done', completed_by = ?, completed_at = ?, measured_value = ?, note = ? WHERE id = ?")
         .run(u.id, new Date().toISOString(), value, note, row.id);
-      if (photo) db.prepare('INSERT INTO task_evidence (occurrence_id, media_id, created_by) VALUES (?,?,?)').run(row.id, photo, u.id);
+      if (before) db.prepare("INSERT INTO task_evidence (occurrence_id, media_id, created_by, kind) VALUES (?,?,?,'before')").run(row.id, before, u.id);
+      if (photo) db.prepare('INSERT INTO task_evidence (occurrence_id, media_id, created_by, kind) VALUES (?,?,?,?)').run(row.id, photo, u.id, row.photo_pair ? 'after' : null);
       let deviation = null;
       const out = value != null && ((row.limit_min != null && value < row.limit_min) || (row.limit_max != null && value > row.limit_max));
       if (out) {
@@ -468,8 +478,12 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (desc.length < 2) throw bad('description', 'Bitte kurz beschreiben');
     const photo = mediaInBranch(ctx.body.media_id, branchId);
     return tx(db, () => {
-      const pid = db.prepare('INSERT INTO problems (branch_id, occurrence_id, description, media_id, reported_by) VALUES (?,?,?,?,?)')
-        .run(branchId, row.id, desc.slice(0, 1000), photo, u.id).lastInsertRowid;
+      const cat = ctx.body.category && PROBLEM_CATEGORIES.includes(ctx.body.category) ? ctx.body.category : null;
+      const prio = PRIORITIES.includes(ctx.body.priority) ? ctx.body.priority : 'normal';
+      const pid = db.prepare('INSERT INTO problems (branch_id, occurrence_id, description, media_id, reported_by, category, priority) VALUES (?,?,?,?,?,?,?)')
+        .run(branchId, row.id, desc.slice(0, 1000), photo, u.id, cat, prio).lastInsertRowid;
+      problemEvent(db, Number(pid), u.id, 'reported', null);
+      if (prio === 'critical') ctlNotify(db, branchId, 'critical', `Kritische Störung: ${desc.slice(0, 80)}`, `remind:prob-critical:${pid}`, null, 'manager');
       db.prepare("UPDATE task_occurrences SET status = 'problem' WHERE id = ?").run(row.id);
       notify(db, branchId, 'problem', `Problem gemeldet: ${j(row.title).de}`, `problem:${pid}`);
       audit(db, { actor: u.id, branch: branchId, action: 'report_problem', entity: 'problem', id: Number(pid), payload: { task: row.id } });
@@ -483,8 +497,14 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const desc = String(ctx.body.description || '').trim();
     if (desc.length < 2) throw bad('description', 'Bitte kurz beschreiben');
     const photo = mediaInBranch(ctx.body.media_id, branchId);
-    const pid = db.prepare('INSERT INTO problems (branch_id, description, media_id, reported_by) VALUES (?,?,?,?)').run(branchId, desc.slice(0, 1000), photo, u.id).lastInsertRowid;
+    const cat = ctx.body.category || null;
+    if (cat && !PROBLEM_CATEGORIES.includes(cat)) throw bad('category');
+    const prio = ctx.body.priority || 'normal';
+    if (!PRIORITIES.includes(prio)) throw bad('priority');
+    const pid = db.prepare('INSERT INTO problems (branch_id, description, media_id, reported_by, category, priority) VALUES (?,?,?,?,?,?)').run(branchId, desc.slice(0, 1000), photo, u.id, cat, prio).lastInsertRowid;
+    problemEvent(db, Number(pid), u.id, 'reported', null);
     notify(db, branchId, 'problem', 'Problem gemeldet', `problem:${pid}`);
+    if (prio === 'critical') ctlNotify(db, branchId, 'critical', `Kritische Störung: ${desc.slice(0, 80)}`, `remind:prob-critical:${pid}`, null, 'manager');
     audit(db, { actor: u.id, branch: branchId, action: 'report_problem', entity: 'problem', id: Number(pid) });
     return { ok: true, problem_id: Number(pid) };
   });
@@ -508,8 +528,9 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   route('GET', '/api/problems', (ctx) => {
     const branchId = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin');
     const status = ctx.query.get('status');
-    return db.prepare(`SELECT p.*, u.display_name AS reported_by_name, t.title AS task_title, o.status AS task_status
-      FROM problems p JOIN users u ON u.id = p.reported_by LEFT JOIN task_occurrences o ON o.id = p.occurrence_id
+    return db.prepare(`SELECT p.*, u.display_name AS reported_by_name, t.title AS task_title, o.status AS task_status, au.display_name AS assigned_name,
+        CASE WHEN p.status != 'resolved' AND p.due_at < strftime('%Y-%m-%dT%H:%M:%fZ','now') THEN 1 ELSE 0 END AS overdue
+      FROM problems p JOIN users u ON u.id = p.reported_by LEFT JOIN users au ON au.id = p.assigned_to LEFT JOIN task_occurrences o ON o.id = p.occurrence_id
       LEFT JOIN task_templates t ON t.id = o.template_id
       WHERE p.branch_id = ? AND (? IS NULL OR p.status = ?) ORDER BY p.id DESC LIMIT 200`).all(branchId, status, status)
       .map((p) => ({ ...p, task_title: p.task_title ? j(p.task_title).de : null }));
@@ -522,6 +543,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (p.status === 'resolved') throw new HttpError(409, 'resolved');
     return tx(db, () => {
       db.prepare("UPDATE problems SET status = 'rework', manager_note = ? WHERE id = ?").run(String(ctx.body.note || '').slice(0, 500), p.id);
+      const occ = p.occurrence_id ? db.prepare('SELECT o.completed_by, t.category FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id WHERE o.id = ?').get(p.occurrence_id) : null;
+      let cat = p.category;
+      if (!cat && occ) { cat = TEMPLATE_CAT_TO_INCIDENT[occ.category] || 'other'; db.prepare('UPDATE problems SET category = ? WHERE id = ?').run(cat, p.id); }
+      problemEvent(db, p.id, u.id, 'rework', String(ctx.body.note || '').slice(0, 300) || null, occ?.completed_by || null);
+      if (occ?.completed_by) checkRetraining(db, branchId, occ.completed_by, cat || 'other', ctlNotify);
       if (p.occurrence_id) db.prepare("UPDATE task_occurrences SET status = 'rework', completed_by = NULL, completed_at = NULL WHERE id = ?").run(p.occurrence_id);
       audit(db, { actor: u.id, branch: branchId, action: 'rework', entity: 'problem', id: p.id, payload: { note: ctx.body.note } });
       return { ok: true };
@@ -536,6 +562,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (note.length < 2) throw bad('note', 'Maßnahme beschreiben');
     return tx(db, () => {
       db.prepare("UPDATE problems SET status = 'resolved', manager_note = ?, resolved_by = ?, resolved_at = ? WHERE id = ?").run(note.slice(0, 500), u.id, new Date().toISOString(), p.id);
+      problemEvent(db, p.id, u.id, 'resolved', note.slice(0, 300));
       if (p.occurrence_id) {
         const o = db.prepare('SELECT status FROM task_occurrences WHERE id = ?').get(p.occurrence_id);
         if (o.status === 'problem') db.prepare("UPDATE task_occurrences SET status = 'approved' WHERE id = ?").run(p.occurrence_id);
@@ -1073,6 +1100,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerReadiness({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify });
   registerGuides({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound });
   registerCleaningCalendar({ route, db, needUser, needBranch, bad });
+  registerQuality({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, mediaInBranch, notify: ctlNotify, needAdmin });
+  registerMaintenance({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch, notify: ctlNotify });
+  registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });
+  registerReports({ route, db, needUser, needBranch, bad, notFound, forbidden, can, branchIdsFor, SEC_HEADERS });
+  registerIncidents({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, notify: ctlNotify, mediaInBranch, j });
   registerDrivers({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, mediaInBranch, can });
   route('PATCH', '/api/courses/:id', (ctx) => {
     const a = needAdmin(ctx);

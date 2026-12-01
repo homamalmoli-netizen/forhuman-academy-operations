@@ -972,6 +972,250 @@ const MIGRATIONS = [
   CREATE UNIQUE INDEX ux_task_templates_seed ON task_templates (branch_id, seed_key) WHERE seed_key IS NOT NULL;
   ALTER TABLE cleaning_products ADD COLUMN image_media_id INTEGER REFERENCES media(id);
   `,
+  // 20: Tagesbericht (versioniert) und zentrales Störungsmanagement
+  `
+  CREATE TABLE daily_reports (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    work_date TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    generated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    generated_by INTEGER REFERENCES users(id),   -- NULL = automatisch
+    reason TEXT,
+    data TEXT NOT NULL,
+    UNIQUE (branch_id, work_date, version)
+  );
+  ALTER TABLE problems ADD COLUMN category TEXT;
+  ALTER TABLE problems ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal';
+  ALTER TABLE problems ADD COLUMN assigned_to INTEGER REFERENCES users(id);
+  ALTER TABLE problems ADD COLUMN due_at TEXT;
+  ALTER TABLE problems ADD COLUMN verified_by INTEGER REFERENCES users(id);
+  ALTER TABLE problems ADD COLUMN verified_at TEXT;
+  CREATE TABLE problem_events (
+    id INTEGER PRIMARY KEY,
+    problem_id INTEGER NOT NULL REFERENCES problems(id),
+    actor INTEGER REFERENCES users(id),
+    action TEXT NOT NULL,
+    note TEXT,
+    target_user INTEGER REFERENCES users(id),   -- wessen Arbeit nachgearbeitet werden muss (für Nachschulung)
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE INDEX idx_problem_events ON problem_events (problem_id);
+  CREATE TABLE retrainings (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    area_code TEXT,
+    module_id INTEGER REFERENCES train_modules(id),
+    reason TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('auto','manager')),
+    safety INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','open','done','dismissed')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    created_by INTEGER REFERENCES users(id),
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT,
+    review_note TEXT,
+    done_at TEXT
+  );
+  `,
+  // 21: Warenverlust mit manuell gepflegten Einkaufspreisen (je Filiale, mit Gültigkeit) und Ölpreis je Filiale
+  `
+  CREATE TABLE item_prices (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    price_cents INTEGER NOT NULL CHECK (price_cents >= 0),   -- je Einheit des Artikels
+    valid_from TEXT NOT NULL,
+    note TEXT,
+    set_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE INDEX idx_item_prices ON item_prices (branch_id, item_id, valid_from);
+  CREATE TABLE waste_entries (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    item_id INTEGER REFERENCES items(id),
+    item_name TEXT NOT NULL,
+    qty REAL NOT NULL CHECK (qty > 0),
+    unit TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (reason IN ('expired','spoiled','overproduction','dropped','quality','returned','cooling_failure','other')),
+    media_id INTEGER REFERENCES media(id),
+    note TEXT,
+    price_cents INTEGER,                    -- Preis zum Zeitpunkt (NULL = unbekannt, nicht 0)
+    value_cents INTEGER,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE INDEX idx_waste ON waste_entries (branch_id, created_at);
+  CREATE TABLE oil_prices (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    price_cents_per_l INTEGER NOT NULL CHECK (price_cents_per_l >= 0),
+    valid_from TEXT NOT NULL,
+    note TEXT,
+    set_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  `,
+  // 22: Wartungsmanager (Geräte je Filiale, Defekte mit Sperre, Wartung/Reparatur mit Dienstleister und Kosten, Prüfpläne)
+  //     und Vorher/Nachher-Pflichtfoto für Aufgaben (z. B. Fettfilter)
+  `
+  CREATE TABLE devices (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('fryer','cooling','freezer','hood','ventilation','oven','grill','dishwasher','ice','coffee','other')),
+    manufacturer TEXT,
+    model TEXT,
+    serial TEXT,
+    location TEXT,
+    provider TEXT,
+    fryer_id INTEGER REFERENCES fryers(id),
+    active INTEGER NOT NULL DEFAULT 1,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    blocked_reason TEXT,
+    blocked_at TEXT,
+    blocked_event_id INTEGER,
+    next_service_on TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE TABLE maintenance_events (
+    id INTEGER PRIMARY KEY,
+    device_id INTEGER NOT NULL REFERENCES devices(id),
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    type TEXT NOT NULL CHECK (type IN ('defect','service','repair','inspection','unblock')),
+    description TEXT NOT NULL,
+    safety INTEGER NOT NULL DEFAULT 0,
+    media_id INTEGER REFERENCES media(id),
+    provider TEXT,
+    cost_cents INTEGER CHECK (cost_cents IS NULL OR cost_cents >= 0),
+    done_on TEXT,
+    plan_id INTEGER,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE INDEX idx_maint_device ON maintenance_events (device_id, created_at);
+  CREATE TABLE device_plans (
+    id INTEGER PRIMARY KEY,
+    device_id INTEGER NOT NULL REFERENCES devices(id),
+    title TEXT NOT NULL,
+    interval_months INTEGER NOT NULL CHECK (interval_months BETWEEN 1 AND 60),
+    specialist INTEGER NOT NULL DEFAULT 0,
+    source TEXT,
+    last_done_on TEXT,
+    active INTEGER NOT NULL DEFAULT 1
+  );
+  ALTER TABLE task_templates ADD COLUMN photo_pair INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE task_evidence ADD COLUMN kind TEXT;
+  `,
+  // 23: Interne Inspektion, Schädlings-Kontrollstellen, Warensperre (HACCP), Produktqualität
+  `
+  CREATE TABLE inspection_items (
+    id INTEGER PRIMARY KEY,
+    area TEXT NOT NULL CHECK (area IN ('hygiene','product','cleaning','service','organisation','vehicles')),
+    text TEXT NOT NULL,
+    critical INTEGER NOT NULL DEFAULT 0,
+    position INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE inspections (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    inspector INTEGER NOT NULL REFERENCES users(id),
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','done')),
+    followup_of INTEGER REFERENCES inspections(id),
+    score REAL,
+    critical_fails INTEGER,
+    area_scores TEXT,
+    started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    finished_at TEXT
+  );
+  CREATE TABLE inspection_answers (
+    inspection_id INTEGER NOT NULL REFERENCES inspections(id),
+    item_id INTEGER NOT NULL REFERENCES inspection_items(id),
+    result TEXT NOT NULL CHECK (result IN ('ok','fail','na')),
+    note TEXT,
+    media_id INTEGER REFERENCES media(id),
+    problem_id INTEGER REFERENCES problems(id),
+    PRIMARY KEY (inspection_id, item_id)
+  );
+  ALTER TABLE problems ADD COLUMN inspection_id INTEGER REFERENCES inspections(id);
+  CREATE TABLE pest_points (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    code TEXT NOT NULL,
+    location TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('bait','trap','monitor','uv','other')),
+    active INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (branch_id, code)
+  );
+  CREATE TABLE pest_point_checks (
+    id INTEGER PRIMARY KEY,
+    point_id INTEGER NOT NULL REFERENCES pest_points(id),
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    result TEXT NOT NULL CHECK (result IN ('ok','activity','damaged','missing')),
+    media_id INTEGER REFERENCES media(id),
+    note TEXT,
+    problem_id INTEGER REFERENCES problems(id),
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE TABLE pest_actions (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    kind TEXT NOT NULL CHECK (kind IN ('measure','provider_visit')),
+    description TEXT NOT NULL,
+    provider TEXT,
+    media_id INTEGER REFERENCES media(id),
+    done_on TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE TABLE holds (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    item_id INTEGER REFERENCES items(id),
+    item_name TEXT NOT NULL,
+    qty REAL,
+    unit TEXT,
+    reason TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('temperature','goods','inspection','quality','manual')),
+    occurrence_id INTEGER REFERENCES task_occurrences(id),
+    media_id INTEGER REFERENCES media(id),
+    status TEXT NOT NULL DEFAULT 'blocked' CHECK (status IN ('blocked','released','disposed')),
+    correction TEXT,
+    decided_by INTEGER REFERENCES users(id),
+    decided_at TEXT,
+    waste_id INTEGER REFERENCES waste_entries(id),
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE TABLE product_standards (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL CHECK (category IN ('chicken','fries','burger','wrap','sauce','drink','packaging','other')),
+    image_media_id INTEGER REFERENCES media(id),
+    portion TEXT,
+    criteria TEXT,
+    source TEXT,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','approved')),
+    approved_by INTEGER REFERENCES users(id),
+    approved_at TEXT
+  );
+  CREATE TABLE quality_checks (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    standard_id INTEGER NOT NULL REFERENCES product_standards(id),
+    result TEXT NOT NULL CHECK (result IN ('ok','deviation')),
+    deviation TEXT,
+    correction TEXT,
+    media_id INTEGER REFERENCES media(id),
+    problem_id INTEGER REFERENCES problems(id),
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  `,
 ];
 
 export function openDb(file = ':memory:') {

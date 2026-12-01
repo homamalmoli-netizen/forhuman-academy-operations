@@ -31,6 +31,7 @@ describe('Demo-Instanz (fiktive Daten)', () => {
       }
       const body = {};
       if (n.requires_photo) body.media_id = await c.photo(branch);
+      if (n.photo_pair) body.before_media_id = await c.photo(branch);
       if (n.measure_unit) body.value = 4;
       const r = await c.post(`/api/tasks/${n.id}/complete`, body);
       assert.equal(r.status, 200, JSON.stringify(r.data));

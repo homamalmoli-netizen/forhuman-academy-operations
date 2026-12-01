@@ -1,6 +1,6 @@
 # End-to-End-Ergebnis
 
-Ausgeführt: 2026-11-30T13:27:26.042Z · Chrome · Handy-Ansicht 390×844
+Ausgeführt: 2026-12-01T13:54:22.844Z · Chrome · Handy-Ansicht 390×844
 
 - ✅ Startseite: Sprache wählen und Demo ohne Login
 - ✅ Öffnung: eine Aufgabe pro Bildschirm, Erledigt
@@ -61,7 +61,10 @@ Ausgeführt: 2026-11-30T13:27:26.042Z · Chrome · Handy-Ansicht 390×844
 - ✅ Einfach: unten nur Aufgaben, Akademie, Mehr – Aufgaben täglich, wöchentlich, monatlich
 - ✅ Neuer Mitarbeiter: zuerst die Akademie, Aufgaben erst nach Freigabe
 - ✅ Reinigung: Leitung legt Farben der Utensilien fest, Aufgabe zeigt Zone und Mittel-Hinweis
+- ✅ Mitarbeiter: Melden & Prüfen – Warenverlust erfassen, Ware sperren, Gerät defekt
+- ✅ Leitung: Störung zuweisen, Tagesbericht, HACCP-Sperre entscheiden, Inspektion, Wartung, Warenverlust
+- ✅ Betreiber: Übersicht aller Filialen im Vergleich
 - ✅ Produktion: nur Anmeldung, keine Demo-Buttons, keine Standardkonten
 - ✅ Offline: keine falsche Erfolgsmeldung
 
-**61 von 61 bestanden.** Screenshots: `docs/screenshots/`
+**64 von 64 bestanden.** Screenshots: `docs/screenshots/`

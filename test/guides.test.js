@@ -39,3 +39,21 @@ describe('Anleitungen je Bereich (gesperrte Entwürfe) und Reinigungsmittel-Stam
     assert.deepEqual((await emp.get(`/api/cleaning-products?branch=${HALLE}`)).data, []);
   });
 });
+
+import { HANDBOOK_SOPS } from '../server/guides.js';
+test('Handbuch-SOPs: Entwürfe DE + AR, mit Quelle, ohne erfundene Werte, nicht freigegeben', async () => {
+  const { startServer } = await import('./helpers.js');
+  const srv = await startServer({ demo: true });
+  try {
+    assert.equal(HANDBOOK_SOPS.length, 11);
+    for (const [code, , , [tde, tar], steps] of HANDBOOK_SOPS) {
+      assert.ok(tde && /[؀-ۿ]/.test(tar), code);
+      assert.ok(steps.every(([, de, ar]) => de && ar), code);
+      assert.ok(steps.some(([, de]) => /Quelle|Betriebsinterne Vorgabe/.test(de)), `${code}: Quelle`);
+      assert.doesNotMatch(steps.map(([, de]) => de).join(' '), /\d+\s*(°C|%|ml|min|Minuten|Sekunden)/, `${code}: keine Werte`);
+      const v = srv.db.prepare('SELECT v.status, v.content FROM sop_versions v JOIN sops s ON s.id = v.sop_id WHERE s.code = ?').get(code);
+      assert.equal(v.status, 'draft', code);
+      assert.ok(JSON.parse(v.content).ar.steps.length === steps.length);
+    }
+  } finally { srv.close(); }
+});
