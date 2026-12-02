@@ -443,3 +443,6 @@ a.task-row { border-width: 2px; border-color: var(--warn); }
 .rep-task { padding: 8px 10px; border-radius: 10px; background: #faf8f4; border: 1px solid var(--line); display: grid; gap: 3px; }
 .rep-task.late { border-color: var(--bad); background: #fff4f4; }
 .rep-meta .badge { margin-inline-end: 4px; }
+
+/* Lernschritte der Akademie: Nummer + Text (ohne Symbolspalte) */
+.steps.learn li { grid-template-columns: 36px 1fr; }

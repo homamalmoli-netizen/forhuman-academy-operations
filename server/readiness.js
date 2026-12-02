@@ -13,8 +13,8 @@ import { HANDBOOK_VERSION } from './handbook.js';
 // für Arbeitsaufgaben freigeben kann. Einstellung je Filiale: '*' = alle aktiven Bereiche (Standard), '' = keine, sonst Codes.
 export function academyRequired(db, branchId) {
   const v = db.prepare("SELECT value FROM branch_settings WHERE branch_id = ? AND key = 'academy_required'").get(branchId)?.value ?? '*';
-  const areas = db.prepare('SELECT id, code, title FROM train_areas WHERE active = 1 ORDER BY position').all();
-  if (v === '*') return areas;
+  const areas = db.prepare('SELECT id, code, title, audience FROM train_areas WHERE active = 1 ORDER BY position').all();
+  if (v === '*') return areas.filter((a) => a.audience === 'all'); // rollenbezogene Bereiche (Leitung, Betreiber, Fahrer) zählen nicht
   const codes = v.split(',').filter(Boolean);
   return areas.filter((a) => codes.includes(a.code));
 }

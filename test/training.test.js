@@ -8,7 +8,7 @@ function key(db, attemptId) {
   return plan.map((p) => ({ right: p.order.indexOf(0), safety: !!db.prepare('SELECT safety FROM train_questions WHERE id = ?').get(p.q).safety }));
 }
 
-describe('Schulungsbereiche: 12 Bereiche × 3 Stufen, Prüfung, Freigabe, Zertifikat, Hilfe', () => {
+describe('Schulungsbereiche: 18 Pflicht-Bereiche + 3 Rollen-Bereiche × 3 Stufen, Prüfung, Freigabe, Zertifikat, Hilfe', () => {
   let srv, emp, trainer, admin, ids = {};
   before(async () => {
     srv = await startServer({ demo: true });
@@ -21,10 +21,12 @@ describe('Schulungsbereiche: 12 Bereiche × 3 Stufen, Prüfung, Freigabe, Zertif
   const L1 = () => srv.db.prepare("SELECT m.id FROM train_modules m JOIN train_areas a ON a.id = m.area_id WHERE a.code = 'fleisch' AND m.level = 1").get().id;
   const L2 = () => srv.db.prepare("SELECT m.id FROM train_modules m JOIN train_areas a ON a.id = m.area_id WHERE a.code = 'fleisch' AND m.level = 2").get().id;
 
-  test('Struktur: 12 Bereiche mit je 3 Stufen, Inhalte DE/EN/AR, Stufe 2 gesperrt', async () => {
+  test('Struktur: 18 Bereiche mit je 3 Stufen, Inhalte DE/EN/AR, Stufe 2 gesperrt', async () => {
     const r = await emp.get(`/api/train?branch=${HALLE}&lang=ar`);
     assert.equal(r.status, 200);
-    assert.equal(r.data.length, 12);
+    assert.equal(r.data.length, 18);
+    for (const c of ['sensorik', 'service', 'team', 'gefahrstoffe', 'schaedlinge', 'warenverlust']) assert.ok(r.data.some((a) => a.code === c), c);
+    assert.ok(!r.data.some((a) => ['fahrer', 'filialleitung', 'betreiber'].includes(a.code)), 'Rollenbereiche nicht für Mitarbeiter');
     assert.ok(r.data.every((a) => a.levels.length === 3));
     assert.equal(r.data[0].levels[0].state, 'open');
     assert.equal(r.data[0].levels[1].state, 'locked');
@@ -33,6 +35,28 @@ describe('Schulungsbereiche: 12 Bereiche × 3 Stufen, Prüfung, Freigabe, Zertif
     assert.equal(m.data.translation_reviewed, false);
     assert.ok(m.data.steps.length >= 3);
     assert.equal((await emp.post(`/api/train/modules/${L2()}/start`, { branch: HALLE })).data.error, 'locked');
+  });
+
+  test('Rollen-Bereiche: Leitung sieht Filialleitung und Fahrer, Betreiber alles; Pflicht bleibt bei den 18', async () => {
+    const codes = async (c) => (await c.get(`/api/train?branch=${HALLE}`)).data.map((a) => a.code);
+    const t = await codes(trainer);
+    assert.ok(t.includes('filialleitung') && t.includes('fahrer') && !t.includes('betreiber'));
+    const a = await codes(admin);
+    assert.equal(a.length, 21);
+    assert.ok(a.includes('betreiber'));
+    const { academyRequired } = await import('../server/readiness.js');
+    assert.equal(academyRequired(srv.db, HALLE).length, 18);
+    // Jede neue Stufe hat genug Fragen für eine Prüfung, Antworten DE/EN/AR, keine Zahlenwerte erfunden
+    for (const code of ['sensorik', 'service', 'team', 'gefahrstoffe', 'schaedlinge', 'warenverlust', 'fahrer', 'filialleitung', 'betreiber']) {
+      const mods = srv.db.prepare('SELECT m.id FROM train_modules m JOIN train_areas a ON a.id = m.area_id WHERE a.code = ? ORDER BY m.level').all(code);
+      assert.equal(mods.length, 3, code);
+      for (const m of mods) {
+        const qs = srv.db.prepare("SELECT content FROM train_questions WHERE module_id = ? AND status = 'active'").all(m.id).map((q) => JSON.parse(q.content));
+        assert.ok(qs.length >= 5, `${code}: Prüfung möglich`);
+        assert.ok(qs.every((q) => q.de.options.length === 3 && q.en.options.length === 3 && /[؀-ۿ]/.test(q.ar.q)), code);
+        assert.doesNotMatch(JSON.stringify(qs.map((q) => q.de)), /\d+\s*(°C|%|ml|Minuten|Sekunden)/, code);
+      }
+    }
   });
 
   test('Prüfung: keine Lösung im Client, Reihenfolge zufällig, nur eigene Versuche sichtbar', async () => {

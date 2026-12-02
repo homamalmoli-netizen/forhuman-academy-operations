@@ -1216,6 +1216,8 @@ const MIGRATIONS = [
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
   );
   `,
+  // 24: Zielgruppe je Schulungsbereich (all = Pflicht für alle, lead/admin/driver = nur diese Rolle)
+  `ALTER TABLE train_areas ADD COLUMN audience TEXT NOT NULL DEFAULT 'all';`,
 ];
 
 export function openDb(file = ':memory:') {

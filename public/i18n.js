@@ -276,7 +276,7 @@ const T = {
   blocked_fryer: ['GESPERRT – nicht benutzen, sofort Öl wechseln', 'BLOCKED – do not use, change oil now', 'مقفلة – لا تستخدمها، غيّر الزيت فورًا', 'KİLİTLİ – kullanma, hemen yağ değiştir'],
   temperature_c: ['Temperatur °C', 'Temperature °C', 'الحرارة °م', 'Sıcaklık °C'],
   train_areas: ['Schulungsbereiche', 'Training areas', 'مجالات التدريب', 'Eğitim alanları'],
-  train_intro: ['10 Bereiche, je 3 Stufen. Bestanden ab 80 % – alle Sicherheitsfragen müssen richtig sein.', '10 areas, 3 levels each. Pass from 80% – all safety questions must be right.', '10 مجالات، 3 مستويات لكل منها. النجاح من 80٪ – ويجب أن تكون كل أسئلة السلامة صحيحة.', '10 alan, her biri 3 seviye. %80 ile geçilir – tüm güvenlik soruları doğru olmalı.'],
+  train_intro: ['Je Bereich 3 Stufen. Bestanden ab 80 % – alle Sicherheitsfragen müssen richtig sein.', '3 levels per area. Pass from 80% – all safety questions must be right.', '3 مستويات لكل مجال. النجاح من 80٪ – ويجب أن تكون كل أسئلة السلامة صحيحة.', 'Her alan 3 seviye. %80 ile geçilir – tüm güvenlik soruları doğru olmalı.'],
   st_open: ['offen', 'open', 'مفتوح', 'açık'],
   st_locked: ['gesperrt', 'locked', 'مقفل', 'kilitli'],
   st_preparing: ['in Vorbereitung', 'in preparation', 'قيد الإعداد', 'hazırlanıyor'],

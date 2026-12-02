@@ -28,7 +28,7 @@ describe('Einfach: Akademie zuerst, Aufgaben täglich/wöchentlich/monatlich', (
     const me = (await neu.get(`/api/readiness/me?branch=${HALLE}`)).data;
     const ac = me.items.find((i) => i.key === 'academy');
     assert.equal(ac.blocking, true); assert.equal(ac.ok, false);
-    assert.equal(ac.academy.total, 12); assert.equal(ac.academy.done, 0);
+    assert.equal(ac.academy.total, 18); assert.equal(ac.academy.done, 0);
     assert.ok(ac.academy.modules.every((m) => m.title.de && m.title.ar));
   });
 

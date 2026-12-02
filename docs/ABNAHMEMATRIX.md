@@ -16,8 +16,8 @@ Grundsätze gelten weiter: kein POS, keine Arbeitszeit-/Anwesenheitserfassung, k
 | 6 | Abzugshaube / Fettfilter | ✅ | Tägliche Sichtkontrolle, wöchentliche Filterreinigung mit **Vorher/Nachher-Pflichtfoto**, Prüfpläne Lüftungsdecke (monatlich) und Abluftleitungen/Ventilatoren (halbjährlich, nur Fachpersonal) mit Quelle BGN ASI 2.15 im Wartungsmanager. ⛔ Hersteller-SOP der Haube. |
 | 7 | HACCP-Messungen | ✅ ⛔ | HACCP-Übersicht (Messwerte 7 Tage, Grenzwert nur mit Quelle, Abweichungen, Temperaturen, verpasste Kontrollen); **Warensperre → Korrektur → Freigabe/Entsorgung** (Entsorgung bucht Warenverlust). ⛔ Grenzwerte aus HACCP-Plan. |
 | 8 | Öl | ✅ | Zusätzlich Ölpreis je Filiale mit Gültigkeit, Verbrauch in Litern und Kosten je Fritteuse, Vormonat, Filialvergleich; ohne Preis „unbekannt“, nicht 0. |
-| 9 | Akademie | ✅ 🟡 | 12 Bereiche × 3 Stufen, 648 Fragen, Prüfung + Praxis, Zertifikate. **Abgleich 30-Themen-Curriculum offen:** u. a. Gerätemodelle (Henny Penny, Frymaster, HCW-5, DHC-22S), Stress, Kundenservice, Warenverlust, Filialleitung, Betreiber. ⛔ Herstellerunterlagen. |
-| 10 | Handbuch-SOPs | ✅ ⛔ | Zusätzlich 11 Entwürfe DE/AR: Arbeitsplatzverhalten, Händewaschen, Kühllagerung, Wareneingang, Ausgabequalität, Leerlauf Küche/Fahrer, Störfälle, Schichtübergabe/Schließkontrolle, Reklamation, Rückruf/Chargen, Manager-Tagesabnahme – je mit Wann/Wer, Schritten, Richtig/Falsch, Fehlerkorrektur und Quelle (BfR, IHK, DGUV/BGN), ohne Werte. Hilfe-Knopf zeigt sie nach Freigabe. ⛔ fachliche Freigabe, Originalbilder, geprüfte AR-Übersetzung. |
+| 9 | Akademie | ✅ ⛔ | 21 Bereiche × 3 Stufen (18 Pflicht für alle, dazu Fahrer, Filialleitung, Betreiber nur für die Rolle), 804 Fragen, Prüfung + Praxis, Zertifikate. 30-Themen-Curriculum abgeglichen: `docs/CURRICULUM.md`. ⛔ Gerätemodule (Henny Penny, Frymaster, HCW-5, DHC-22S, GGM) erst mit Herstellerunterlagen. |
+| 10 | Handbuch-SOPs | ✅ ⛔ | Zusätzlich 16 Entwürfe DE/AR: Sinnesprüfung Hähnchen, TK/Brot/Gemüse/Saucen, Frittieröl, Gefahrstoffe, Schädlinge, Arbeitsplatzverhalten, Händewaschen, Kühllagerung, Wareneingang, Ausgabequalität, Leerlauf Küche/Fahrer, Störfälle, Schichtübergabe/Schließkontrolle, Reklamation, Rückruf/Chargen, Manager-Tagesabnahme – je mit Wann/Wer, Schritten, Richtig/Falsch, Fehlerkorrektur und Quelle (BfR, IHK, DGUV/BGN), ohne Werte. Hilfe-Knopf zeigt sie nach Freigabe. ⛔ fachliche Freigabe, Originalbilder, geprüfte AR-Übersetzung. |
 | 11 | Bestandskontrolle, manuelle Nachbestellung | ✅ | Kontrolllisten, Mindest-/Zielmengen, Alarme, Nachbestellliste (Mengen, keine Preise). |
 | 12 | Fahrer | ✅ | Fahrzeugkontrolle mit Fotos, Sperre, Führerscheinprüfung ohne Kopie. |
 | 13 | Offline-Entwürfe | ✅ | Gilt erst nach Serverannahme als erledigt. |
@@ -58,5 +58,4 @@ Grundsätze gelten weiter: kein POS, keine Arbeitszeit-/Anwesenheitserfassung, k
 
 ## D. Noch offen (Code)
 
-1. Abgleich 30-Themen-Curriculum mit den 12 Lernbereichen (Gerätemodule erst mit Herstellerunterlagen)
-2. Demo-URL (⛔ Server)
+1. Demo-URL (⛔ Server)

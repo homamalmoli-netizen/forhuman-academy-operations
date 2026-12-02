@@ -178,3 +178,10 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Mitarbeiter: Knopf **„Melden & Prüfen“** auf der Aufgaben-Seite (Problem, Gerät defekt, Ware sperren, Warenverlust, Produktqualität, Kontrollstellen) und „Dir zugewiesene Störungen“.
 - **Backup/Restore** (`scripts/backup.js`, `scripts/restore.js`), **CI** mit API- und Browser-Tests.
 - **Handbuch:** 11 SOP-Entwürfe DE/AR mit Quellen, ohne Werte – Freigabe durch den Betreiber.
+
+## Curriculum-Abgleich und Sinnesprüfung (02.12.)
+- 9 neue Akademie-Bereiche (je 3 Stufen, 162 Fragen DE/EN/AR): **Ware prüfen (Geruch, Farbe, Oberfläche)**, Kundenservice & Reklamation, Team/Stoßzeiten/Stress, Reinigungsmittel & Gefahrstoffe, Schädlinge erkennen, Warenverlust – Pflicht für alle; **Fahrer & Fahrzeug**, **Filialleitung**, **Betreiber** nur für die jeweilige Rolle.
+- „Akademie zuerst“: 18 Pflicht-Bereiche (Stufe 1).
+- 5 neue SOP-Entwürfe: Hähnchen prüfen, TK/Brot/Gemüse/Saucen prüfen, Frittieröl mit den Sinnen prüfen, Reinigungsmittel sicher verwenden, Schädlinge erkennen – mit Quellen (BfR, Verbraucherzentrale, Lebensmittelüberwachung/DGF, BGN, IHK), ohne Werte.
+- Zuordnung der 30 Curriculum-Themen: `docs/CURRICULUM.md`. Gerätemodule erst mit Herstellerhandbüchern.
+- Fix: Lernschritte der Akademie waren auf dem Handy zu schmal (ein Wort pro Zeile).
