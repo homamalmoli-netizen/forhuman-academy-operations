@@ -543,12 +543,21 @@ try {
     await shotFull(sl, '47-wochenbericht');
   });
 
-  await step('Schulungsbereiche: 12 Bereiche × 3 Stufen (inkl. Arbeitsschutz und Allergene), Stufe 2 gesperrt', async () => {
+  await step('Schulungsbereiche: 18 Pflicht-Bereiche × 3 Stufen (inkl. Ware prüfen, Gefahrstoffe, Schädlinge), Stufe 2 gesperrt', async () => {
     await nav(p, '#/train');
     await p.locator('.area').first().waitFor();
-    assert.equal(await p.locator('.area').count(), 12);
+    assert.equal(await p.locator('.area').count(), 18);
     assert.equal(await p.locator('.area').first().locator('.level-pill').count(), 3);
     await shotFull(p, '51-schulungsbereiche');
+  });
+
+  await step('Akademie „Ware prüfen“: Geruch, Farbe, Oberfläche mit Quelle', async () => {
+    await p.locator('.area', { hasText: 'Ware prüfen' }).locator('.level-pill').first().click();
+    await p.getByText('schmierig', { exact: false }).first().waitFor();
+    await p.locator('button[data-action=train-start]').waitFor();
+    await shotFull(p, '94-akademie-ware-pruefen');
+    await nav(p, '#/train');
+    await p.locator('.area').first().waitFor();
   });
 
   await step('Schulung: Lernschritte, Prüfung mit gemischten Fragen, Ergebnis mit Erklärungen', async () => {

@@ -1,6 +1,6 @@
 # End-to-End-Ergebnis
 
-Ausgeführt: 2026-12-01T13:54:22.844Z · Chrome · Handy-Ansicht 390×844
+Ausgeführt: 2026-12-02T11:44:26.821Z · Chrome · Handy-Ansicht 390×844
 
 - ✅ Startseite: Sprache wählen und Demo ohne Login
 - ✅ Öffnung: eine Aufgabe pro Bildschirm, Erledigt
@@ -41,7 +41,8 @@ Ausgeführt: 2026-12-01T13:54:22.844Z · Chrome · Handy-Ansicht 390×844
 - ✅ Persönliche Aufgaben: Schichtführer teilt ein, Mitarbeiter sieht nur seine Aufgaben
 - ✅ Öl: tägliche Prüfung „nicht zulässig“ sperrt Fritteuse, Wechsel hebt Sperre auf
 - ✅ Wochenbericht je Filiale
-- ✅ Schulungsbereiche: 12 Bereiche × 3 Stufen (inkl. Arbeitsschutz und Allergene), Stufe 2 gesperrt
+- ✅ Schulungsbereiche: 18 Pflicht-Bereiche × 3 Stufen (inkl. Ware prüfen, Gefahrstoffe, Schädlinge), Stufe 2 gesperrt
+- ✅ Akademie „Ware prüfen“: Geruch, Farbe, Oberfläche mit Quelle
 - ✅ Schulung: Lernschritte, Prüfung mit gemischten Fragen, Ergebnis mit Erklärungen
 - ✅ Hilfe „Wie mache ich das?“ – Suche in Schulung, Handbuch, Anleitungen
 - ✅ Kontrollliste: Mitarbeiter trägt Ist-Mengen ein (0 gültig) und schließt ab
@@ -67,4 +68,4 @@ Ausgeführt: 2026-12-01T13:54:22.844Z · Chrome · Handy-Ansicht 390×844
 - ✅ Produktion: nur Anmeldung, keine Demo-Buttons, keine Standardkonten
 - ✅ Offline: keine falsche Erfolgsmeldung
 
-**64 von 64 bestanden.** Screenshots: `docs/screenshots/`
+**65 von 65 bestanden.** Screenshots: `docs/screenshots/`

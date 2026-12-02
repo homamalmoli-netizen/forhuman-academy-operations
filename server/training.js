@@ -7,7 +7,9 @@ import { tx, audit } from './db.js';
 import { can } from './auth.js';
 import { AREAS as BASE_AREAS, LEVELS } from './training-content.js';
 import { AREAS_EXTRA } from './training-content-6.js';
-const AREAS = [...BASE_AREAS, ...AREAS_EXTRA];
+import { AREAS_7 } from './training-content-7.js';
+import { AREAS_8 } from './training-content-8.js';
+const AREAS = [...BASE_AREAS, ...AREAS_EXTRA, ...AREAS_7, ...AREAS_8];
 import { MORE_QUESTIONS } from './training-content-2.js';
 import { LEVEL1_MORE } from './training-content-3.js';
 import { LEVEL2_MORE_A } from './training-content-4a.js';
@@ -39,6 +41,8 @@ export function seedTraining(db) {
   tx(db, () => {
     const insA = db.prepare('INSERT OR IGNORE INTO train_areas (code, icon, position, title, stations) VALUES (?,?,?,?,?)');
     AREAS.forEach((a, i) => insA.run(a.code, a.icon, i + 1, JSON.stringify(a.title), a.stations.join(',')));
+    const setAud = db.prepare('UPDATE train_areas SET audience = ? WHERE code = ?');
+    for (const a of AREAS) setAud.run(a.audience || 'all', a.code);
     const insQ = db.prepare('INSERT OR IGNORE INTO train_questions (module_id, position, safety, content, seed_key) VALUES (?,?,?,?,?)');
     for (const a of AREAS) {
       const areaId = db.prepare('SELECT id FROM train_areas WHERE code = ?').get(a.code).id;
@@ -58,6 +62,16 @@ export function seedTraining(db) {
       });
     }
   });
+}
+
+/** Rollenbezogene Bereiche: lead = Leitung/Schichtführung/Trainer, admin = Betreiber, driver = Fahrer (und Leitung). */
+export function areaVisible(db, u, branchId, audience = 'all') {
+  if (audience === 'all' || u.is_admin) return true;
+  if (audience === 'admin') return false;
+  const lead = !!db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND branch_id = ? AND role IN ('manager','shift_lead','trainer')").get(u.id, branchId);
+  if (audience === 'lead') return lead;
+  if (audience === 'driver') return lead || !!db.prepare('SELECT 1 FROM driver_profiles WHERE user_id = ? AND branch_id = ? AND active = 1').get(u.id, branchId);
+  return false;
 }
 
 /** Status eines Moduls für eine Person. */
@@ -114,7 +128,7 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
     const L = langOf(ctx);
     const stations = db.prepare('SELECT code, name FROM stations WHERE branch_id = ?').all(branchId);
     const stName = (code) => { const s = stations.find((x) => x.code === code); return s ? pick(j(s.name), L) : code; };
-    return db.prepare('SELECT * FROM train_areas WHERE active = 1 ORDER BY position').all().map((a) => ({
+    return db.prepare('SELECT * FROM train_areas WHERE active = 1 ORDER BY position').all().filter((a) => areaVisible(db, u, branchId, a.audience)).map((a) => ({
       id: a.id, code: a.code, icon: a.icon, title: pick(j(a.title), L),
       stations: a.stations ? a.stations.split(',').filter(Boolean).map(stName) : [],
       levels: db.prepare('SELECT * FROM train_modules WHERE area_id = ? ORDER BY level').all(a.id).map((m) => ({ id: m.id, level: m.level, label: pick(LEVELS[m.level], L), ...moduleState(db, u.id, m, branchId) })),

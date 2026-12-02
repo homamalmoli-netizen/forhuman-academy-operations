@@ -98,6 +98,43 @@ export const HANDBOOK_SOPS = [
     ['check', 'Kontrolllisten, Temperaturen, gesperrte Ware, Störungen, Warenverlust und Nachbestellung prüfen.', 'راجع قوائم المراقبة والحرارة والبضاعة المحجوزة والأعطال والهدر والطلبات.'],
     ['check', 'Schicht freigeben; Tagesbericht prüfen und bei Fehlern korrigieren (neue Version mit Grund).', 'اعتمد الوردية؛ راجع التقرير اليومي وصححه عند الخطأ (نسخة جديدة مع السبب).'],
     ['book', 'Betriebsinterne Vorgabe (vom Betreiber freizugeben)', 'تعليمات داخلية (تحتاج اعتماد المشغّل)']]],
+  // Sinnesprüfung (02.12.): woran man verdorbene Ware erkennt – Geruch, Farbe, Oberfläche. Keine Werte.
+  ['hb-sinne-fleisch', 'Qualität', 'eye', ['Hähnchen prüfen: Geruch, Farbe, Oberfläche', 'فحص الدجاج: الرائحة واللون والسطح'], [
+    ['check', 'Wann: beim Wareneingang, beim Entnehmen aus der Kühlung, vor dem Marinieren und Panieren. Wer: alle.', 'متى: عند الاستلام، عند الإخراج من التبريد، قبل التتبيل والتغليف. من: الجميع.'],
+    ['eye', 'Richtig (frisch): fest und elastisch, ein Fingerdruck bildet sich zurück, Oberfläche nicht schmierig, typischer frischer Geruch.', 'صحيح (طازج): متماسك ومرن، أثر الضغط يعود، السطح غير لزج، رائحة طازجة طبيعية.'],
+    ['warn', 'Falsch (nicht verwenden): Haut schmierig, klebrig, matt, glanzlos oder grau; Fingerdruck bleibt; Geruch aufdringlich sauer, süßlich oder faulig-muffig.', 'خطأ (لا تستخدم): الجلد لزج أو دبق أو باهت أو رمادي؛ أثر الضغط يبقى؛ رائحة حامضة قوية أو حلوة أو متعفنة.'],
+    ['warn', 'Krankheitserreger sieht und riecht man meist nicht: Kühlung und Verbrauchsfrist gelten immer, auch wenn die Ware gut aussieht. Nicht abwaschen.', 'الجراثيم لا تُرى ولا تُشم غالبًا: التبريد وتاريخ الاستهلاك يسريان دائمًا حتى لو بدت البضاعة جيدة. لا تغسله.'],
+    ['camera', 'Fehlerkorrektur: nicht verwenden, Foto, „Ware sperren“ in der App, Leitung informieren; Entscheidung und Entsorgung nur durch die Leitung.', 'تصحيح الخطأ: لا تستخدم، صورة، „حجز البضاعة“ في التطبيق، أبلغ المدير؛ القرار والتخلص من المدير فقط.'],
+    ['book', 'Quelle: BfR „Fragen und Antworten zu Geflügelfleisch“ und „… zu verdorbenem Fleisch“; Verbraucherzentrale „Fleisch richtig einkaufen und lagern“', 'المصدر: BfR أسئلة وأجوبة عن لحوم الدواجن واللحوم الفاسدة؛ مركز حماية المستهلك']]],
+  ['hb-sinne-ware', 'Qualität', 'eye', ['Tiefkühlware, Brot, Gemüse, Saucen prüfen', 'فحص المجمدات والخبز والخضار والصلصات'], [
+    ['check', 'Wann: beim Wareneingang und vor jeder Verwendung. Wer: alle.', 'متى: عند الاستلام وقبل كل استخدام. من: الجميع.'],
+    ['snow', 'Tiefkühlware: viele Eiskristalle in der Packung oder als Block zusammengefrorene Teile → Hinweis auf Antauen, Leitung prüfen lassen. Weiße/graue trockene Stellen = Gefrierbrand; schwarze, grüne oder braune Flecken an Geflügel → sperren.', 'المجمدات: بلورات ثلج كثيرة أو قطع ملتصقة ككتلة ← علامة ذوبان، دع المدير يفحص. بقع بيضاء/رمادية جافة = حرق تجميد؛ بقع سوداء أو خضراء أو بنية على الدواجن ← احجز.'],
+    ['warn', 'Schimmel (grün, weiß, schwarz, pelzig) auf Brötchen, Wraps, Gemüse oder Saucen: alles entsorgen – nicht abschneiden; auch gut aussehende Teile der Packung können befallen sein.', 'العفن (أخضر، أبيض، أسود، وبري) على الخبز أو الراب أو الخضار أو الصلصات: تخلص من الكل – لا تقطع؛ الأجزاء السليمة ظاهريًا قد تكون مصابة.'],
+    ['warn', 'Dose oder Glas: Deckel oder Boden nach außen gewölbt, starke Dellen, Glas nicht dicht → nicht verwenden.', 'العلبة أو البرطمان: الغطاء أو القاع منتفخ، انبعاجات قوية، برطمان غير محكم ← لا تستخدم.'],
+    ['eye', 'Salat und Gemüse: richtig = knackig, typische Farbe; falsch = welk, schleimig, matschig, braune Stellen → aussortieren.', 'الخس والخضار: صحيح = مقرمش ولون طبيعي؛ خطأ = ذابل، لزج، طري جدًا، بقع بنية ← استبعد.'],
+    ['camera', 'Fehlerkorrektur: Foto, sperren oder nach Freigabe der Leitung entsorgen, in „Warenverlust“ mit Grund erfassen.', 'تصحيح الخطأ: صورة، احجز أو تخلص بعد موافقة المدير، وسجّل في „الهدر“ مع السبب.'],
+    ['book', 'Quelle: BfR „Schimmelpilze in Lebensmitteln“ und „Essen nachhaltig und sicher genießen“; Verbraucherzentrale (Tiefkühlkost, Konserven)', 'المصدر: BfR العفن في الأغذية؛ مركز حماية المستهلك']]],
+  ['hb-sinne-oel', 'Geräte', 'oil', ['Frittieröl mit den Sinnen prüfen', 'فحص زيت القلي بالحواس'], [
+    ['check', 'Wann: täglich zusätzlich zur Ölmessung in der App. Wer: eingewiesene Person an der Fritteuse.', 'متى: يوميًا إضافة إلى قياس الزيت في التطبيق. من: الشخص المدرّب على المقلاة.'],
+    ['warn', 'Zeichen für verbrauchtes Öl: stechender, kratziger oder verbrannter Geruch, beginnende Rauchentwicklung, verstärkte und stehende Schaumbildung, zähflüssiges Öl.', 'علامات الزيت المستهلك: رائحة لاذعة أو خادشة أو محروقة، بداية تصاعد الدخان، رغوة زائدة وثابتة، زيت لزج.'],
+    ['eye', 'Die Farbe allein täuscht: auch helles Öl kann verbraucht sein. Frittiergut zu dunkel oder mit Fremdgeschmack → Leitung.', 'اللون وحده مضلِّل: حتى الزيت الفاتح قد يكون مستهلكًا. طعام مقلي داكن جدًا أو بطعم غريب ← المدير.'],
+    ['warn', 'Kein frisches Öl auf verbrauchtes Öl gießen, um weiterzumachen. Wechsel nur laut Herstelleranleitung und mit Schutzkleidung.', 'لا تصب زيتًا جديدًا فوق المستهلك لتستمر. التغيير فقط حسب تعليمات المصنع ومع ملابس الحماية.'],
+    ['camera', 'Fehlerkorrektur: in der App eintragen, Leitung informieren, Wechsel mit Grund erfassen.', 'تصحيح الخطأ: سجّل في التطبيق، أبلغ المدير، وسجّل التغيير مع السبب.'],
+    ['book', 'Quelle: Merkblätter der Lebensmittelüberwachung (z. B. Jena, Dresden) nach DGF „Optimal frittieren“', 'المصدر: نشرات رقابة الأغذية وفق توصيات DGF']]],
+  ['hb-gefahrstoffe', 'Sicherheit', 'warn', ['Reinigungsmittel sicher verwenden', 'استخدام مواد التنظيف بأمان'], [
+    ['check', 'Wann: bei jeder Reinigung. Wer: alle, nach Unterweisung.', 'متى: عند كل تنظيف. من: الجميع بعد التدريب.'],
+    ['warn', 'Nie Mittel mischen – Chlorreiniger und Säure bilden giftiges Chlorgas. Nie in Lebensmittel- oder Getränkebehälter umfüllen.', 'لا تخلط المواد أبدًا – منظف الكلور مع الحمض يكوّن غاز الكلور السام. لا تنقلها أبدًا إلى أوعية طعام أو شراب.'],
+    ['check', 'Vor Benutzung Betriebsanweisung lesen; Schutzausrüstung laut Betriebsanweisung; Dosierung nur laut Etikett bzw. Freigabe.', 'اقرأ تعليمات التشغيل قبل الاستخدام؛ معدات الحماية حسب التعليمات؛ الجرعة فقط حسب الملصق أو الاعتماد.'],
+    ['check', 'Behälter sofort schließen; Säuren und Laugen getrennt, getrennt von Lebensmitteln lagern; umgefüllte Behälter wie das Original kennzeichnen.', 'أغلق العبوات فورًا؛ الأحماض والقلويات منفصلة وبعيدة عن الطعام؛ ضع على الوعاء المنقول إليه ملصق الأصل.'],
+    ['warn', 'Spritzer ins Auge: sofort mit viel Wasser spülen, Leitung, Erste Hilfe laut Betriebsanweisung. Stechender Geruch: Raum verlassen, lüften.', 'رذاذ في العين: اغسل فورًا بكثير من الماء، المدير، الإسعاف حسب التعليمات. رائحة لاذعة: غادر المكان وهوِّ.'],
+    ['book', 'Quelle: BGN Unterweisungskurzgespräch „Reinigungsmittel“; VBG Muster-Betriebsanweisung (§ 14 GefStoffV)', 'المصدر: BGN تدريب مواد التنظيف؛ VBG نموذج تعليمات التشغيل']]],
+  ['hb-schaedlinge', 'HACCP', 'bug', ['Schädlinge erkennen und melden', 'التعرف على الآفات والإبلاغ'], [
+    ['check', 'Wann: bei jeder Schicht, beim Wareneingang und bei der Kontrolle der Kontrollstellen. Wer: alle.', 'متى: في كل وردية وعند الاستلام وعند فحص نقاط المراقبة. من: الجميع.'],
+    ['eye', 'Anzeichen: Kot, Nagespuren an Verpackungen, Fraßspuren, Schmierspuren an Wänden, Gespinste in Mehl oder Panade, lebende oder tote Tiere, ungewöhnlicher Geruch.', 'العلامات: فضلات، آثار قضم على العبوات، آثار أكل، تلطيخ على الجدران، خيوط في الطحين أو التغليف، حيوانات حية أو ميتة، رائحة غير عادية.'],
+    ['camera', 'Richtig: Foto, Stelle merken, sofort über „Melden & Prüfen“ melden, betroffene Ware sperren. Falsch: wegwischen und schweigen.', 'صحيح: صورة، تذكّر المكان، أبلغ فورًا عبر „الإبلاغ والفحص“، احجز البضاعة المتأثرة. خطأ: المسح والسكوت.'],
+    ['warn', 'Nie selbst Gift oder Sprays auslegen, Köderboxen nicht öffnen oder versetzen – nur die Fachfirma.', 'لا تضع سمًا أو رذاذًا بنفسك أبدًا ولا تفتح صناديق الطُعم أو تحركها – فقط الشركة المختصة.'],
+    ['check', 'Vorbeugen: Türen geschlossen, Müll zügig hinaus, nichts auf dem Boden, keine offenen Lebensmittel stehen lassen.', 'الوقاية: الأبواب مغلقة، القمامة تخرج بسرعة، لا شيء على الأرض، لا طعام مكشوف.'],
+    ['book', 'Quelle: IHK Nord Westfalen (Monitoring, Sichtkontrolle); Landeshauptstadt München „Schädlingsbefall vermeiden“', 'المصدر: IHK شمال وستفاليا؛ مدينة ميونخ']]],
 ];
 
 // Reinigungsmittel aus den Betreiberangaben – alle fachlichen Felder offen.

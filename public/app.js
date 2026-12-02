@@ -801,7 +801,7 @@ async function viewTrainModule(id) {
   render(__seq, `<a class="back-link" href="#/train">${icon('back')} ${esc(tr('train_areas'))}</a>
     <section class="card"><h1>${esc(m.title)}</h1><span class="badge ${TST[m.state]}">${esc(tr('st_' + m.state))}</span>
       ${!m.translation_reviewed ? `<div class="banner">${esc(tr('translation_unreviewed'))}</div>` : ''}
-      <ol class="steps">${m.steps.map((s, k) => `<li class="todo"><span class="num">${k + 1}</span><p>${esc(s)}</p></li>`).join('')}</ol>
+      <ol class="steps learn">${m.steps.map((s, k) => `<li><span class="num">${k + 1}</span><p>${esc(s)}</p></li>`).join('')}</ol>
       ${canSpeak() ? `<div class="actions"><button class="act" data-action="speak" data-text="${esc(m.steps.join('. '))}">${icon('speak')}<span>${esc(tr('btn_speak'))}</span></button></div>` : ''}
       ${m.video_url ? `<a class="secondary block" href="${esc(m.video_url)}" target="_blank" rel="noopener noreferrer">${icon('eye')} ${esc(tr('watch_video'))}</a>` : ''}
       ${m.open_points.length ? `<div class="banner">${icon('warn')} <b>${esc(tr('open_points'))}:</b><ul>${m.open_points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
@@ -1379,7 +1379,7 @@ async function mReorder() {
 async function mAcademy(arg) {
   const d = await get(`/api/train/overview?branch=${S.branch}`);
   let html = `<h1>${icon('school')} Schulungsbereiche</h1>
-    <p class="note">10 Bereiche × 3 Stufen. Ziel: ${d.pool_target} Fragen je Stufe; prüfbar ab ${d.exam_min} freigegebenen Fragen. Bestanden ab 80 % und alle Sicherheitsfragen richtig. Danach praktische Freigabe durch Trainer/Leitung → Zertifikat.</p>
+    <p class="note">${d.areas.length} Bereiche × 3 Stufen. Ziel: ${d.pool_target} Fragen je Stufe; prüfbar ab ${d.exam_min} freigegebenen Fragen. Bestanden ab 80 % und alle Sicherheitsfragen richtig. Danach praktische Freigabe durch Trainer/Leitung → Zertifikat.</p>
     <h2>Praktische Freigabe offen (${d.pending.length})</h2>
     ${d.pending.map((p) => `<form data-submit="train-signoff" data-module="${p.module_id}" data-user="${p.user_id}" class="card form"><b>${esc(p.name)}</b> · ${esc(p.title)} <small>Theorie bestanden ${fmtTime(p.passed_at)}</small>
       ${d.can_sign ? `<label>Notiz<input name="note" placeholder="z. B. Station sauber gezeigt"></label><button class="primary">Praktisch freigeben</button>` : '<p class="note">Freigabe nur durch Trainer oder Leitung.</p>'}</form>`).join('') || '<p class="note">Keine offenen Freigaben.</p>'}
