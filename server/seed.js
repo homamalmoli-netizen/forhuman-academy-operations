@@ -106,7 +106,7 @@ const TEMPLATES = [
   ['close', 'cleaning', 'box', L('Burger- und Verpackungsstation reinigen', 'Clean burger and packing station', 'نظّف محطة البرغر والتغليف', 'Burger ve paket istasyonunu temizle'),
     L('Flächen, Behälter, Spender.', 'Surfaces, containers, dispensers.', 'الأسطح والأوعية والموزعات.', 'Yüzeyler, kaplar, dispenserler.'), { station: 'burger' }],
   ['close', 'cleaning', 'run', L('Spülbecken reinigen', 'Clean the sinks', 'نظّف أحواض الغسيل', 'Lavaboları temizle'),
-    L('Becken, Armatur, Abfluss.', 'Basin, tap, drain.', 'الحوض والصنبور والمصرف.', 'Lavabo, musluk, gider.')],
+    L('Geschirr raus, Reste aus dem Sieb, Becken, Rand, Armatur, Hebel und Ablagen reinigen, nach Plan desinfizieren, trocknen. Nur Küchen-Bürste/Tuch. Foto.', 'Dishes out, empty the strainer, clean basin, rim, tap, lever and boards, disinfect by plan, dry. Kitchen brush/cloth only. Photo.', 'أخرج الأواني، أفرغ المصفاة، نظّف الحوض والحافة والصنبور والمقبض والرفوف، عقّم حسب الخطة، جفّف. فرشاة/منشفة المطبخ فقط. صورة.', 'Bulaşıkları çıkar, süzgeci boşalt, lavabo, kenar, musluk, kol ve tezgâhı temizle, plana göre dezenfekte et, kurula. Sadece mutfak fırçası/bezi. Fotoğraf.'), { photo: 1 }],
   ['close', 'cleaning', 'clean', L('Boden reinigen', 'Clean the floor', 'نظّف الأرضية', 'Zemini temizle'),
     L('Küche, Lager, Gastraum. Warnschild aufstellen.', 'Kitchen, storage, dining room. Put up warning sign.', 'المطبخ والمخزن والصالة. ضع لافتة تحذير.', 'Mutfak, depo, salon. Uyarı levhası koy.'), { photo: 1 }],
   ['close', 'cleaning', 'store', L('Verkaufstheke reinigen', 'Clean the sales counter', 'نظّف كاونتر البيع', 'Satış tezgâhını temizle'),
@@ -441,6 +441,8 @@ const CALENDAR = [
     L('Nur Utensilien in der Farbe für Rohgeflügel. Erst reinigen, dann nach Plan desinfizieren. Hände waschen.', 'Only utensils in the raw poultry colour. Clean first, then disinfect as per plan. Wash hands.', 'فقط أدوات بلون الدجاج النيء. نظّف أولًا ثم عقّم حسب الخطة. اغسل يديك.', 'Sadece çiğ tavuk rengindeki araçlar. Önce temizle, sonra plana göre dezenfekte et. Elleri yıka.')],
   ['cal:run-tools', 'run', 'cleaning', 'shield', 'food_contact', L('Zangen und Werkzeuge tauschen oder reinigen', 'Swap or clean tongs and tools', 'بدّل أو نظّف الملاقط والأدوات', 'Maşaları ve aletleri değiştir veya temizle'),
     L('Bei Verschmutzung und nach Rohware sofort. Farben nicht mischen.', 'Immediately when dirty and after raw food. Do not mix colours.', 'فورًا عند الاتساخ وبعد المواد النيئة. لا تخلط الألوان.', 'Kirlenince ve çiğ üründen sonra hemen. Renkleri karıştırma.')],
+  ['cal:run-sinks', 'run', 'cleaning', 'run', 'food_contact', L('Spülbecken zwischendurch leeren und sauber halten', 'Keep the sinks empty and clean during service', 'أفرغ أحواض الغسيل وحافظ على نظافتها أثناء العمل', 'Lavaboları servis sırasında boş ve temiz tut'),
+    L('Kein Geschirrberg. Nach Rohware Becken reinigen und nach Plan desinfizieren. Handwaschbecken nie für Geschirr.', 'No pile of dishes. After raw food clean the sink and disinfect by plan. Never use the hand-wash basin for dishes.', 'لا تكدّس الأواني. بعد المواد النيئة نظّف الحوض وعقّمه حسب الخطة. لا تستخدم حوض غسل اليدين للأواني أبدًا.', 'Bulaşık yığını yok. Çiğ üründen sonra lavaboyu temizle ve plana göre dezenfekte et. El yıkama lavabosunu asla bulaşık için kullanma.')],
   ['cal:run-spill', 'run', 'cleaning', 'warn', 'general', L('Verschüttetes sofort aufwischen', 'Wipe up spills at once', 'امسح المسكوب فورًا', 'Dökülenleri hemen sil'),
     L('Bereich absichern, aufwischen, trocknen. Rutschgefahr!', 'Secure the area, wipe, dry. Slip hazard!', 'أمّن المكان، امسح، جفّف. خطر الانزلاق!', 'Alanı güvenceye al, sil, kurula. Kayma tehlikesi!')],
   ['cal:close-hood', 'close', 'cleaning', 'eye', 'general', L('Abzugshaube und Fettfilter: Sichtprüfung', 'Extractor hood and grease filters: visual check', 'شفاط المطبخ وفلاتر الدهون: فحص بالنظر', 'Davlumbaz ve yağ filtreleri: göz kontrolü'),
@@ -469,7 +471,7 @@ const ZONE_OF = {
   'Panierstation reinigen': 'raw_poultry', 'Marinierstation reinigen': 'raw_poultry', 'Messer und Schneidebretter reinigen': 'food_contact',
   'Flächen reinigen': 'food_contact', 'Pommes-Station reinigen': 'food_contact', 'Wärmevitrine reinigen': 'food_contact', 'Burger- und Verpackungsstation reinigen': 'food_contact',
   'Verkaufstheke reinigen': 'food_contact', 'Kühlschrank innen reinigen (wöchentlich)': 'food_contact', 'Toiletten prüfen und reinigen': 'wc',
-  'Türgriffe reinigen': 'general', 'Tische und Stühle abwischen': 'general', 'Küche reinigen': 'general', 'Spülbecken reinigen': 'general', 'Boden reinigen': 'general',
+  'Türgriffe reinigen': 'general', 'Tische und Stühle abwischen': 'general', 'Küche reinigen': 'general', 'Spülbecken reinigen': 'food_contact', 'Boden reinigen': 'general',
   'Fritteusen außen reinigen': 'general', 'Abzugshaube und Fettfilter reinigen (wöchentlich)': 'general', 'Wände und Fliesen reinigen (wöchentlich)': 'general',
   'Unter und hinter Geräten reinigen (wöchentlich)': 'general', 'Regale und Lager reinigen (wöchentlich)': 'general',
 };
@@ -487,6 +489,8 @@ export function seedCalendar(db, branchId) {
     }
     const upd = db.prepare("UPDATE task_templates SET zone = ? WHERE branch_id = ? AND zone IS NULL AND json_extract(title, '$.de') = ?");
     for (const [t, z] of Object.entries(ZONE_OF)) upd.run(z, branchId, t);
+    // Spülbecken: Pflichtfoto beim Tagesabschluss (Wunsch Betreiber 04.12.), Zone Lebensmittelkontakt
+    db.prepare("UPDATE task_templates SET requires_photo = 1, zone = 'food_contact' WHERE branch_id = ? AND json_extract(title, '$.de') = 'Spülbecken reinigen'").run(branchId);
     // Fettfilter: Vorher/Nachher-Pflichtfoto
     db.prepare("UPDATE task_templates SET photo_pair = 1, requires_photo = 1 WHERE branch_id = ? AND json_extract(title, '$.de') = 'Abzugshaube und Fettfilter reinigen (wöchentlich)'").run(branchId);
   });

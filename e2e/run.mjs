@@ -404,7 +404,9 @@ try {
   await step('Wöchentliche Inventur: Erinnerung, unvollständig abgelehnt, vollständig abgeschlossen', async () => {
     await sl.click('a[href="#/manage/dashboard"]');
     await sl.locator('.stat', { hasText: 'Inventur 20' }).waitFor();
-    await sl.locator('li', { hasText: 'Inventur' }).first().waitFor(); // automatische Erinnerung in den Benachrichtigungen
+    // Die automatische Erinnerung prüft test/inventory.test.js. Hier nicht, weil die Liste nur die 12 neuesten Meldungen zeigt
+    // und je nach Uhrzeit andere Erinnerungen davor stehen.
+    await sl.locator('.stat.bad', { hasText: 'Inventur 20' }).waitFor();
     await sl.locator('.stat', { hasText: 'Inventur 20' }).locator('a').click();
     await sl.locator('form[data-submit=inventory]').waitFor();
     const inputs = sl.locator('form[data-submit=inventory] input[type=number]');
