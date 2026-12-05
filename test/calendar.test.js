@@ -30,6 +30,8 @@ describe('Operationskalender Reinigung: früh/laufend/spät/wöchentlich/monatli
     const sink = q("SELECT requires_photo, zone FROM task_templates WHERE branch_id = ? AND json_extract(title, '$.de') = 'Spülbecken reinigen'", HALLE)[0];
     assert.deepEqual([sink.requires_photo, sink.zone], [1, 'food_contact']);
     assert.ok(cal.some((c) => c.seed_key === 'cal:run-sinks' && c.shift === 'run'));
+    const sinkSop = q("SELECT COUNT(*) n FROM task_templates t JOIN sops s ON s.id = t.sop_id WHERE t.branch_id = ? AND s.code = 'hb-spuelbecken'", HALLE)[0].n;
+    assert.equal(sinkSop, 2, 'beide Spülbecken-Aufgaben verlinken die Anleitung');
     // Hinweise ohne erfundene Werte (keine Prozent-/ml-/Minutenangaben)
     const hints = q("SELECT hint FROM task_templates WHERE seed_key LIKE 'cal:%'").map((r) => JSON.parse(r.hint).de).join(' ');
     assert.doesNotMatch(hints, /\d+\s*(%|ml|min|°)/);

@@ -491,6 +491,8 @@ export function seedCalendar(db, branchId) {
     for (const [t, z] of Object.entries(ZONE_OF)) upd.run(z, branchId, t);
     // Spülbecken: Pflichtfoto beim Tagesabschluss (Wunsch Betreiber 04.12.), Zone Lebensmittelkontakt
     db.prepare("UPDATE task_templates SET requires_photo = 1, zone = 'food_contact' WHERE branch_id = ? AND json_extract(title, '$.de') = 'Spülbecken reinigen'").run(branchId);
+    // „Wie reinige ich das?“: beide Spülbecken-Aufgaben öffnen die Anleitung hb-spuelbecken (sichtbar erst nach Freigabe)
+    db.prepare("UPDATE task_templates SET sop_id = (SELECT id FROM sops WHERE code = 'hb-spuelbecken') WHERE branch_id = ? AND sop_id IS NULL AND (json_extract(title, '$.de') = 'Spülbecken reinigen' OR seed_key = 'cal:run-sinks')").run(branchId);
     // Fettfilter: Vorher/Nachher-Pflichtfoto
     db.prepare("UPDATE task_templates SET photo_pair = 1, requires_photo = 1 WHERE branch_id = ? AND json_extract(title, '$.de') = 'Abzugshaube und Fettfilter reinigen (wöchentlich)'").run(branchId);
   });

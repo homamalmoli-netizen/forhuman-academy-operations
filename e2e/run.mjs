@@ -860,6 +860,30 @@ try {
     await shotFull(e, '83-reinigungsplan-zonen');
   });
 
+  await step('Spülbecken: Pflichtfoto, Zone Lebensmittelkontakt, Anleitung DE/AR erst nach Freigabe', async () => {
+    const ad = await newPage();
+    await ad.goto(D + '/');
+    await ad.click('[data-persona=admin]');
+    await ad.click('a[href="#/manage/sops"]');
+    await ad.locator('select[data-change=sop-review]').first().waitFor();
+    await ad.locator('section.card', { hasText: 'hb-spuelbecken' }).locator('button[data-action=sop-publish]').click();
+    await ad.locator('section.card', { hasText: 'hb-spuelbecken' }).getByText('Freigegeben: Version 1').waitFor();
+    const e = await newPage();
+    await e.goto(D + '/');
+    await e.click('[data-persona=employee_halle]');
+    await e.locator('.period-tiles').waitFor();
+    await nav(e, '#/tasks/daily');
+    // Die Schließ-Aufgabe kann von früheren Schritten schon erledigt sein; die Aufgabe im Betrieb ist immer offen.
+    const sinkRow = e.locator('a.task-row', { hasText: 'Spülbecken' }).first();
+    await sinkRow.click();
+    await e.locator('.clean-box .zone-dot').first().waitFor();
+    await shotFull(e, '95-spuelbecken-aufgabe');
+    await e.locator('a[href^="#/taskhelp/"]').first().click();
+    await e.locator('.help-col[lang=de]').getByText('Erst reinigen, dann desinfizieren', { exact: false }).waitFor();
+    await e.locator('.help-col[lang=ar] h3').waitFor();
+    await shotFull(e, '96-spuelbecken-anleitung');
+  });
+
 
   // --- Betrieb: Melden & Prüfen, Störungen, Tagesbericht, Inspektion, HACCP, Wartung, Warenverlust ---
   await step('Mitarbeiter: Melden & Prüfen – Warenverlust erfassen, Ware sperren, Gerät defekt', async () => {
