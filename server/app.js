@@ -18,7 +18,7 @@ import { registerOil, oilStatus, ensureOilTemplates, oilChangeDue } from './oil.
 import { registerAssign, autoAssign, shiftCandidates } from './assign.js';
 import { registerAccounts, certStatus } from './accounts.js';
 import { registerTraining } from './training.js';
-import { registerControls, seedControls } from './controls.js';
+import { registerControls, seedControls, berlinToUtc } from './controls.js';
 import { registerStock } from './stock.js';
 import { registerReadiness, workGate } from './readiness.js';
 import { registerGuides } from './guides.js';
@@ -452,7 +452,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (action === 'marinade') {
       // Jede Marinier-Aufgabe braucht eine neue Charge im Protokoll seit der letzten erledigten Marinier-Aufgabe (sonst seit heute 0 Uhr)
       const last = db.prepare("SELECT MAX(completed_at) t FROM task_occurrences o JOIN task_templates t2 ON t2.id = o.template_id WHERE o.branch_id = ? AND t2.action = 'marinade' AND o.status = 'done'").get(branchId).t;
-      const since = last && berlinDate(new Date(last)) === berlinDate() ? last : new Date(`${berlinDate()}T00:00:00`).toISOString();
+      const since = last && berlinDate(new Date(last)) === berlinDate() ? last : berlinToUtc(berlinDate(), '00:00').toISOString(); // Mitternacht in Berlin, unabhängig von der Server-Zeitzone
       if (!db.prepare('SELECT 1 FROM marinade_batches WHERE branch_id = ? AND created_at > ?').get(branchId, since)) throw new HttpError(409, 'marinade_missing', 'Erst die Charge im Marinierprotokoll eintragen');
     }
     if (action === 'pest_check') {
