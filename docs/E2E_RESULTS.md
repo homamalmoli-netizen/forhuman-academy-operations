@@ -1,6 +1,6 @@
 # End-to-End-Ergebnis
 
-Ausgeführt: 2026-12-07T23:02:45.900Z · Chrome · Handy-Ansicht 390×844
+Ausgeführt: 2026-12-07T23:33:32.819Z · Chrome · Handy-Ansicht 390×844
 
 - ✅ Startseite: Sprache wählen und Demo ohne Login
 - ✅ Öffnung: eine Aufgabe pro Bildschirm, Erledigt
@@ -59,10 +59,11 @@ Ausgeführt: 2026-12-07T23:02:45.900Z · Chrome · Handy-Ansicht 390×844
 - ✅ Fahrer: Sicherheitsmangel sperrt das Fahrzeug
 - ✅ Leitung: Fahrer & Fahrzeuge – Kontrollen, Sperre aufheben, Führerscheinkontrolle
 - ✅ Hilfe direkt bei der Aufgabe: Deutsch und Arabisch nebeneinander
-- ✅ Einfach: unten nur Aufgaben, Akademie, Mehr – Aufgaben täglich, wöchentlich, monatlich
+- ✅ Einfach: unten Start, Aufgaben, Akademie, Mehr – Aufgaben täglich, wöchentlich, monatlich
 - ✅ Neuer Mitarbeiter: zuerst die Akademie, Aufgaben erst nach Freigabe
 - ✅ Reinigung: Leitung legt Farben der Utensilien fest, Aufgabe zeigt Zone und Mittel-Hinweis
 - ✅ Spülbecken: Pflichtfoto, Zone Lebensmittelkontakt, Anleitung DE/AR erst nach Freigabe
+- ✅ Design 2.0: Start, Lernfortschritt, Kursseite in DE und AR bei 360/390/768/1024/1440 px – keine Überlagerung, AR-Seitenleiste rechts
 - ✅ Pflichtschritte: ohne Abhaken kein Abschluss (Serversperre), mit Abhaken erledigt
 - ✅ Betreiber: Medien hochladen und freigeben, fehlende Unterlagen, Fritteuse gerätegenau
 - ✅ Mitarbeiter: Melden & Prüfen – Warenverlust erfassen, Ware sperren, Gerät defekt
@@ -71,4 +72,4 @@ Ausgeführt: 2026-12-07T23:02:45.900Z · Chrome · Handy-Ansicht 390×844
 - ✅ Produktion: nur Anmeldung, keine Demo-Buttons, keine Standardkonten
 - ✅ Offline: keine falsche Erfolgsmeldung
 
-**68 von 68 bestanden.** Screenshots: `docs/screenshots/`
+**69 von 69 bestanden.** Screenshots: `docs/screenshots/`

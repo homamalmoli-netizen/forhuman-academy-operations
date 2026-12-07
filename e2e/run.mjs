@@ -795,13 +795,13 @@ try {
 
 
   // --- Einfache Oberfläche: Aufgaben | Akademie ---
-  await step('Einfach: unten nur Aufgaben, Akademie, Mehr – Aufgaben täglich, wöchentlich, monatlich', async () => {
+  await step('Einfach: unten Start, Aufgaben, Akademie, Mehr – Aufgaben täglich, wöchentlich, monatlich', async () => {
     const e = await newPage();
     await e.goto(D + '/');
     await e.click('[data-persona=employee_halle]');
     await e.locator('.period-tiles').waitFor();
     const tabs = await e.locator('nav.tabs a.tab span').allInnerTexts();
-    assert.deepEqual(tabs, ['Aufgaben', 'Akademie', 'Mehr']);
+    assert.deepEqual(tabs, ['Start', 'Aufgaben', 'Akademie', 'Mehr']);
     await shotFull(e, '75-aufgaben-start');
     await e.click('a.period-tile[href="#/tasks/weekly"]');
     await e.locator('.segs.three .seg.on', { hasText: 'Wöchentlich' }).waitFor();
@@ -890,6 +890,48 @@ try {
     await e.locator('.help-col[lang=de]').getByText('Erst reinigen, dann desinfizieren', { exact: false }).waitFor();
     await e.locator('.help-col[lang=ar] h3').waitFor();
     await shotFull(e, '96-spuelbecken-anleitung');
+  });
+
+  await step('Design 2.0: Start, Lernfortschritt, Kursseite in DE und AR bei 360/390/768/1024/1440 px – keine Überlagerung, AR-Seitenleiste rechts', async () => {
+    const d2 = await newPage();
+    await d2.goto(D + '/');
+    await d2.click('[data-persona=employee_halle]');
+    await d2.locator('a.tab[href="#/home"]').waitFor();
+    const modId = await d2.evaluate(async () => (await fetch('/api/train?branch=1&lang=de', { headers: { 'x-fh-request': '1' } }).then((r) => r.json()))[0].levels[0].id);
+    const views = [['home', '#/home', '.hero-card'], ['lernfortschritt', '#/train', '.area-list'], ['kurs', '#/train/' + modId, '.course-layout']];
+    for (const lang of ['de', 'ar']) {
+      await d2.selectOption('select[data-change=lang]', lang);
+      await d2.waitForTimeout(300);
+      for (const w of [360, 390, 768, 1024, 1440]) {
+        await d2.setViewportSize({ width: w, height: w >= 900 ? 900 : 844 });
+        for (const [name, hash, sel] of views) {
+          await nav(d2, hash);
+          await d2.locator(sel).first().waitFor();
+          await d2.waitForTimeout(150);
+          const m = await d2.evaluate(() => {
+            const nav = document.querySelector('nav.tabs').getBoundingClientRect(), main = document.querySelector('main').getBoundingClientRect();
+            const overlap = !(nav.right <= main.left + 1 || nav.left >= main.right - 1 || nav.bottom <= main.top + 1 || nav.top >= main.bottom - 1);
+            return { sw: document.documentElement.scrollWidth, iw: window.innerWidth, side: nav.height > nav.width, overlap, navLeft: nav.left, mainLeft: main.left, dir: document.documentElement.dir };
+          });
+          assert.ok(m.sw <= m.iw + 1, `${lang} ${w}px ${name}: horizontal überlaufend (${m.sw} > ${m.iw})`);
+          if (w >= 900) {
+            assert.ok(m.side, `${lang} ${w}px: Seitenleiste statt unterer Leiste`);
+            assert.ok(!m.overlap, `${lang} ${w}px ${name}: Seitenleiste überlagert Inhalt`);
+            if (lang === 'ar') assert.ok(m.navLeft > m.mainLeft, 'AR: Seitenleiste rechts');
+            else assert.ok(m.navLeft < m.mainLeft, 'DE: Seitenleiste links');
+          } else assert.ok(!m.side, `${w}px: untere Leiste`);
+          if (w === 390 || w === 1440) await shotFull(d2, `d2-${name}-${lang}-${w}`);
+        }
+      }
+    }
+    // Tastatur: Navigation per Tab erreichbar
+    await d2.setViewportSize({ width: 1440, height: 900 });
+    await d2.selectOption('select[data-change=lang]', 'de');
+    await nav(d2, '#/home');
+    await d2.locator('.hero-card').waitFor();
+    let reached = false;
+    for (let i = 0; i < 40 && !reached; i++) { await d2.keyboard.press('Tab'); reached = await d2.evaluate(() => document.activeElement?.matches?.('a.tab[href="#/academy"]') || false); }
+    assert.ok(reached, 'Akademie-Link per Tastatur erreichbar');
   });
 
   await step('Pflichtschritte: ohne Abhaken kein Abschluss (Serversperre), mit Abhaken erledigt', async () => {

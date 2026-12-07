@@ -82,7 +82,8 @@ function shell(content, { tabs = true } = {}) {
   const active = (href) => (href === '#/academy' ? ACADEMY_ROUTES : href === '#/shift' ? TASK_ROUTES : [href]).some((x) => r.startsWith(x)) || (href === '#/shift' && (r === '' || r === '#/'));
   const tab = (href, ic, label) => `<a href="${href}" class="tab ${active(href) ? 'on' : ''}">${icon(ic)}<span>${esc(label)}</span></a>`;
   const nav = tabs && S.me ? `<nav class="tabs" aria-label="Navigation">
-      ${tab('#/shift', 'list', tr('tab_tasks'))}${tab('#/academy', 'school', tr('tab_academy'))}${tab('#/more', 'dash', tr('tab_more'))}
+      <div class="side-brand"><img src="/logo.svg" alt="" width="40" height="40"><div><b>ForHuman</b><small>${esc(tr('academy_hero'))}</small></div></div>
+      ${tab('#/home', 'star', tr('tab_home'))}${tab('#/shift', 'list', tr('tab_tasks'))}${tab('#/academy', 'school', tr('tab_academy'))}${tab('#/more', 'dash', tr('tab_more'))}
       ${isManager() || isTrainer() || isShiftLead() ? tab('#/manage', 'settings', tr('tab_manage')) : ''}</nav>` : '';
   const branchName = S.me?.branches.find((b) => b.id === S.branch)?.name;
   const head = S.me ? `<header class="top">
@@ -92,7 +93,11 @@ function shell(content, { tabs = true } = {}) {
         <select data-change="lang" aria-label="${esc(tr('choose_lang'))}">${Object.keys(LANG_NAMES).map((k) => `<option value="${k}" ${k === S.lang ? 'selected' : ''}>${k.toUpperCase()}</option>`).join('')}</select>
         <button class="icon-btn" data-action="logout" title="${esc(tr('logout'))}" aria-label="${esc(tr('logout'))}">${icon('logout')}</button>
       </div></header>` : '';
+  document.body.classList.toggle('with-side', !!nav);
   $app.innerHTML = `${demo}${off}${head}${sync}<main id="main" tabindex="-1">${flash}${content}</main>${nav}`;
+  // Balken und Fortschrittsring per Skript setzen (die Sicherheitsrichtlinie erlaubt keine style-Attribute im HTML)
+  $app.querySelectorAll('[data-w]').forEach((el) => { el.style.width = Math.max(0, Math.min(100, Number(el.dataset.w) || 0)) + '%'; });
+  $app.querySelectorAll('[data-p]').forEach((el) => { el.style.setProperty('--p', Number(el.dataset.p) || 0); });
 }
 
 // Nur das Ergebnis des zuletzt gestarteten Seitenaufbaus anzeigen (verhindert, dass langsame Antworten neuere Eingaben überschreiben)
@@ -368,6 +373,46 @@ async function viewTaskList(period) {
     <div class="segs three">${segs}</div>
     ${list.length ? groups.filter(([, arr]) => arr.length).map(([h, arr]) => `<h2 class="list-head">${esc(h)}</h2><ul class="plain task-list">${arr.map(row).join('')}</ul>`).join('')
       : `<section class="card center">${icon('check', 'huge ok')}<p>${esc(tr('no_tasks_period'))}</p></section>`}`);
+}
+
+// --- Start (Design 2.0): Begrüßung, Schulung fortsetzen, heutige Aufgaben, Prüfungen, Zertifikate, Fortschritt ---
+function areaProgress(a) { const done = a.levels.filter((l) => l.state === 'certified').length; return { done, total: a.levels.length, pct: Math.round((done / (a.levels.length || 1)) * 100) }; }
+function nextLesson(areas) {
+  for (const st of ['needs_practical', 'preparing', 'open']) for (const a of areas) { const l = a.levels.find((x) => x.state === st); if (l) return { area: a, level: l }; }
+  return null;
+}
+async function viewHome() {
+  const __seq = renderSeq;
+  let areas = [], certs = [], tasks = null;
+  try {
+    [areas, certs, tasks] = await Promise.all([get(`/api/train?${qs({ branch: S.branch, lang: S.lang })}`), get(`/api/train/certificates?lang=${S.lang}`),
+      get(`/api/tasks/overview?${qs({ branch: S.branch, lang: S.lang })}`).catch(() => null)]);
+  } catch (e) { return render(__seq, errorBox(e)); }
+  const levels = areas.flatMap((a) => a.levels);
+  const cert = levels.filter((l) => l.state === 'certified').length;
+  const ready = levels.filter((l) => ['open', 'preparing'].includes(l.state)).length;
+  const nx = nextLesson(areas);
+  const daily = tasks && !tasks.locked ? tasks.daily.filter((t) => t.date === tasks.today || !t.date) : null;
+  const tDone = daily ? daily.filter((t) => t.status === 'done').length : 0;
+  const pct = levels.length ? Math.round((cert / levels.length) * 100) : 0;
+  const first = (S.me.display_name || '').split(' ')[0];
+  render(__seq, `<section class="hello"><h1>${esc(tr('hello'))}, ${esc(first)}</h1><p>${esc(tr('home_sub'))}</p></section>
+    <section class="hero-card">
+      <div class="hero-text"><small>${esc(tr('academy_hero'))}</small><h2>${esc(tr('academy_hero_sub'))}</h2>
+        <div class="ring" data-p="${pct}"><b>${pct}%</b><span>${esc(tr('learning_progress'))}</span></div></div>
+      <div class="hero-art" aria-hidden="true">${icon('school')}</div>
+    </section>
+    <div class="dash-grid">
+      <a class="dash-card accent" href="${nx ? '#/train/' + nx.level.id : '#/train'}">${icon('school', 'tile-ico')}<div><small>${esc(tr('continue_training'))}</small>
+        <b>${nx ? esc(nx.area.title) : esc(tr('all_certified'))}</b>${nx ? `<span>${esc(tr('next_lesson'))}: ${nx.level.level} · ${esc(nx.level.label)}</span>` : ''}</div><span class="go">${icon('back', 'flip')}</span></a>
+      <a class="dash-card" href="#/tasks/daily">${icon('list', 'tile-ico')}<div><small>${esc(tr('todays_tasks'))}</small>
+        ${daily ? `<b>${tDone} ${esc(tr('tasks_done_of'))} ${daily.length}</b><div class="bar"><i data-w="${daily.length ? Math.round((tDone / daily.length) * 100) : 0}"></i></div>` : `<b>${esc(tr('academy_first'))}</b>`}</div></a>
+      <a class="dash-card" href="#/train">${icon('shield', 'tile-ico')}<div><small>${esc(tr('exams'))}</small><b>${ready} ${esc(tr('exams_ready'))}</b></div></a>
+      <a class="dash-card gold" href="#/train#certs">${icon('star', 'tile-ico')}<div><small>${esc(tr('certificates'))}</small><b>${certs.length}</b>${certs[0] ? `<span>${esc(certs[0].title)}</span>` : ''}</div></a>
+    </div>
+    <h2 class="sec-title">${icon('report')} ${esc(tr('learning_progress'))}</h2>
+    <div class="progress-list">${areas.map((a) => { const p = areaProgress(a); return `<a class="prog-row" href="#/train">${icon(a.icon)}<span class="nm">${esc(a.title)}</span>
+      <span class="bar"><i data-w="${p.pct}"></i></span><span class="num">${p.done}/${p.total}</span></a>`; }).join('')}</div>`);
 }
 
 // --- Akademie: alles zum Lernen an einem Ort ----------------------------------------------------
@@ -806,11 +851,12 @@ async function viewTrain() {
   try { [areas, certs] = await Promise.all([get(`/api/train?${qs({ branch: S.branch, lang: S.lang })}`), get(`/api/train/certificates?lang=${S.lang}`)]); } catch (e) { return render(__seq, errorBox(e)); }
   render(__seq, `<h1 class="page-title">${icon('school')} ${esc(tr('train_areas'))}</h1><p class="note">${esc(tr('train_intro'))}</p>
     <a class="secondary block" href="#/help">${icon('book')} ${esc(tr('help_title'))}</a>
-    <div class="area-list">${areas.map((a) => `<section class="card area"><h2>${icon(a.icon)} ${esc(a.title)}</h2>
+    <div class="area-list">${areas.map((a) => { const p = areaProgress(a); return `<section class="card area ${p.done === p.total ? 'complete' : ''}"><div class="area-head"><span class="area-ico">${icon(a.icon)}</span><div><h2>${esc(a.title)}</h2>
+      <div class="bar"><i data-w="${p.pct}"></i></div><small>${p.done}/${p.total} ${esc(tr('levels_done'))}</small></div>${p.done === p.total ? `<span class="cert-seal" title="${esc(tr('certificates'))}">${icon('star')}</span>` : ''}</div>
       ${a.stations.length ? `<small class="note">${icon('store')} ${a.stations.map(esc).join(', ')}</small>` : ''}
       <div class="levels">${a.levels.map((l) => `<a class="level-pill ${l.state}" href="#/train/${l.id}"><b>${l.level}</b><span>${esc(l.label)}</span>
-        <span class="badge ${TST[l.state]}">${esc(tr('st_' + l.state))}</span><small>${l.pool}/${l.pool_target} ${esc(tr('questions_pool'))}</small></a>`).join('')}</div></section>`).join('')}</div>
-    <h2>${icon('star')} ${esc(tr('my_certificates'))}</h2><ul class="plain">${certs.map((c) => `<li>${icon('check')} <b>${esc(c.title)}</b> · ${new Date(c.issued_at).toLocaleDateString('de-DE')} · <code>${esc(c.code)}</code>${c.signed_by ? ` · ${esc(c.signed_by)}` : ''}</li>`).join('') || '<li>–</li>'}</ul>`);
+        <span class="badge ${TST[l.state]}">${esc(tr('st_' + l.state))}</span><small>${l.pool}/${l.pool_target} ${esc(tr('questions_pool'))}</small></a>`).join('')}</div></section>`; }).join('')}</div>
+    <h2 class="sec-title" id="certs">${icon('star')} ${esc(tr('my_certificates'))}</h2><div class="cert-grid">${certs.map((c) => `<div class="cert-card">${icon('star', 'tile-ico')}<b>${esc(c.title)}</b><small>${new Date(c.issued_at).toLocaleDateString('de-DE')} · <code>${esc(c.code)}</code>${c.signed_by ? ` · ${esc(c.signed_by)}` : ''}</small></div>`).join('') || `<p class="note">–</p>`}</div>`);
 }
 
 async function viewTrainModule(id) {
@@ -819,18 +865,22 @@ async function viewTrainModule(id) {
   try { m = await get(`/api/train/modules/${id}?${qs({ branch: S.branch, lang: S.lang })}`); } catch (e) { return render(__seq, errorBox(e)); }
   const canStart = m.unlocked && m.exam_ready && m.state !== 'certified';
   render(__seq, `<a class="back-link" href="#/train">${icon('back')} ${esc(tr('train_areas'))}</a>
-    <section class="card"><h1>${esc(m.title)}</h1><span class="badge ${TST[m.state]}">${esc(tr('st_' + m.state))}</span>
+    <div class="course-layout"><aside class="card course-side">
+      <h3>${esc(tr('module_status'))}</h3><span class="badge big ${TST[m.state]}">${esc(tr('st_' + m.state))}</span>
+      <p class="note">${m.pool}/${m.pool_target} ${esc(tr('questions_pool'))}</p>
+      ${m.last_attempt ? `<p class="note">${esc(m.last_attempt.passed ? tr('passed') : tr('failed'))}: ${m.last_attempt.score}/${m.last_attempt.total}</p>` : ''}
+      ${m.certificate ? `<div class="cert-card">${icon('star', 'tile-ico')}<b>${esc(tr('st_certified'))}</b><small><code>${esc(m.certificate.code)}</code></small></div>` : ''}
+      ${canStart ? `<button class="primary block" data-action="train-start" data-id="${m.id}">${icon('school')} ${esc(m.last_attempt && !m.last_attempt.passed ? tr('repeat') : tr('start_test'))}</button>` : ''}
+    </aside>
+    <section class="card course-main"><h1>${esc(m.title)}</h1>
       ${!m.translation_reviewed ? `<div class="banner">${esc(tr('translation_unreviewed'))}</div>` : ''}
+      <h3>${icon('list')} ${esc(tr('learning_steps'))}</h3>
       <ol class="steps learn">${m.steps.map((s, k) => `<li><span class="num">${k + 1}</span><p>${esc(s)}</p></li>`).join('')}</ol>
       ${canSpeak() ? `<div class="actions"><button class="act" data-action="speak" data-text="${esc(m.steps.join('. '))}">${icon('speak')}<span>${esc(tr('btn_speak'))}</span></button></div>` : ''}
       ${m.video_url ? `<a class="secondary block" href="${esc(m.video_url)}" target="_blank" rel="noopener noreferrer">${icon('eye')} ${esc(tr('watch_video'))}</a>` : ''}
       ${m.open_points.length ? `<div class="banner">${icon('warn')} <b>${esc(tr('open_points'))}:</b><ul>${m.open_points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
-      <p class="note">${m.pool}/${m.pool_target} ${esc(tr('questions_pool'))} · ${esc(tr('train_intro'))}</p>
-      ${m.last_attempt ? `<p class="note">${esc(m.last_attempt.passed ? tr('passed') : tr('failed'))}: ${m.last_attempt.score}/${m.last_attempt.total}</p>` : ''}
-      ${m.certificate ? `<p class="badge ok">${icon('star')} ${esc(tr('st_certified'))} · ${esc(m.certificate.code)}</p>` : ''}
       ${m.state === 'needs_practical' ? `<div class="banner">${icon('shield')} ${esc(tr('practical_hint'))}</div>` : ''}
-      ${canStart ? `<button class="primary block" data-action="train-start" data-id="${m.id}">${icon('school')} ${esc(m.last_attempt && !m.last_attempt.passed ? tr('repeat') : tr('start_test'))}</button>` : ''}
-    </section>`);
+    </section></div>`);
 }
 
 async function viewTrainExam(id) {
@@ -2022,6 +2072,7 @@ async function route() {
   if (!S.me.branches.some((x) => x.id === S.branch)) { S.branch = S.me.branches[0]?.id; localStorage.setItem('fh_branch', S.branch); }
   if (!S.branch) return shell('<section class="card">Keiner Filiale zugeordnet. Bitte Betreiber kontaktieren.</section>', { tabs: false });
   switch (a) {
+    case 'home': return viewHome();
     case 'academy': return viewAcademy();
     case 'tasks': return viewTaskList(b);
     case 'myproblems': return viewMyProblems();

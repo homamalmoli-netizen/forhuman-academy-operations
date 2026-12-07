@@ -192,3 +192,10 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Gerätegenaue Anleitung: Druckfritteuse (Henny Penny) strikt getrennt von offenen Fritteusen (Frymaster/GGM); fehlende Geräte-Anleitung = Blocker.
 - „Fehlende Unterlagen“ für den Betreiber, Inventar: `docs/MEDIEN-INVENTAR.md`.
 - Anleitungs-Editor: 12 Schritte, Foto und Video je Schritt, „Gilt für Gerät“.
+
+## Design 2.0 (08.12., Issue #20)
+- Ab 900 px schwarze Seitenleiste mit Logo, rote aktive Navigation; auf dem Handy untere Leiste (Start, Aufgaben, Akademie, Mehr).
+- Neue Startseite: Begrüßung, Lernakademie mit Fortschrittsring, Schulung fortsetzen (nächste Lektion), heutige Aufgaben, Prüfungen, Zertifikate (gold), Lernfortschritt je Bereich – alles aus vorhandenen Daten.
+- Akademie: Bereiche mit großen Symbolen und Fortschrittsbalken, Zertifikatskarten; Kursseite mit Schritt-für-Schritt und Statuskarte (Desktop rechts, Handy darunter).
+- Arabisch: echte RTL über logische CSS-Eigenschaften, Seitenleiste rechts, gespiegelte Pfeile. E2E prüft 360/390/768/1024/1440 px in DE und AR auf Überlauf und Überlagerung.
+- Keine Hero-Fotos: es gibt keine freigegebenen Originalbilder – Platz ist vorbereitet (Grafik statt Foto).

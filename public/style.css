@@ -458,3 +458,79 @@ a.task-row { border-width: 2px; border-color: var(--warn); }
 .step-video{width:100%;max-height:320px;border-radius:12px;background:#000;margin-top:6px}
 .media-prev img,.media-prev video{width:100%;max-height:260px;object-fit:contain;border-radius:12px;background:#111}
 .miss-list li{padding:8px 0;border-bottom:1px solid var(--line,#eee)}
+
+/* ===== Design 2.0 (Issue #20, 07.12.): schwarze Seitenleiste, rote aktive Navigation, goldene Zertifikate, helle Inhalte =====
+   Nur logische Eigenschaften (inline-start/end): in Arabisch steht die Seitenleiste automatisch rechts. */
+:root { --side: 248px; --shadow: 0 6px 20px rgba(22,22,22,.07); }
+.side-brand { display: none; }
+.ico.flip { transform: scaleX(-1); }
+[dir=rtl] .ico.flip { transform: none; }
+[dir=rtl] .back-link .ico, [dir=rtl] .back-link-btn .ico { transform: scaleX(-1); }
+.hello h1 { font-size: clamp(1.5rem, 4vw, 2.1rem); margin: .6rem 0 .1rem; }
+.hello p { color: var(--muted); margin: 0 0 .6rem; }
+.hero-card { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center;
+  background: linear-gradient(135deg, #161616 0%, #2a0c0e 55%, var(--red) 100%); color: #fff; border-radius: 22px; padding: 22px; box-shadow: var(--shadow); }
+.hero-card small { color: var(--gold); font-weight: 800; letter-spacing: .04em; }
+.hero-card h2 { color: #fff; font-size: clamp(1.1rem, 3vw, 1.5rem); margin: .3rem 0 .8rem; line-height: 1.3; }
+.hero-art .ico { width: clamp(72px, 16vw, 140px); height: clamp(72px, 16vw, 140px); color: var(--gold); opacity: .9; }
+.ring { --p: 0; display: inline-grid; place-items: center; width: 104px; height: 104px; border-radius: 50%;
+  background: radial-gradient(closest-side, #1d1012 78%, transparent 79% 100%), conic-gradient(var(--gold) calc(var(--p) * 1%), rgba(255,255,255,.18) 0); text-align: center; }
+.ring b { font-size: 1.4rem; display: block; line-height: 1; }
+.ring span { font-size: .62rem; color: #f3d9a0; max-width: 70px; line-height: 1.15; }
+.dash-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 14px 0; }
+@media (min-width: 560px) { .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.dash-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; background: #fff; border: 1px solid var(--line); border-radius: 18px;
+  padding: 16px; text-decoration: none; color: var(--ink); box-shadow: var(--shadow); min-height: 96px; }
+.dash-card small { display: block; color: var(--muted); font-weight: 700; }
+.dash-card b { display: block; font-size: 1.1rem; overflow-wrap: anywhere; }
+.dash-card span { display: block; color: var(--muted); font-size: .9rem; }
+.dash-card .tile-ico { width: 48px; height: 48px; padding: 10px; border-radius: 14px; background: #fbe9ea; color: var(--red); box-sizing: content-box; }
+.dash-card.accent { background: var(--red); color: #fff; border-color: var(--red); }
+.dash-card.accent small, .dash-card.accent span { color: #ffe3a3; }
+.dash-card.accent .tile-ico { background: rgba(255,255,255,.15); color: #fff; }
+.dash-card.gold .tile-ico { background: #fbf1d6; color: var(--gold); }
+.dash-card .go .ico { width: 26px; height: 26px; }
+.bar { display: block; height: 8px; border-radius: 99px; background: #eee6dc; overflow: hidden; margin-top: 6px; }
+.bar i { display: block; height: 100%; background: var(--red); border-radius: 99px; }
+.dash-card.accent .bar { background: rgba(255,255,255,.25); } .dash-card.accent .bar i { background: var(--gold); }
+.sec-title { display: flex; gap: 8px; align-items: center; margin-top: 1.4rem; }
+.progress-list { display: grid; gap: 8px; }
+.prog-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(70px, 30%) auto; gap: 10px; align-items: center; background: #fff; border: 1px solid var(--line);
+  border-radius: 14px; padding: 10px 12px; text-decoration: none; color: var(--ink); min-height: 52px; }
+.prog-row .ico { color: var(--red); } .prog-row .nm { font-weight: 700; overflow-wrap: anywhere; } .prog-row .bar { margin: 0; } .prog-row .num { color: var(--muted); font-size: .9rem; }
+.area-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.area-head h2 { margin: 0 0 4px; }
+.area-ico .ico { width: 44px; height: 44px; padding: 10px; border-radius: 14px; background: #fbe9ea; color: var(--red); box-sizing: content-box; }
+.cert-seal .ico { width: 34px; height: 34px; color: var(--gold); }
+.card.area.complete { border-color: var(--gold); }
+.cert-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 10px; }
+.cert-card { display: grid; gap: 4px; justify-items: start; background: linear-gradient(160deg, #fffaf0, #fbf1d6); border: 1.5px solid var(--gold); border-radius: 16px; padding: 14px; }
+.cert-card .tile-ico { width: 34px; height: 34px; color: var(--gold); }
+.course-layout { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.course-side .badge.big { font-size: 1rem; padding: 6px 12px; }
+.course-side { order: 2; } .course-main { order: 1; } /* auf dem Handy erst lernen, dann Status/Prüfung */
+@media (min-width: 900px) { .course-layout { grid-template-columns: minmax(0, 1fr) 300px; align-items: start; } .course-side { order: 2; position: sticky; top: 16px; } .course-main { order: 1; } }
+
+/* Ab Tablet quer / Desktop: feste schwarze Seitenleiste statt unterer Leiste */
+@media (min-width: 900px) {
+  body.with-side { padding-inline-start: var(--side); }
+  body.with-side .tabs { inset-block: 0; inset-inline-start: 0; inset-inline-end: auto; width: var(--side); flex-direction: column; justify-content: flex-start; gap: 4px;
+    background: #121212; border: 0; padding: 18px 12px; }
+  body.with-side .side-brand { display: flex; gap: 10px; align-items: center; color: #fff; padding: 4px 8px 18px; border-bottom: 1px solid #2a2a2a; margin-bottom: 10px; }
+  .side-brand b { display: block; font-size: 1.1rem; } .side-brand small { color: var(--gold); font-size: .75rem; }
+  body.with-side .tab { flex: none; flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 48px; padding: 10px 14px; border-radius: 12px; color: #cfcfcf; font-size: .98rem; }
+  body.with-side .tabs .tab span { font-size: .98rem; }
+  body.with-side .tab .ico { width: 24px; height: 24px; }
+  body.with-side .tab:hover { background: #1f1f1f; color: #fff; }
+  body.with-side .tab.on { background: var(--red); color: #fff; }
+  body.with-side main { max-width: 1100px; padding: 20px 28px 40px; }
+  body.with-side .top { background: #fff; color: var(--ink); border-bottom: 1px solid var(--line); }
+  body.with-side .top .brand { visibility: hidden; }
+  body.with-side .top .icon-btn { color: var(--ink); }
+  body.with-side .top .pill { background: #f1ece5; }
+  body.with-side .top select { border: 1px solid var(--line); }
+  .dash-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .dash-card { grid-template-columns: minmax(0, 1fr); align-content: start; min-height: 150px; }
+  .dash-card .go { display: none; }
+}
+@media (min-width: 900px) and (max-width: 1180px) { .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
