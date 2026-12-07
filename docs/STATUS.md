@@ -185,3 +185,10 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - 5 neue SOP-Entwürfe: Hähnchen prüfen, TK/Brot/Gemüse/Saucen prüfen, Frittieröl mit den Sinnen prüfen, Reinigungsmittel sicher verwenden, Schädlinge erkennen – mit Quellen (BfR, Verbraucherzentrale, Lebensmittelüberwachung/DGF, BGN, IHK), ohne Werte.
 - Zuordnung der 30 Curriculum-Themen: `docs/CURRICULUM.md`. Gerätemodule erst mit Herstellerhandbüchern.
 - Fix: Lernschritte der Akademie waren auf dem Handy zu schmal (ein Wort pro Zeile).
+
+## Schulungsinhalte je Aufgabe (07.12., Issue #20)
+- Medienverwaltung für Fotos und Videos (Upload, Vorschau, Zuordnung, Freigabe, Vorgänger); Anleitung erst freigebbar, wenn ihre Medien freigegeben sind; Videos mit Teilabruf (iPhone).
+- Pflichtschritte je Aufgabe aus der freigegebenen Anleitung, einzeln abhakbar, serverseitige Abschlusssperre, Nachweis (Anleitung, Version, Zeit) gespeichert.
+- Gerätegenaue Anleitung: Druckfritteuse (Henny Penny) strikt getrennt von offenen Fritteusen (Frymaster/GGM); fehlende Geräte-Anleitung = Blocker.
+- „Fehlende Unterlagen“ für den Betreiber, Inventar: `docs/MEDIEN-INVENTAR.md`.
+- Anleitungs-Editor: 12 Schritte, Foto und Video je Schritt, „Gilt für Gerät“.

@@ -38,6 +38,10 @@ describe('Hilfe bei Aufgaben, Anleitungsfotos, Allergene, neue Schulungsbereiche
     const content = { de: { title: 'Hände waschen (Test)', steps: [{ icon: 'hands', text: 'Schritt mit Foto', media_id: photo }] } };
     assert.equal((await adm.post(`/api/admin/sops/${sop.id}/versions`, { content: { de: { ...content.de, steps: [{ icon: 'hands', text: 'x', media_id: evidence }] } } })).data.error, 'media');
     const v = (await adm.post(`/api/admin/sops/${sop.id}/versions`, { content })).data.version_no;
+    // Foto erst in der Medienverwaltung freigeben, sonst keine Freigabe der Anleitung
+    assert.equal((await adm.post(`/api/admin/sops/${sop.id}/publish`, { version_no: v })).data.error, 'media_not_approved');
+    await adm.req('PATCH', `/api/admin/media/${photo}`, { title: 'Hände einseifen', source: 'Eigene Aufnahme (Test)' });
+    assert.equal((await adm.post(`/api/admin/media/${photo}/review`, { approve: true, no_people: true })).status, 200);
     assert.equal((await adm.post(`/api/admin/sops/${sop.id}/publish`, { version_no: v })).status, 200);
     const s = (await empLeuna.get(`/api/sops/${sop.id}?lang=de`)).data;
     assert.equal(s.steps[0].media_id, photo);

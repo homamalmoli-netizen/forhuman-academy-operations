@@ -27,6 +27,7 @@ import { registerReports } from './reports.js';
 import { registerWaste } from './waste.js';
 import { registerMaintenance } from './maintenance.js';
 import { registerQuality } from './quality.js';
+import { registerAcademyMedia, checklistFor, checkChecklist, resolveSop, unapprovedMedia } from './academy-media.js';
 import { registerIncidents, event as problemEvent, checkRetraining, CATEGORIES as PROBLEM_CATEGORIES, PRIORITIES, TEMPLATE_CAT_TO_INCIDENT } from './incidents.js';
 
 export const LANGS = ['de', 'ar', 'en', 'tr'];
@@ -123,6 +124,7 @@ function taskView(db, row, lang, user) {
     completed_by: row.completed_by_name ?? null, completed_at: row.completed_at, measured_value: row.measured_value, note: row.note,
     photos: row.photos ? String(row.photos).split(',').map(Number) : [],
     photo_pair: !!row.photo_pair,
+    checklist: ['open', 'rework'].includes(row.status) ? checklistFor(db, row, lang) : null, checklist_done: row.checklist ? j(row.checklist) : null,
     ...(row.category === 'cleaning' || row.zone || row.cleaning_product_id ? cleaningInfo(db, row.branch_id, row.zone, row.cleaning_product_id) : {}),
   };
 }
@@ -164,6 +166,8 @@ function sniffMime(buf) {
   if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
   if (buf.length > 12 && buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
   if (buf.length > 5 && buf.subarray(0, 5).toString() === '%PDF-') return 'application/pdf';
+  if (buf.length > 12 && buf.subarray(4, 8).toString() === 'ftyp') return buf.subarray(8, 11).toString() === 'qt ' ? 'video/quicktime' : 'video/mp4';
+  if (buf.length > 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return 'video/webm';
   return null;
 }
 
@@ -263,13 +267,17 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const purpose = ctx.query.get('purpose') || 'evidence';
     if (!['evidence', 'problem', 'goods', 'oil', 'receipt', 'certificate', 'product', 'sop'].includes(purpose)) throw bad('purpose');
     if (purpose === 'sop' && !u.is_admin) throw forbidden(); // Anleitungsfotos pflegt nur der Betreiber
-    const buf = await readBody(ctx.req, 8 * 1024 * 1024);
+    // Anleitungs-Videos (nur Betreiber) bis 80 MB, sonst Fotos/PDF bis 8 MB
+    const buf = await readBody(ctx.req, purpose === 'sop' ? 80 * 1024 * 1024 : 8 * 1024 * 1024);
     const mime = sniffMime(buf);
-    if (!mime || (mime === 'application/pdf' && !['receipt', 'certificate'].includes(purpose))) throw bad('file_type', 'Nur JPG, PNG oder WEBP (Beleg/Nachweis auch PDF)');
+    if (!mime || (mime === 'application/pdf' && !['receipt', 'certificate'].includes(purpose))) throw bad('file_type', 'Nur JPG, PNG oder WEBP (Beleg/Nachweis auch PDF, Anleitungen auch MP4/WEBM-Video)');
+    if (mime.startsWith('video/') && purpose !== 'sop') throw bad('file_type', 'Videos nur für Anleitungen');
+    if (!mime.startsWith('video/') && buf.length > 8 * 1024 * 1024) throw new HttpError(413, 'too_large', 'Datei zu groß');
     const key = randomBytes(18).toString('hex');
     writeFileSync(join(uploadDir, key), buf, { mode: 0o600 });
-    const id = db.prepare('INSERT INTO media (branch_id, storage_key, mime, size, purpose, uploaded_by) VALUES (?,?,?,?,?,?)')
-      .run(branchId, key, mime, buf.length, purpose, u.id).lastInsertRowid;
+    const id = db.prepare('INSERT INTO media (branch_id, storage_key, mime, size, purpose, uploaded_by, title, source, lib_status) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(branchId, key, mime, buf.length, purpose, u.id, purpose === 'sop' ? String(ctx.query.get('title') || '').slice(0, 120) || null : null,
+        purpose === 'sop' ? String(ctx.query.get('source') || '').slice(0, 200) || null : null, purpose === 'sop' ? 'draft' : null).lastInsertRowid;
     audit(db, { actor: u.id, branch: branchId, action: 'upload', entity: 'media', id: Number(id), payload: { purpose, mime, size: buf.length } });
     return { id: Number(id) };
   }, { raw: true });
@@ -283,8 +291,19 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (m.purpose === 'certificate' && m.uploaded_by !== ctx.user.id && !can(ctx.user, m.branch_id, 'manager', 'admin')) throw forbidden();
     const file = join(uploadDir, m.storage_key);
     if (!existsSync(file)) throw notFound();
-    ctx.res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Cache-Control': 'private, max-age=3600', 'Content-Disposition': 'inline' });
-    ctx.res.end(readFileSync(file));
+    const data = readFileSync(file);
+    // Videos brauchen Teilabrufe (Range), sonst spielen iPhones sie nicht ab
+    const range = /^bytes=(\d*)-(\d*)$/.exec(ctx.req.headers.range || '');
+    if (range && (range[1] || range[2])) {
+      let start = range[1] ? Number(range[1]) : Math.max(0, data.length - Number(range[2]));
+      let end = range[1] && range[2] ? Math.min(Number(range[2]), data.length - 1) : data.length - 1;
+      if (start >= data.length || start > end) { ctx.res.writeHead(416, { ...SEC_HEADERS, 'Content-Range': `bytes */${data.length}` }); ctx.res.end(); return undefined; }
+      ctx.res.writeHead(206, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${data.length}`, 'Content-Length': end - start + 1, 'Cache-Control': 'private, max-age=3600' });
+      ctx.res.end(data.subarray(start, end + 1));
+      return undefined;
+    }
+    ctx.res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Length': data.length, 'Cache-Control': 'private, max-age=3600', 'Content-Disposition': 'inline' });
+    ctx.res.end(data);
     return undefined;
   });
 
@@ -393,9 +412,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     needBranch(ctx, row.branch_id);
     const title = j(row.title), hint = j(row.hint);
     const out = { task: { de: { title: title.de, hint: hint.de || null }, ar: { title: title.ar || null, hint: hint.ar || null } }, sop: null };
-    if (row.sop_id) {
-      const sop = db.prepare('SELECT * FROM sops WHERE id = ?').get(row.sop_id);
-      const v = db.prepare("SELECT * FROM sop_versions WHERE sop_id = ? AND status = 'approved' ORDER BY version_no DESC LIMIT 1").get(row.sop_id);
+    const resolved = resolveSop(db, row);
+    if (resolved.device) out.device = resolved.device; // gerätegenau: Typ, Blocker wenn keine freigegebene Geräte-Anleitung
+    if (resolved.sop_id) {
+      const sop = db.prepare('SELECT * FROM sops WHERE id = ?').get(resolved.sop_id);
+      const v = db.prepare("SELECT * FROM sop_versions WHERE sop_id = ? AND status = 'approved' ORDER BY version_no DESC LIMIT 1").get(resolved.sop_id);
       if (v) {
         const c = j(v.content);
         const reviewed = v.reviewed_langs.split(',');
@@ -449,9 +470,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       if (ctx.body.value === '' || ctx.body.value == null || !Number.isFinite(value)) throw bad('value_required', 'Messwert fehlt');
     }
     const note = ctx.body.note ? String(ctx.body.note).slice(0, 500) : null;
+    // Pflichtschritte der freigegebenen Anleitung: jeder einzeln abgehakt, sonst kein Abschluss
+    const checklist = checkChecklist(db, row, ctx.body.checked, bad);
     return tx(db, () => {
-      db.prepare("UPDATE task_occurrences SET status = 'done', completed_by = ?, completed_at = ?, measured_value = ?, note = ? WHERE id = ?")
-        .run(u.id, new Date().toISOString(), value, note, row.id);
+      db.prepare("UPDATE task_occurrences SET status = 'done', completed_by = ?, completed_at = ?, measured_value = ?, note = ?, checklist = ? WHERE id = ?")
+        .run(u.id, new Date().toISOString(), value, note, checklist ? JSON.stringify(checklist) : null, row.id);
       if (before) db.prepare("INSERT INTO task_evidence (occurrence_id, media_id, created_by, kind) VALUES (?,?,?,'before')").run(row.id, before, u.id);
       if (photo) db.prepare('INSERT INTO task_evidence (occurrence_id, media_id, created_by, kind) VALUES (?,?,?,?)').run(row.id, photo, u.id, row.photo_pair ? 'after' : null);
       let deviation = null;
@@ -1037,9 +1060,14 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
         .map((s) => {
           const step = { icon: String(s.icon || 'check').slice(0, 20), text: String(s.text).slice(0, 400) };
           if (s.media_id != null && s.media_id !== '') {
-            const m = db.prepare("SELECT id FROM media WHERE id = ? AND purpose = 'sop' AND purged_at IS NULL").get(Number(s.media_id));
+            const m = db.prepare("SELECT id FROM media WHERE id = ? AND purpose = 'sop' AND purged_at IS NULL AND mime NOT LIKE 'video/%'").get(Number(s.media_id));
             if (!m) throw bad('media', 'Foto für Anleitung ungültig (nur Anleitungsfotos)');
             step.media_id = m.id;
+          }
+          if (s.video_id != null && s.video_id !== '') {
+            const m = db.prepare("SELECT id FROM media WHERE id = ? AND purpose = 'sop' AND purged_at IS NULL AND mime LIKE 'video/%'").get(Number(s.video_id));
+            if (!m) throw bad('video', 'Video für Anleitung ungültig');
+            step.video_id = m.id;
           }
           return step;
         }) };
@@ -1056,6 +1084,8 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (!sop) throw notFound();
     const v = db.prepare("SELECT * FROM sop_versions WHERE sop_id = ? AND version_no = ? AND status = 'draft'").get(sop.id, Number(ctx.body.version_no));
     if (!v) throw bad('version', 'Entwurf nicht gefunden');
+    const open = unapprovedMedia(db, j(v.content));
+    if (open.length) throw new HttpError(409, 'media_not_approved', `Erst die Fotos/Videos freigeben (Medienverwaltung): Nr. ${open.join(', ')}`);
     tx(db, () => {
       db.prepare("UPDATE sop_versions SET status = 'archived' WHERE sop_id = ? AND status = 'approved'").run(sop.id);
       db.prepare("UPDATE sop_versions SET status = 'approved', approved_by = ?, approved_at = ? WHERE id = ?").run(a.id, new Date().toISOString(), v.id);
@@ -1101,6 +1131,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerGuides({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound });
   registerCleaningCalendar({ route, db, needUser, needBranch, bad });
   registerQuality({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, mediaInBranch, notify: ctlNotify, needAdmin });
+  registerAcademyMedia({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError, audit, branchIdsFor });
   registerMaintenance({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch, notify: ctlNotify });
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });
   registerReports({ route, db, needUser, needBranch, bad, notFound, forbidden, can, branchIdsFor, SEC_HEADERS });

@@ -1218,6 +1218,18 @@ const MIGRATIONS = [
   `,
   // 24: Zielgruppe je Schulungsbereich (all = Pflicht für alle, lead/admin/driver = nur diese Rolle)
   `ALTER TABLE train_areas ADD COLUMN audience TEXT NOT NULL DEFAULT 'all';`,
+  // 25: Medienverwaltung (Foto/Video mit Titel, Quelle, Freigabe, Vorgänger), Pflicht-Checkliste je Aufgabe, gerätegenaue Anleitungen
+  `ALTER TABLE media ADD COLUMN title TEXT;
+   ALTER TABLE media ADD COLUMN source TEXT;
+   ALTER TABLE media ADD COLUMN lib_status TEXT CHECK (lib_status IN ('draft','approved','rejected'));
+   ALTER TABLE media ADD COLUMN reviewed_by INTEGER REFERENCES users(id);
+   ALTER TABLE media ADD COLUMN reviewed_at TEXT;
+   ALTER TABLE media ADD COLUMN review_note TEXT;
+   ALTER TABLE media ADD COLUMN replaces_id INTEGER REFERENCES media(id);
+   UPDATE media SET lib_status = 'draft' WHERE purpose = 'sop';
+   ALTER TABLE task_occurrences ADD COLUMN checklist TEXT;
+   ALTER TABLE fryers ADD COLUMN fryer_type TEXT CHECK (fryer_type IN ('pressure','open'));
+   ALTER TABLE sops ADD COLUMN applies_to TEXT;`,
 ];
 
 export function openDb(file = ':memory:') {

@@ -59,3 +59,17 @@ Grundsätze gelten weiter: kein POS, keine Arbeitszeit-/Anwesenheitserfassung, k
 ## D. Noch offen (Code)
 
 1. Demo-URL (⛔ Server)
+
+
+## Nachtrag 07.12. – Schulungsinhalte je Aufgabe (Auftrag Issue #20 vom 07.12.)
+| Punkt | Status | Nachweis |
+|---|---|---|
+| Medienverwaltung Foto/Video: Upload, Vorschau, Zuordnung, Freigabe, Versionsstand | ✅ | `server/academy-media.js`, `test/academy-media.test.js`, Screenshot 99 |
+| Anleitung nur mit freigegebenen Medien freigebbar | ✅ | `test/help.test.js`, `test/academy-media.test.js` |
+| Einzeln abhakbare Pflichtschritte, serverseitige Abschlusssperre, Nachweis gespeichert | ✅ | `test/academy-media.test.js`, E2E „Pflichtschritte“, Screenshot 97 |
+| Gerätegenaue Anleitung, Henny Penny (Druck) getrennt von Frymaster/GGM (offen) | ✅ ⛔ | Logik und Tests fertig; ⛔ Herstellerhandbücher fehlen → Blocker sichtbar (Screenshot 100) |
+| Inventar vorhandener Medien, Liste fehlender Unterlagen | ✅ | `docs/MEDIEN-INVENTAR.md`, `#/manage/missing` (Screenshot 98) |
+| Bebilderte Schritte und Videos je Lektion | ⛔ | keine Originalfotos/-videos im Repository – beim Betreiber angefordert |
+| Öffentliche Demo-URL | ⛔ | Server fehlt |
+| Entscheidung Warenwirtschaft entfernen vs. Bestandskontrollen behalten | ❓ | zur Betreiberentscheidung vorgelegt, nichts gelöscht |
+| Design 2.0 nach Mockups | ⏳ | nächster Draft-PR; Mockup-Bilder vom Betreiber nötig |
