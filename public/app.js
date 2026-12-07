@@ -81,16 +81,23 @@ function shell(content, { tabs = true } = {}) {
   const TASK_ROUTES = ['#/shift', '#/tasks', '#/task', '#/cleaning', '#/timer', '#/control', '#/drive', '#/taskhelp', '#/problem', '#/pest', '#/drafts', '#/report', '#/hold', '#/waste', '#/quality', '#/devices', '#/myproblems'];
   const active = (href) => (href === '#/academy' ? ACADEMY_ROUTES : href === '#/shift' ? TASK_ROUTES : [href]).some((x) => r.startsWith(x)) || (href === '#/shift' && (r === '' || r === '#/'));
   const tab = (href, ic, label) => `<a href="${href}" class="tab ${active(href) ? 'on' : ''}">${icon(ic)}<span>${esc(label)}</span></a>`;
+  // Zusätzliche Links nur in der Seitenleiste (Computer/Tablet); unten auf dem Handy bleiben 4–5 Punkte
+  const side = (href, ic, label) => `<a href="${href}" class="side-link ${r === href ? 'on' : ''}">${icon(ic)}<span>${esc(label)}</span></a>`;
   const nav = tabs && S.me ? `<nav class="tabs" aria-label="Navigation">
-      <div class="side-brand"><img src="/logo.svg" alt="" width="40" height="40"><div><b>ForHuman</b><small>${esc(tr('academy_hero'))}</small></div></div>
-      ${tab('#/home', 'star', tr('tab_home'))}${tab('#/shift', 'list', tr('tab_tasks'))}${tab('#/academy', 'school', tr('tab_academy'))}${tab('#/more', 'dash', tr('tab_more'))}
-      ${isManager() || isTrainer() || isShiftLead() ? tab('#/manage', 'settings', tr('tab_manage')) : ''}</nav>` : '';
+      <div class="side-brand"><img src="/logo.svg" alt="ForHuman" width="112" height="112"></div>
+      ${tab('#/home', 'home', tr('tab_home'))}${tab('#/shift', 'clip', tr('tab_tasks'))}${tab('#/academy', 'school', tr('tab_academy'))}
+      ${side('#/train', 'list', tr('train_areas'))}${side('#/train/certs', 'award', tr('certificates'))}${side('#/handbook', 'book', tr('handbook'))}${side('#/help', 'help', tr('help_title'))}
+      ${tab('#/more', 'apps', tr('tab_more'))}
+      ${isManager() || isTrainer() || isShiftLead() ? tab('#/manage', 'settings', tr('tab_manage')) : ''}
+      <a class="side-cert" href="#/train/certs">${icon('award')}<span>${esc(tr('my_certificates'))}</span>${icon('chev', 'rtl-flip')}</a></nav>` : '';
   const branchName = S.me?.branches.find((b) => b.id === S.branch)?.name;
+  const initial = (S.me?.display_name || '?').trim().charAt(0).toUpperCase();
   const head = S.me ? `<header class="top">
-      <div class="brand"><img src="/logo.svg" alt="" width="34" height="34"><div><b>ForHuman</b><small>${esc(tr('app_name'))}</small></div></div>
+      <div class="brand"><img src="/logo.svg" alt="" width="44" height="44"><div class="wordmark"><b>FORHUMAN</b><span class="acad">ACADEMY</span><small>${esc(tr('app_name'))}</small></div></div>
       <div class="top-right">
-        ${S.me.branches.length > 1 ? `<select data-change="branch" aria-label="${esc(tr('branch'))}">${S.me.branches.map((b) => `<option value="${b.id}" ${b.id === S.branch ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<span class="pill">${esc(branchName || '')}</span>`}
+        ${S.me.branches.length > 1 ? `<select data-change="branch" aria-label="${esc(tr('branch'))}">${S.me.branches.map((b) => `<option value="${b.id}" ${b.id === S.branch ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<span class="pill">${icon('store')} ${esc(branchName || '')}</span>`}
         <select data-change="lang" aria-label="${esc(tr('choose_lang'))}">${Object.keys(LANG_NAMES).map((k) => `<option value="${k}" ${k === S.lang ? 'selected' : ''}>${k.toUpperCase()}</option>`).join('')}</select>
+        <span class="user-chip" title="${esc(S.me.display_name || '')}"><span class="avatar">${esc(initial)}</span><span class="uname">${esc(S.me.display_name || '')}</span></span>
         <button class="icon-btn" data-action="logout" title="${esc(tr('logout'))}" aria-label="${esc(tr('logout'))}">${icon('logout')}</button>
       </div></header>` : '';
   document.body.classList.toggle('with-side', !!nav);
@@ -393,22 +400,31 @@ async function viewHome() {
   const ready = levels.filter((l) => ['open', 'preparing'].includes(l.state)).length;
   const nx = nextLesson(areas);
   const daily = tasks && !tasks.locked ? tasks.daily.filter((t) => t.date === tasks.today || !t.date) : null;
-  const tDone = daily ? daily.filter((t) => t.status === 'done').length : 0;
+  const tOpen = daily ? daily.filter((t) => t.status !== 'done').length : 0;
   const pct = levels.length ? Math.round((cert / levels.length) * 100) : 0;
   const first = (S.me.display_name || '').split(' ')[0];
-  render(__seq, `<section class="hello"><h1>${esc(tr('hello'))}, ${esc(first)}</h1><p>${esc(tr('home_sub'))}</p></section>
-    <section class="hero-card">
-      <div class="hero-text"><small>${esc(tr('academy_hero'))}</small><h2>${esc(tr('academy_hero_sub'))}</h2>
-        <div class="ring" data-p="${pct}"><b>${pct}%</b><span>${esc(tr('learning_progress'))}</span></div></div>
-      <div class="hero-art" aria-hidden="true">${icon('school')}</div>
+  const go = icon('chev', 'rtl-flip');
+  const tile = (href, ic, title, sub, cls = '', badge = 0) => `<a class="tile ${cls}" href="${href}"><span class="tile-ico">${icon(ic)}</span>
+    <span class="tile-txt"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${badge ? `<span class="tile-badge">${badge}</span>` : ''}<span class="tile-go">${go}</span></a>`;
+  render(__seq, `<section class="home-hero">
+      <div class="hh-text"><h1>${esc(tr('welcome_name'))}, ${esc(first)}!</h1><p>${esc(tr('academy_hero_sub'))}</p><span class="hh-line"></span></div>
+      <div class="ring" data-p="${pct}"><b>${pct}%</b><span>${esc(tr('learning_progress'))}</span></div>
+      <div class="hh-art" aria-hidden="true">${icon('school')}</div>
     </section>
-    <div class="dash-grid">
-      <a class="dash-card accent" href="${nx ? '#/train/' + nx.level.id : '#/train'}">${icon('school', 'tile-ico')}<div><small>${esc(tr('continue_training'))}</small>
-        <b>${nx ? esc(nx.area.title) : esc(tr('all_certified'))}</b>${nx ? `<span>${esc(tr('next_lesson'))}: ${nx.level.level} · ${esc(nx.level.label)}</span>` : ''}</div><span class="go">${icon('back', 'flip')}</span></a>
-      <a class="dash-card" href="#/tasks/daily">${icon('list', 'tile-ico')}<div><small>${esc(tr('todays_tasks'))}</small>
-        ${daily ? `<b>${tDone} ${esc(tr('tasks_done_of'))} ${daily.length}</b><div class="bar"><i data-w="${daily.length ? Math.round((tDone / daily.length) * 100) : 0}"></i></div>` : `<b>${esc(tr('academy_first'))}</b>`}</div></a>
-      <a class="dash-card" href="#/train">${icon('shield', 'tile-ico')}<div><small>${esc(tr('exams'))}</small><b>${ready} ${esc(tr('exams_ready'))}</b></div></a>
-      <a class="dash-card gold" href="#/train#certs">${icon('star', 'tile-ico')}<div><small>${esc(tr('certificates'))}</small><b>${certs.length}</b>${certs[0] ? `<span>${esc(certs[0].title)}</span>` : ''}</div></a>
+    <section class="prog-card"><div class="pc-head"><h2>${esc(tr('your_progress'))}</h2><b>${pct} %</b></div><span class="bar thick"><i data-w="${pct}"></i></span>
+      <div class="pc-stats"><div>${icon('school')}<span><b>${cert} ${esc(tr('of'))} ${levels.length}</b><small>${esc(tr('levels_done'))}</small></span></div>
+        <div>${icon('play')}<span><b>${ready}</b><small>${esc(tr('exams_ready'))}</small></span></div>
+        <div>${icon('award')}<span><b>${certs.length}</b><small>${esc(tr('certificates'))}</small></span></div></div></section>
+    <a class="next-card" href="${nx ? '#/train/' + nx.level.id : '#/train'}"><span class="nc-thumb">${icon(nx?.area.icon || 'school', 'nc-bg')}${icon('play', 'nc-play')}</span>
+      <span class="nc-body"><small>${esc(tr('next_lesson'))}</small><b>${nx ? esc(nx.area.title) : esc(tr('all_certified'))}</b>${nx ? `<span>${nx.level.level} · ${esc(nx.level.label)}</span>` : ''}
+      <span class="nc-btn">${esc(tr('start_lesson'))} ${icon('chev', 'rtl-flip')}</span></span></a>
+    <div class="tile-grid">
+      ${tile('#/train', 'school', tr('tab_academy'), tr('tile_academy_sub'))}
+      ${tile('#/tasks/daily', 'clip', tr('tab_tasks'), daily ? `${daily.length - tOpen} ${tr('tasks_done_of')} ${daily.length}` : tr('academy_first'), '', tOpen)}
+      ${tile('#/train', 'shield', tr('exams'), `${ready} ${tr('exams_ready')}`)}
+      ${tile('#/train/certs', 'award', tr('certificates'), certs[0] ? certs[0].title : tr('tile_certs_sub'), 'gold')}
+      ${tile('#/train', 'report', tr('learning_progress'), `${pct} %`, 'gold')}
+      ${tile('#/more', 'apps', tr('tab_more'), tr('tile_more_sub'))}
     </div>
     <h2 class="sec-title">${icon('report')} ${esc(tr('learning_progress'))}</h2>
     <div class="progress-list">${areas.map((a) => { const p = areaProgress(a); return `<a class="prog-row" href="#/train">${icon(a.icon)}<span class="nm">${esc(a.title)}</span>
@@ -845,7 +861,7 @@ function viewExamResult(id, r, questions) {
 
 // --- Schulungsbereiche (10 × 3 Stufen) ----------------------------------------------------
 const TST = { open: '', locked: '', preparing: 'warn', needs_practical: 'warn', certified: 'ok' };
-async function viewTrain() {
+async function viewTrain(toCerts = false) {
   const __seq = renderSeq;
   let areas, certs;
   try { [areas, certs] = await Promise.all([get(`/api/train?${qs({ branch: S.branch, lang: S.lang })}`), get(`/api/train/certificates?lang=${S.lang}`)]); } catch (e) { return render(__seq, errorBox(e)); }
@@ -857,30 +873,42 @@ async function viewTrain() {
       <div class="levels">${a.levels.map((l) => `<a class="level-pill ${l.state}" href="#/train/${l.id}"><b>${l.level}</b><span>${esc(l.label)}</span>
         <span class="badge ${TST[l.state]}">${esc(tr('st_' + l.state))}</span><small>${l.pool}/${l.pool_target} ${esc(tr('questions_pool'))}</small></a>`).join('')}</div></section>`; }).join('')}</div>
     <h2 class="sec-title" id="certs">${icon('star')} ${esc(tr('my_certificates'))}</h2><div class="cert-grid">${certs.map((c) => `<div class="cert-card">${icon('star', 'tile-ico')}<b>${esc(c.title)}</b><small>${new Date(c.issued_at).toLocaleDateString('de-DE')} · <code>${esc(c.code)}</code>${c.signed_by ? ` · ${esc(c.signed_by)}` : ''}</small></div>`).join('') || `<p class="note">–</p>`}</div>`);
+  if (toCerts) document.getElementById('certs')?.scrollIntoView();
 }
 
 async function viewTrainModule(id) {
   const __seq = renderSeq;
-  let m;
-  try { m = await get(`/api/train/modules/${id}?${qs({ branch: S.branch, lang: S.lang })}`); } catch (e) { return render(__seq, errorBox(e)); }
+  let m, areas = [];
+  try { [m, areas] = await Promise.all([get(`/api/train/modules/${id}?${qs({ branch: S.branch, lang: S.lang })}`), get(`/api/train?${qs({ branch: S.branch, lang: S.lang })}`).catch(() => [])]); }
+  catch (e) { return render(__seq, errorBox(e)); }
   const canStart = m.unlocked && m.exam_ready && m.state !== 'certified';
-  render(__seq, `<a class="back-link" href="#/train">${icon('back')} ${esc(tr('train_areas'))}</a>
-    <div class="course-layout"><aside class="card course-side">
-      <h3>${esc(tr('module_status'))}</h3><span class="badge big ${TST[m.state]}">${esc(tr('st_' + m.state))}</span>
-      <p class="note">${m.pool}/${m.pool_target} ${esc(tr('questions_pool'))}</p>
-      ${m.last_attempt ? `<p class="note">${esc(m.last_attempt.passed ? tr('passed') : tr('failed'))}: ${m.last_attempt.score}/${m.last_attempt.total}</p>` : ''}
-      ${m.certificate ? `<div class="cert-card">${icon('star', 'tile-ico')}<b>${esc(tr('st_certified'))}</b><small><code>${esc(m.certificate.code)}</code></small></div>` : ''}
-      ${canStart ? `<button class="primary block" data-action="train-start" data-id="${m.id}">${icon('school')} ${esc(m.last_attempt && !m.last_attempt.passed ? tr('repeat') : tr('start_test'))}</button>` : ''}
-    </aside>
-    <section class="card course-main"><h1>${esc(m.title)}</h1>
+  const area = areas.find((a) => a.code === m.area_code);
+  const p = area ? areaProgress(area) : null;
+  const stIco = (l) => (l.state === 'certified' ? icon('check') : l.id === m.id ? icon('play') : l.state === 'locked' ? icon('lock') : icon('chev', 'rtl-flip'));
+  render(__seq, `<nav class="crumbs" aria-label="Pfad"><a href="#/academy">${icon('home')}</a>${icon('chev', 'rtl-flip')}<a href="#/train">${esc(tr('train_areas'))}</a>${icon('chev', 'rtl-flip')}<b>${esc(m.area)}</b></nav>
+    <div class="course-head"><span class="ch-ico">${icon(area?.icon || 'shield')}</span><div><h1>${esc(m.area)}</h1><p>${m.level} · ${esc(m.level_label)}</p></div></div>
+    <div class="course-layout"><div class="course-main">
+      ${m.video_url ? `<a class="media-panel" href="${esc(m.video_url)}" target="_blank" rel="noopener noreferrer">${icon('play', 'mp-play')}<span>${esc(tr('watch_video'))}</span></a>`
+        : `<div class="media-panel empty">${icon('play', 'mp-play')}<span>${esc(tr('no_video'))}</span></div>`}
       ${!m.translation_reviewed ? `<div class="banner">${esc(tr('translation_unreviewed'))}</div>` : ''}
-      <h3>${icon('list')} ${esc(tr('learning_steps'))}</h3>
-      <ol class="steps learn">${m.steps.map((s, k) => `<li><span class="num">${k + 1}</span><p>${esc(s)}</p></li>`).join('')}</ol>
+      <h2 class="sec-title">${icon('list')} ${esc(tr('step_by_step'))}</h2>
+      <ol class="step-cards">${m.steps.map((s, k) => `<li><span class="sc-num">${k + 1}</span><p>${esc(s)}</p></li>`).join('')}</ol>
       ${canSpeak() ? `<div class="actions"><button class="act" data-action="speak" data-text="${esc(m.steps.join('. '))}">${icon('speak')}<span>${esc(tr('btn_speak'))}</span></button></div>` : ''}
-      ${m.video_url ? `<a class="secondary block" href="${esc(m.video_url)}" target="_blank" rel="noopener noreferrer">${icon('eye')} ${esc(tr('watch_video'))}</a>` : ''}
       ${m.open_points.length ? `<div class="banner">${icon('warn')} <b>${esc(tr('open_points'))}:</b><ul>${m.open_points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
       ${m.state === 'needs_practical' ? `<div class="banner">${icon('shield')} ${esc(tr('practical_hint'))}</div>` : ''}
-    </section></div>`);
+    </div>
+    <aside class="course-side">
+      ${p ? `<section class="side-card"><div class="pc-head"><h3>${esc(tr('course_progress'))}</h3><b class="gold-num">${p.pct} %</b></div>
+        <span class="bar gold"><i data-w="${p.pct}"></i></span><small>${p.done} ${esc(tr('of'))} ${p.total} ${esc(tr('levels_done'))}</small></section>
+      <section class="side-card"><h3>${esc(tr('course_modules'))}</h3><ol class="mod-list">${area.levels.map((l) => `<li class="${l.state} ${l.id === m.id ? 'cur' : ''}"><a href="#/train/${l.id}"><span class="mi">${stIco(l)}</span><span>${l.level}. ${esc(l.label)}</span></a></li>`).join('')}</ol></section>` : ''}
+      <section class="side-card exam-card"><h3>${icon('clip')} ${esc(tr('final_exam'))}</h3>
+        <p class="note">${m.pool} ${esc(tr('questions_pool'))} · ${esc(tr('pass_mark'))}: ${m.pass_percent} %</p>
+        <span class="badge ${TST[m.state]}">${esc(tr('st_' + m.state))}</span>
+        ${m.last_attempt ? `<p class="note">${m.last_attempt.score}/${m.last_attempt.total} · ${esc(m.last_attempt.passed ? tr('passed') : tr('failed'))}</p>` : ''}
+        ${canStart ? `<button class="primary block" data-action="train-start" data-id="${m.id}">${icon('play')} ${esc(m.last_attempt && !m.last_attempt.passed ? tr('repeat') : tr('start_test'))}</button>` : ''}</section>
+      <section class="side-card cert-status">${icon('award', 'cs-ico')}<div><h3>${esc(tr('cert_status'))}</h3>
+        ${m.certificate ? `<span class="badge ok">${icon('check')} ${esc(tr('st_certified'))}</span><small><code>${esc(m.certificate.code)}</code></small>` : `<span class="badge">${icon('check')} ${esc(tr('cert_after_exam'))}</span>`}</div></section>
+    </aside></div>`);
 }
 
 async function viewTrainExam(id) {
@@ -2096,7 +2124,7 @@ async function route() {
     case 'control': return viewControl(b);
     case 'receive': return viewReceive();
     case 'chem': return viewChem();
-    case 'train': return b ? viewTrainModule(b) : viewTrain();
+    case 'train': return b === 'certs' ? viewTrain(true) : b ? viewTrainModule(b) : viewTrain();
     case 'texam': return viewTrainExam(b);
     case 'help': return viewHelp();
     case 'drive': return b ? viewDriveCheck(b, c) : viewDrive();

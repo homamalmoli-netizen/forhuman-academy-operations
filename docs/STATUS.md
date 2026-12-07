@@ -199,3 +199,12 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Akademie: Bereiche mit großen Symbolen und Fortschrittsbalken, Zertifikatskarten; Kursseite mit Schritt-für-Schritt und Statuskarte (Desktop rechts, Handy darunter).
 - Arabisch: echte RTL über logische CSS-Eigenschaften, Seitenleiste rechts, gespiegelte Pfeile. E2E prüft 360/390/768/1024/1440 px in DE und AR auf Überlauf und Überlagerung.
 - Keine Hero-Fotos: es gibt keine freigegebenen Originalbilder – Platz ist vorbereitet (Grafik statt Foto).
+
+## Design 3 (08.12.2026, nach den drei ChatGPT-Entwürfen)
+- Schwarze Kopfleiste mit Wortmarke FORHUMAN + rotes ACADEMY-Schild, rote/goldene Schräge
+- Start: Hero mit roter Schräge und Fortschrittsring, weiße Fortschrittskarte (Stufen, Prüfungen, Zertifikate), rote Karte „Nächste Lektion“ mit Goldrand, Kacheln mit rotem/goldenem Symbolblock
+- Seitenleiste (ab 900 px): großes Logo, rote aktive Punkte, zusätzliche Links (Schulungsbereiche, Zertifikate, Handbuch, Hilfe), Goldkarte „Meine Zertifikate“
+- Kursseite: Pfad, Titel mit Schild, Videofeld (nur freigegebene Videos, sonst Hinweis), Schrittkarten; rechts Kursfortschritt, Kursmodule, Abschlussprüfung, Zertifikatsstatus
+- Untere Leiste (Handy): schwarz, aktiver Punkt rot
+- Fehler behoben: Link „Zertifikate“ (#/train#certs) führte zur Aufgabenseite; jetzt #/train/certs
+- Offen: offizielles ForHuman-Logo als Datei (public/logo.svg ist ein Platzhalter), echte Fotos ohne Personen für Hero und Schritte

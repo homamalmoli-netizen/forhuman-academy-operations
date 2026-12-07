@@ -898,7 +898,7 @@ try {
     await d2.click('[data-persona=employee_halle]');
     await d2.locator('a.tab[href="#/home"]').waitFor();
     const modId = await d2.evaluate(async () => (await fetch('/api/train?branch=1&lang=de', { headers: { 'x-fh-request': '1' } }).then((r) => r.json()))[0].levels[0].id);
-    const views = [['home', '#/home', '.hero-card'], ['lernfortschritt', '#/train', '.area-list'], ['kurs', '#/train/' + modId, '.course-layout']];
+    const views = [['home', '#/home', '.home-hero'], ['lernfortschritt', '#/train', '.area-list'], ['kurs', '#/train/' + modId, '.course-layout']];
     for (const lang of ['de', 'ar']) {
       await d2.selectOption('select[data-change=lang]', lang);
       await d2.waitForTimeout(300);
@@ -928,7 +928,7 @@ try {
     await d2.setViewportSize({ width: 1440, height: 900 });
     await d2.selectOption('select[data-change=lang]', 'de');
     await nav(d2, '#/home');
-    await d2.locator('.hero-card').waitFor();
+    await d2.locator('.home-hero').waitFor();
     let reached = false;
     for (let i = 0; i < 40 && !reached; i++) { await d2.keyboard.press('Tab'); reached = await d2.evaluate(() => document.activeElement?.matches?.('a.tab[href="#/academy"]') || false); }
     assert.ok(reached, 'Akademie-Link per Tastatur erreichbar');
