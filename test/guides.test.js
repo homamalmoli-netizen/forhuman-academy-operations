@@ -45,7 +45,7 @@ test('Handbuch-SOPs: Entwürfe DE + AR, mit Quelle, ohne erfundene Werte, nicht 
   const { startServer } = await import('./helpers.js');
   const srv = await startServer({ demo: true });
   try {
-    assert.equal(HANDBOOK_SOPS.length, 16);
+    assert.equal(HANDBOOK_SOPS.length, 17);
     for (const [code, , , [tde, tar], steps] of HANDBOOK_SOPS) {
       assert.ok(tde && /[؀-ۿ]/.test(tar), code);
       assert.ok(steps.every(([, de, ar]) => de && ar), code);

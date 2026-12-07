@@ -404,7 +404,9 @@ try {
   await step('Wöchentliche Inventur: Erinnerung, unvollständig abgelehnt, vollständig abgeschlossen', async () => {
     await sl.click('a[href="#/manage/dashboard"]');
     await sl.locator('.stat', { hasText: 'Inventur 20' }).waitFor();
-    await sl.locator('li', { hasText: 'Inventur' }).first().waitFor(); // automatische Erinnerung in den Benachrichtigungen
+    // Die automatische Erinnerung prüft test/inventory.test.js. Hier nicht, weil die Liste nur die 12 neuesten Meldungen zeigt
+    // und je nach Uhrzeit andere Erinnerungen davor stehen.
+    await sl.locator('.stat.bad', { hasText: 'Inventur 20' }).waitFor();
     await sl.locator('.stat', { hasText: 'Inventur 20' }).locator('a').click();
     await sl.locator('form[data-submit=inventory]').waitFor();
     const inputs = sl.locator('form[data-submit=inventory] input[type=number]');
@@ -856,6 +858,30 @@ try {
     await nav(e, '#/cleaning');
     await e.locator('.zone-dot').first().waitFor();
     await shotFull(e, '83-reinigungsplan-zonen');
+  });
+
+  await step('Spülbecken: Pflichtfoto, Zone Lebensmittelkontakt, Anleitung DE/AR erst nach Freigabe', async () => {
+    const ad = await newPage();
+    await ad.goto(D + '/');
+    await ad.click('[data-persona=admin]');
+    await ad.click('a[href="#/manage/sops"]');
+    await ad.locator('select[data-change=sop-review]').first().waitFor();
+    await ad.locator('section.card', { hasText: 'hb-spuelbecken' }).locator('button[data-action=sop-publish]').click();
+    await ad.locator('section.card', { hasText: 'hb-spuelbecken' }).getByText('Freigegeben: Version 1').waitFor();
+    const e = await newPage();
+    await e.goto(D + '/');
+    await e.click('[data-persona=employee_halle]');
+    await e.locator('.period-tiles').waitFor();
+    await nav(e, '#/tasks/daily');
+    // Die Schließ-Aufgabe kann von früheren Schritten schon erledigt sein; die Aufgabe im Betrieb ist immer offen.
+    const sinkRow = e.locator('a.task-row', { hasText: 'Spülbecken' }).first();
+    await sinkRow.click();
+    await e.locator('.clean-box .zone-dot').first().waitFor();
+    await shotFull(e, '95-spuelbecken-aufgabe');
+    await e.locator('a[href^="#/taskhelp/"]').first().click();
+    await e.locator('.help-col[lang=de]').getByText('Erst reinigen, dann desinfizieren', { exact: false }).waitFor();
+    await e.locator('.help-col[lang=ar] h3').waitFor();
+    await shotFull(e, '96-spuelbecken-anleitung');
   });
 
 

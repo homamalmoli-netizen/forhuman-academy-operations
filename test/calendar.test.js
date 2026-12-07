@@ -16,16 +16,22 @@ describe('Operationskalender Reinigung: früh/laufend/spät/wöchentlich/monatli
   test('Kalender-Aufgaben in allen Rhythmen vorhanden; erneutes Ergänzen erzeugt keine Doppelten', async () => {
     const q = (sql, ...a) => srv.db.prepare(sql).all(...a);
     const cal = q("SELECT seed_key, shift, frequency, month_day, zone FROM task_templates WHERE branch_id = ? AND seed_key LIKE 'cal:%'", HALLE);
-    assert.equal(cal.length, 17);
+    assert.equal(cal.length, 18);
     for (const sh of ['open', 'run', 'close']) assert.ok(cal.some((c) => c.shift === sh && c.frequency === 'daily'), sh);
     assert.ok(cal.filter((c) => c.frequency === 'weekly').length >= 2);
     assert.ok(cal.filter((c) => c.frequency === 'monthly' && c.month_day).length >= 3);
     assert.ok(cal.filter((c) => !c.seed_key.startsWith('cal:lead') && !c.seed_key.startsWith('cal:mo-maint') && !c.seed_key.startsWith('cal:mo-damage')).every((c) => c.zone));
     seedCalendar(srv.db, HALLE);
-    assert.equal(q("SELECT 1 FROM task_templates WHERE branch_id = ? AND seed_key LIKE 'cal:%'", HALLE).length, 17);
+    assert.equal(q("SELECT 1 FROM task_templates WHERE branch_id = ? AND seed_key LIKE 'cal:%'", HALLE).length, 18);
     // bestehende Reinigungsaufgaben bekommen eine Zone
     assert.equal(q("SELECT zone FROM task_templates WHERE branch_id = ? AND json_extract(title, '$.de') = 'Panierstation reinigen'", HALLE)[0].zone, 'raw_poultry');
     assert.equal(q("SELECT zone FROM task_templates WHERE branch_id = ? AND json_extract(title, '$.de') = 'Toiletten prüfen und reinigen'", HALLE)[0].zone, 'wc');
+    // Spülbecken: Tagesabschluss mit Pflichtfoto, zusätzlich im Betrieb sauber halten
+    const sink = q("SELECT requires_photo, zone FROM task_templates WHERE branch_id = ? AND json_extract(title, '$.de') = 'Spülbecken reinigen'", HALLE)[0];
+    assert.deepEqual([sink.requires_photo, sink.zone], [1, 'food_contact']);
+    assert.ok(cal.some((c) => c.seed_key === 'cal:run-sinks' && c.shift === 'run'));
+    const sinkSop = q("SELECT COUNT(*) n FROM task_templates t JOIN sops s ON s.id = t.sop_id WHERE t.branch_id = ? AND s.code = 'hb-spuelbecken'", HALLE)[0].n;
+    assert.equal(sinkSop, 2, 'beide Spülbecken-Aufgaben verlinken die Anleitung');
     // Hinweise ohne erfundene Werte (keine Prozent-/ml-/Minutenangaben)
     const hints = q("SELECT hint FROM task_templates WHERE seed_key LIKE 'cal:%'").map((r) => JSON.parse(r.hint).de).join(' ');
     assert.doesNotMatch(hints, /\d+\s*(%|ml|min|°)/);
