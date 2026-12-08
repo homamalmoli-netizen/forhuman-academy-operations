@@ -84,7 +84,7 @@ function shell(content, { tabs = true } = {}) {
   // Zusätzliche Links nur in der Seitenleiste (Computer/Tablet); unten auf dem Handy bleiben 4–5 Punkte
   const side = (href, ic, label) => `<a href="${href}" class="side-link ${r === href ? 'on' : ''}">${icon(ic)}<span>${esc(label)}</span></a>`;
   const nav = tabs && S.me ? `<nav class="tabs" aria-label="Navigation">
-      <div class="side-brand"><img src="/logo.svg" alt="ForHuman" width="112" height="112"></div>
+      <div class="side-brand"><img src="/logo-512.png" alt="ForHuman" width="112" height="112"></div>
       ${tab('#/home', 'home', tr('tab_home'))}${tab('#/shift', 'clip', tr('tab_tasks'))}${tab('#/academy', 'school', tr('tab_academy'))}
       ${side('#/train', 'list', tr('train_areas'))}${side('#/train/certs', 'award', tr('certificates'))}${side('#/handbook', 'book', tr('handbook'))}${side('#/help', 'help', tr('help_title'))}
       ${tab('#/more', 'apps', tr('tab_more'))}
@@ -93,7 +93,7 @@ function shell(content, { tabs = true } = {}) {
   const branchName = S.me?.branches.find((b) => b.id === S.branch)?.name;
   const initial = (S.me?.display_name || '?').trim().charAt(0).toUpperCase();
   const head = S.me ? `<header class="top">
-      <div class="brand"><img src="/logo.svg" alt="" width="44" height="44"><div class="wordmark"><b>FORHUMAN</b><span class="acad">ACADEMY</span><small>${esc(tr('app_name'))}</small></div></div>
+      <div class="brand"><img src="/logo-192.png" alt="" width="44" height="44"><div class="wordmark"><b>FORHUMAN</b><span class="acad">ACADEMY</span><small>${esc(tr('app_name'))}</small></div></div>
       <div class="top-right">
         ${S.me.branches.length > 1 ? `<select data-change="branch" aria-label="${esc(tr('branch'))}">${S.me.branches.map((b) => `<option value="${b.id}" ${b.id === S.branch ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<span class="pill">${icon('store')} ${esc(branchName || '')}</span>`}
         <select data-change="lang" aria-label="${esc(tr('choose_lang'))}">${Object.keys(LANG_NAMES).map((k) => `<option value="${k}" ${k === S.lang ? 'selected' : ''}>${k.toUpperCase()}</option>`).join('')}</select>
@@ -155,7 +155,7 @@ function viewStart() {
         <label>${esc(tr('repeat_password'))}<input name="password2" type="password" autocomplete="new-password" minlength="10" required></label>
         <button class="primary">${esc(tr('set_password'))}</button></form></details>`;
   shell(`<div class="start">
-      <div class="hero"><img src="/logo.svg" alt="" width="84" height="84"><h1>ForHuman Fried Chicken</h1><p>${esc(tr('app_name'))}</p></div>
+      <div class="hero"><img src="/logo-192.png" alt="" width="84" height="84"><h1>ForHuman Fried Chicken</h1><p>${esc(tr('app_name'))}</p></div>
       <section class="card"><h2>${icon('lang')} ${esc(tr('choose_lang'))}</h2><div class="lang-grid">${langs}</div></section>
       ${demo}${inviteForm}</div>`, { tabs: false });
 }
