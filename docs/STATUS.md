@@ -248,3 +248,9 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Lieferant-Kontakt (E-Mail, Telefon, Kundennummer, Schlusssatz) nur in der App-Datenbank, nicht im Code
 - Die App bestellt nie selbst
 - Migration 29; Tests: test/purchasing.test.js; E2E Screenshots 109/110
+
+## Abnahmebefunde 08.12. (ChatGPT) umgesetzt
+- Lernpflicht: jeder Lernschritt einzeln „Verstanden – Schritt gelernt“ (Server speichert je Schritt und Inhaltsversion); kein pauschales „alles gelernt“ mehr; Prüfung erst bei 100 %
+- Stationsprüfung immer an, nicht abschaltbar (Einstellung entfernt); Demo: Mitarbeiter A hat die Stationsprüfung „Burger & Wraps“ (Demo-Zertifikat), damit der Stationscheck vorführbar bleibt
+- Modul „Inventur → Bestellliste“ je Filiale ein-/ausschaltbar (nur Betreiber, unter Lagerbestand); aus = Lagerübersicht, Bestelllisten, Lieferanten und Artikel-Import gesperrt (403 module_off), Kontrolllisten und Wareneingang laufen weiter
+- Migration 30; Tests: final-exam, purchasing, stations, api angepasst

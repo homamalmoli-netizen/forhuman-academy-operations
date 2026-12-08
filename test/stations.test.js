@@ -1,6 +1,6 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, HALLE, LEUNA } from './helpers.js';
+import { startServer, HALLE, LEUNA, passStationExam } from './helpers.js';
 import { berlinDate } from '../server/app.js';
 
 describe('Stationen, Stationscheck, Stufen, Positionsplan, Timer', () => {
@@ -31,6 +31,9 @@ describe('Stationen, Stationscheck, Stufen, Positionsplan, Timer', () => {
     // Schulung (Hygiene) fehlt → erst Kurs
     assert.equal((await trainer.post('/api/observations', { branch: HALLE, station_id: sid, user_id: target, results: allOk(cl.items) })).data.error, 'course_missing');
     srv.db.prepare("INSERT INTO exam_attempts (user_id, course_id, course_version, branch_id, lang, score, total, passed, answers) VALUES (?, (SELECT id FROM courses WHERE code='C-HYGIENE'), 1, ?, 'de', 3, 3, 1, '[]')").run(target, HALLE);
+    // Stationsprüfung (Akademie) fehlt → nicht freigebbar, nicht abschaltbar
+    assert.equal((await trainer.post('/api/observations', { branch: HALLE, station_id: sid, user_id: target, results: allOk(cl.items) })).data.error, 'station_exam_missing');
+    passStationExam(srv.db, target, HALLE, 'ausgabe');
     assert.equal((await trainer.post('/api/observations', { branch: HALLE, station_id: sid, user_id: target, results: allOk(cl.items).slice(1) })).data.error, 'results');
     const fail = (await trainer.post('/api/observations', { branch: HALLE, station_id: sid, user_id: target, results: cl.items.map((i) => ({ item_id: i.id, ok: i.id !== crit.id })) })).data;
     assert.equal(fail.passed, false);

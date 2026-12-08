@@ -89,9 +89,12 @@ export function moduleState(db, userId, mod, branchId) {
   }
   const state = cert ? 'certified' : passed ? 'needs_practical' : !unlocked ? 'locked' : pool < EXAM_MIN ? 'preparing' : 'open';
   // 100 % Lernpflicht: alle Lernschritte der aktuellen Version durchgearbeitet, bevor die Prüfung startet
-  const learned = mod.version != null && !!db.prepare('SELECT 1 FROM train_learning WHERE user_id = ? AND module_id = ? AND module_version = ?').get(userId, mod.id, mod.version);
+  // 100 % Lernpflicht: jeder Lernschritt der aktuellen Version einzeln als gelernt markiert
+  const stepsTotal = (j(mod.content).de?.steps || []).length;
+  const stepsDone = mod.version != null ? db.prepare('SELECT step_index FROM train_step_progress WHERE user_id = ? AND module_id = ? AND module_version = ? ORDER BY step_index').all(userId, mod.id, mod.version).map((r) => r.step_index) : [];
+  const learned = stepsTotal > 0 && stepsDone.length >= stepsTotal;
   return { state, unlocked, pool, pool_target: POOL_TARGET, exam_ready: pool >= EXAM_MIN, certificate: cert || null, last_attempt: last || null,
-    learned, content_approved: mod.content_status === 'approved' };
+    learned, steps_done: stepsDone, steps_total: stepsTotal, content_approved: mod.content_status === 'approved' };
 }
 
 function issueCertificate(db, userId, mod, branchId, attemptId) {
@@ -237,18 +240,19 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
   });
 
   // 100 % Lernpflicht: Person bestätigt, alle Lernschritte durchgearbeitet zu haben (gilt je Version des Inhalts)
-  route('POST', '/api/train/modules/:id/learned', (ctx) => {
+  // Einzelnen Lernschritt als gelernt markieren (die Person sieht den Schritt mit Text/Bild und bestätigt ihn einzeln)
+  route('POST', '/api/train/modules/:id/steps/:step/done', (ctx) => {
     const u = needUser(ctx);
     const branchId = needBranch(ctx, ctx.body.branch);
     const m = modFor(ctx.params.id);
     if (!areaVisible(db, u, branchId, areaOf(m).audience)) throw notFound();
-    const st = moduleState(db, u.id, m, branchId);
-    if (!st.unlocked) throw new HttpError(403, 'locked', 'Erst die vorherige Stufe bestehen');
-    const steps = j(m.content).de?.steps || [];
-    if (Number(ctx.body.steps_seen) !== steps.length) throw bad('steps_seen', 'Bitte alle Lernschritte ansehen');
-    db.prepare(`INSERT INTO train_learning (user_id, module_id, module_version) VALUES (?,?,?)
-      ON CONFLICT (user_id, module_id) DO UPDATE SET module_version = excluded.module_version, learned_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`).run(u.id, m.id, m.version);
-    return { ok: true };
+    if (!moduleState(db, u.id, m, branchId).unlocked) throw new HttpError(403, 'locked', 'Erst die vorherige Stufe bestehen');
+    const total = (j(m.content).de?.steps || []).length;
+    const i = Number(ctx.params.step);
+    if (!(Number.isInteger(i) && i >= 0 && i < total)) throw bad('step', 'Lernschritt unbekannt');
+    db.prepare('INSERT OR IGNORE INTO train_step_progress (user_id, module_id, module_version, step_index) VALUES (?,?,?,?)').run(u.id, m.id, m.version, i);
+    const done = db.prepare('SELECT COUNT(*) n FROM train_step_progress WHERE user_id = ? AND module_id = ? AND module_version = ?').get(u.id, m.id, m.version).n;
+    return { ok: true, done, total, learned: done >= total };
   });
 
   // Betreiber gibt den Inhalt einer Stufe frei (erst dann zählt ein Zertifikat für die Freigabe zur Arbeit)

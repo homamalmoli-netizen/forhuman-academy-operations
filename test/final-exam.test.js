@@ -19,21 +19,26 @@ describe('Lernpflicht, Freigabe, Stationsprüfung, Abschlussprüfung', () => {
   });
   after(() => srv.close());
 
-  test('100 % Lernpflicht: Prüfung erst nach allen Lernschritten; neue Inhaltsversion verlangt erneutes Lernen', async () => {
+  test('100 % Lernpflicht: jeder Lernschritt einzeln; Prüfung erst danach; neue Inhaltsversion verlangt erneutes Lernen', async () => {
     const mod = (await emp.get(`/api/train?branch=${HALLE}&lang=de`)).data.find((a) => a.levels[0].state === 'open').levels[0].id;
     assert.equal((await emp.req('POST', `/api/train/modules/${mod}/start`, { branch: HALLE })).data.error, 'learn_first');
-    const m = (await emp.get(`/api/train/modules/${mod}?branch=${HALLE}`)).data;
-    assert.equal(m.learned, false);
-    assert.equal((await emp.req('POST', `/api/train/modules/${mod}/learned`, { branch: HALLE, steps_seen: 1 })).data.error, 'steps_seen');
-    assert.equal((await emp.req('POST', `/api/train/modules/${mod}/learned`, { branch: HALLE, steps_seen: m.steps_de_count })).status, 200);
-    assert.equal((await emp.get(`/api/train/modules/${mod}?branch=${HALLE}`)).data.learned, true);
+    let m = (await emp.get(`/api/train/modules/${mod}?branch=${HALLE}`)).data;
+    assert.equal(m.learned, false); assert.ok(m.steps_total >= 2);
+    assert.equal((await emp.req('POST', `/api/train/modules/${mod}/learned`, { branch: HALLE, steps_seen: m.steps_total })).status, 404, 'kein pauschales „alles gelernt“ mehr');
+    assert.equal((await emp.req('POST', `/api/train/modules/${mod}/steps/${m.steps_total}/done`, { branch: HALLE })).data.error, 'step');
+    for (let i = 0; i < m.steps_total - 1; i++) await emp.req('POST', `/api/train/modules/${mod}/steps/${i}/done`, { branch: HALLE });
+    m = (await emp.get(`/api/train/modules/${mod}?branch=${HALLE}`)).data;
+    assert.equal(m.learned, false); assert.equal(m.steps_done.length, m.steps_total - 1);
+    assert.equal((await emp.req('POST', `/api/train/modules/${mod}/start`, { branch: HALLE })).data.error, 'learn_first', 'ein Schritt fehlt noch');
+    const last = (await emp.req('POST', `/api/train/modules/${mod}/steps/${m.steps_total - 1}/done`, { branch: HALLE })).data;
+    assert.equal(last.learned, true);
     assert.equal((await emp.req('POST', `/api/train/modules/${mod}/start`, { branch: HALLE, lang: 'de' })).status, 200);
     const ed = (await adm.get(`/api/train/modules/${mod}/edit`)).data;
     await adm.req('PUT', `/api/train/modules/${mod}`, { steps: { de: [...ed.content.de.steps, 'Neuer Lernschritt (Test)'] } });
-    assert.equal((await emp.get(`/api/train/modules/${mod}?branch=${HALLE}`)).data.learned, false, 'neue Version → erneut lernen');
+    m = (await emp.get(`/api/train/modules/${mod}?branch=${HALLE}`)).data;
+    assert.equal(m.learned, false, 'neue Version → erneut lernen'); assert.equal(m.steps_done.length, 0);
     assert.equal((await emp.req('POST', `/api/train/modules/${mod}/start`, { branch: HALLE })).data.error, 'learn_first');
-    // Inhaltsänderung setzt die Freigabe zurück – für die folgenden Tests wieder freigeben
-    assert.equal((await emp.get(`/api/train/modules/${mod}?branch=${HALLE}`)).data.content_approved, false);
+    assert.equal(m.content_approved, false);
     assert.equal((await adm.post(`/api/admin/train/modules/${mod}/approval`, { approve: true })).status, 200);
   });
 
@@ -56,21 +61,20 @@ describe('Lernpflicht, Freigabe, Stationsprüfung, Abschlussprüfung', () => {
     assert.equal(r.done, before);
   });
 
-  test('Stationsprüfung: Stationscheck erst mit bestandener Akademie-Stufe der Station (wenn eingeschaltet)', async () => {
+  test('Stationsprüfung: Stationscheck erst mit bestandener Akademie-Stufe der Station (immer an)', async () => {
     const c2 = () => srv.db.prepare("SELECT id FROM users WHERE username = 'demo.mitarbeiter.halle2'").get().id; // ohne Zertifikate
     const st = srv.db.prepare(`SELECT s.id, s.code FROM stations s WHERE s.branch_id = ? AND s.active = 1
       AND EXISTS (SELECT 1 FROM train_areas a WHERE (',' || COALESCE(a.stations, '') || ',') LIKE '%,' || s.code || ',%') LIMIT 1`).get(HALLE);
     assert.ok(st, 'Station mit verknüpftem Akademie-Bereich');
+    // Kurs der Station bestanden (eigene, ältere Voraussetzung) – danach greift die Stationsprüfung
+    srv.db.prepare("INSERT INTO exam_attempts (user_id, course_id, course_version, branch_id, lang, score, total, passed, answers) SELECT ?, course_id, 1, ?, 'de', 3, 3, 1, '[]' FROM stations WHERE id = ? AND course_id IS NOT NULL").run(c2(), HALLE, st.id);
     const cl = (await adm.get(`/api/stations/${st.id}/checklist?branch=${HALLE}`)).data;
     const results = cl.items.map((i) => ({ item_id: i.id, ok: true }));
-    const mgr = await srv.client().as('manager_halle');
-    await mgr.req('PUT', '/api/readiness/settings', { branch: HALLE, station_exam_required: true });
     const r1 = await adm.post('/api/observations', { branch: HALLE, station_id: st.id, user_id: c2(), results });
     assert.equal(r1.data.error, 'station_exam_missing', JSON.stringify(r1.data));
     for (const m of srv.db.prepare("SELECT m.id FROM train_modules m JOIN train_areas a ON a.id = m.area_id WHERE (',' || COALESCE(a.stations, '') || ',') LIKE ? AND m.level = 1").all(`%,${st.code},%`)) certify(c2(), m.id);
     const r2 = await adm.post('/api/observations', { branch: HALLE, station_id: st.id, user_id: c2(), results });
-    assert.notEqual(r2.data.error, 'station_exam_missing'); // weitere Voraussetzungen (Kurs) bleiben bestehen
-    await mgr.req('PUT', '/api/readiness/settings', { branch: HALLE, station_exam_required: false });
+    assert.notEqual(r2.data.error, 'station_exam_missing');
   });
 
   test('Abschlussprüfung: erst bei 100 %, Fragen aus allen Pflichtbereichen, Gesamtzertifikat bei Bestehen', async () => {

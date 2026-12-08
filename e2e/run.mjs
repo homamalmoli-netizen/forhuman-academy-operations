@@ -564,7 +564,7 @@ try {
   await step('Akademie „Ware prüfen“: Geruch, Farbe, Oberfläche mit Quelle', async () => {
     await p.locator('.area', { hasText: 'Ware prüfen' }).locator('.level-pill').first().click();
     await p.getByText('schmierig', { exact: false }).first().waitFor();
-    await p.locator('button[data-action=train-learned]').waitFor();
+    await p.locator('button[data-action=train-step]').first().waitFor();
     await shotFull(p, '94-akademie-ware-pruefen');
     await nav(p, '#/train');
     await p.locator('.area').first().waitFor();
@@ -572,9 +572,16 @@ try {
 
   await step('Schulung: Lernschritte, Prüfung mit gemischten Fragen, Ergebnis mit Erklärungen', async () => {
     await p.locator('.area').first().locator('.level-pill').first().click();
-    await p.locator('button[data-action=train-learned]').waitFor();
+    await p.locator('button[data-action=train-step]').first().waitFor();
+    await p.locator('button[data-action=train-step]').first().click();
+    await p.locator('.step-cards li.done').first().waitFor();
     await shotFull(p, '52-schulung-stufe');
-    await p.click('button[data-action=train-learned]');
+    assert.equal(await p.locator('button[data-action=train-start]').count(), 0, 'Prüfung erst nach allen Lernschritten');
+    for (let n = 0; n < 40 && await p.locator('button[data-action=train-step]').count(); n++) {
+      const before = await p.locator('.step-cards li.done').count();
+      await p.locator('button[data-action=train-step]').first().click();
+      await p.waitForFunction((b) => document.querySelectorAll('.step-cards li.done').length > b, before);
+    }
     await p.locator('button[data-action=train-start]').waitFor();
     await p.click('button[data-action=train-start]');
     await p.locator('form[data-submit=train-exam] fieldset').first().waitFor();
@@ -1024,7 +1031,8 @@ try {
     await mg.click('[data-persona=manager_halle]');
     await mg.locator('header.top').waitFor();
     await nav(mg, '#/manage/readiness');
-    await mg.locator('input[name=station_exam_required]').waitFor();
+    await mg.getByText('nicht abschaltbar', { exact: false }).first().waitFor();
+    assert.equal(await mg.locator('input[name=station_exam_required]').count(), 0);
   });
 
   await step('Inventur → Bestellliste: Artikel per CSV hochladen, Lagerbestand mit Reichweite, Bestellliste für METRO weiterleiten', async () => {

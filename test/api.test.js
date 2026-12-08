@@ -2,7 +2,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { startServer, HALLE, LEUNA } from './helpers.js';
+import { startServer, HALLE, LEUNA, passStationExam } from './helpers.js';
 import { generateTasks, berlinDate, purgeExpiredMedia } from '../server/app.js';
 
 describe('Demo-Instanz (fiktive Daten)', () => {
@@ -156,6 +156,7 @@ describe('Demo-Instanz (fiktive Daten)', () => {
     const empId = (await emp.get('/api/me')).data.id;
     const stations = (await emp.get(`/api/stations?branch=${LEUNA}`)).data.stations;
     for (const code of ['pommes', 'panieren']) {
+      passStationExam(srv.db, empId, LEUNA, code);
       const st = stations.find((x) => x.code === code);
       const cl = (await trainer.get(`/api/stations/${st.id}/checklist`)).data;
       const r = await trainer.post('/api/observations', { branch: LEUNA, station_id: st.id, user_id: empId, results: cl.items.map((i) => ({ item_id: i.id, ok: true })) });

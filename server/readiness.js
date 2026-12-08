@@ -107,7 +107,7 @@ export function registerReadiness({ route, db, needUser, needBranch, HttpError, 
       .map((h) => { const a = h.answers ? JSON.parse(h.answers) : {}; const no = Object.keys(a).filter((k) => a[k] === 'no');
         return { id: h.id, user_id: h.user_id, name: h.display_name, shift: h.shift, work_date: h.work_date, created_at: h.created_at, no, can_clear: !no.some((k) => NON_OVERRIDABLE.includes(k)) }; });
     return { people: people.map((p) => ({ ...p, ...readiness(db, p.id, branchId) })), pending,
-      gate_release: setting(db, branchId, 'gate_release', '1') === '1', gate_hygiene: setting(db, branchId, 'gate_hygiene', '1') === '1', station_exam_required: setting(db, branchId, 'station_exam_required', '1') === '1',
+      gate_release: setting(db, branchId, 'gate_release', '1') === '1', gate_hygiene: setting(db, branchId, 'gate_hygiene', '1') === '1',
       retention_days: Number(setting(db, branchId, 'hygiene_retention_days', '30')) };
   });
 
@@ -151,7 +151,6 @@ export function registerReadiness({ route, db, needUser, needBranch, HttpError, 
     const put = (k, v) => db.prepare('INSERT INTO branch_settings (branch_id, key, value) VALUES (?,?,?) ON CONFLICT (branch_id, key) DO UPDATE SET value = excluded.value').run(branchId, k, v);
     if (ctx.body.gate_release !== undefined) put('gate_release', ctx.body.gate_release ? '1' : '0');
     if (ctx.body.gate_hygiene !== undefined) put('gate_hygiene', ctx.body.gate_hygiene ? '1' : '0');
-    if (ctx.body.station_exam_required !== undefined) put('station_exam_required', ctx.body.station_exam_required ? '1' : '0');
     if (ctx.body.academy_required !== undefined) {
       const v = ctx.body.academy_required;
       const codes = db.prepare('SELECT code FROM train_areas').all().map((a) => a.code);

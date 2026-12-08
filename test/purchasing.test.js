@@ -50,6 +50,18 @@ describe('Inventur, Reichweite und Bestellliste', () => {
     assert.equal((await emp.get(`/api/stock/overview?branch=${HALLE}`)).status, 403);
   });
 
+  test('Modul ein-/ausschaltbar (nur Betreiber): aus → keine Lagerübersicht, keine Bestellliste, kein Import', async () => {
+    const adm = await srv.client().as('admin');
+    assert.equal((await mgr.req('PUT', '/api/purchasing/module', { branch: HALLE, on: false })).status, 403);
+    assert.equal((await adm.req('PUT', '/api/purchasing/module', { branch: HALLE, on: false })).status, 200);
+    assert.equal((await mgr.get(`/api/purchasing/module?branch=${HALLE}`)).data.on, false);
+    for (const r of [await mgr.get(`/api/stock/overview?branch=${HALLE}`), await mgr.get(`/api/stock/orderlist?branch=${HALLE}&supplier=METRO`),
+      await mgr.post(`/api/controls/lists/${list}/import`, { csv: 'Artikel;Einheit\nx;Stück' })]) assert.equal(r.data.error, 'module_off');
+    assert.equal((await mgr.get(`/api/stock/reorder?branch=${HALLE}`)).data.purchasing, false, 'Kontrolllisten/Nachbestellliste bleiben, nur ohne Bestellmodul');
+    await adm.req('PUT', '/api/purchasing/module', { branch: HALLE, on: true });
+    assert.equal((await mgr.get(`/api/stock/overview?branch=${HALLE}`)).status, 200);
+  });
+
   test('Bestellliste für METRO: Text mit Kundennummer und Artikelnummern, ohne Preise; alle als bestellt erfassen', async () => {
     assert.equal((await mgr.req('PUT', '/api/suppliers', { branch: HALLE, name: 'METRO', email: 'kein-mail' })).data.error, 'email');
     await mgr.req('PUT', '/api/suppliers', { branch: HALLE, name: 'METRO', email: 'bestellung@example.com', customer_no: 'DEMO-KD-0001' });

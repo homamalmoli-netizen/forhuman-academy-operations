@@ -20,17 +20,33 @@ const num = (v) => { if (v == null || String(v).trim() === '') return null; cons
 const HEAD = { artikel: 'name', name: 'name', einheit: 'unit', minimum: 'min_qty', mindestbestand: 'min_qty', ziel: 'target_qty', zielbestand: 'target_qty',
   lieferant: 'supplier', artikelnummer: 'article_no', 'art.-nr': 'article_no', ean: 'ean', gebinde: 'pack_info', lagerort: 'storage_hint', 'reichweite tage': 'cover_days', reichweite: 'cover_days' };
 
-export function registerPurchasing({ route, db, needUser, needBranch, bad, notFound, HttpError }) {
+/** Modul „Inventur → Bestellliste“ je Filiale ein-/ausschaltbar (Betreiber). Standard: an. */
+export const purchasingOn = (db, branchId) => (db.prepare("SELECT value FROM branch_settings WHERE branch_id = ? AND key = 'module_purchasing'").get(branchId)?.value ?? '1') === '1';
+
+export function registerPurchasing({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError }) {
   const setting = (b, k) => db.prepare('SELECT value FROM branch_settings WHERE branch_id = ? AND key = ?').get(b, k)?.value ?? null;
+  const need = (branchId) => { if (!purchasingOn(db, branchId)) throw new HttpError(403, 'module_off', 'Modul Inventur & Bestellung ist für diese Filiale ausgeschaltet'); return branchId; };
+
+  route('GET', '/api/purchasing/module', (ctx) => {
+    const branchId = needBranch(ctx, ctx.query.get('branch'), 'shift_lead', 'manager', 'admin');
+    return { on: purchasingOn(db, branchId) };
+  });
+  route('PUT', '/api/purchasing/module', (ctx) => {
+    const a = needAdmin(ctx);
+    const branchId = needBranch(ctx, ctx.body.branch, 'admin');
+    db.prepare("INSERT INTO branch_settings (branch_id, key, value) VALUES (?, 'module_purchasing', ?) ON CONFLICT (branch_id, key) DO UPDATE SET value = excluded.value").run(branchId, ctx.body.on ? '1' : '0');
+    audit(db, { actor: a.id, branch: branchId, action: 'module_purchasing', entity: 'branch', id: branchId, payload: { on: !!ctx.body.on } });
+    return { ok: true, on: !!ctx.body.on };
+  });
 
   // --- Lieferanten (Kontakt, Kundennummer) je Filiale ------------------------------------
   route('GET', '/api/suppliers', (ctx) => {
-    const branchId = needBranch(ctx, ctx.query.get('branch'), 'shift_lead', 'manager', 'admin');
+    const branchId = need(needBranch(ctx, ctx.query.get('branch'), 'shift_lead', 'manager', 'admin'));
     return db.prepare('SELECT * FROM suppliers WHERE branch_id = ? ORDER BY name').all(branchId);
   });
   route('PUT', '/api/suppliers', (ctx) => {
     const u = needUser(ctx);
-    const branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin');
+    const branchId = need(needBranch(ctx, ctx.body.branch, 'manager', 'admin'));
     const t = (k, n) => String(ctx.body[k] ?? '').trim().slice(0, n) || null;
     const name = t('name', 60);
     if (!name) throw bad('name', 'Name des Lieferanten fehlt');
@@ -45,7 +61,7 @@ export function registerPurchasing({ route, db, needUser, needBranch, bad, notFo
 
   // --- Reichweite (wie lange reicht der Bestand) ----------------------------------------
   route('PUT', '/api/stock/settings', (ctx) => {
-    const branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin');
+    const branchId = need(needBranch(ctx, ctx.body.branch, 'manager', 'admin'));
     const v = ctx.body.cover_days === '' || ctx.body.cover_days == null ? null : Number(ctx.body.cover_days);
     if (v != null && !(Number.isInteger(v) && v >= 1 && v <= 60)) throw bad('cover_days', 'Reichweite 1–60 Tage');
     if (v == null) db.prepare("DELETE FROM branch_settings WHERE branch_id = ? AND key = 'reorder_cover_days'").run(branchId);
@@ -55,7 +71,7 @@ export function registerPurchasing({ route, db, needUser, needBranch, bad, notFo
 
   // Lagerbestand: alle Artikel mit letztem Ist, Minimum, Ziel, Verbrauch/Tag und Reichweite
   route('GET', '/api/stock/overview', (ctx) => {
-    const branchId = needBranch(ctx, ctx.query.get('branch'), 'shift_lead', 'manager', 'admin');
+    const branchId = need(needBranch(ctx, ctx.query.get('branch'), 'shift_lead', 'manager', 'admin'));
     const items = db.prepare(`SELECT i.*, l.name list FROM control_items i JOIN control_lists l ON l.id = i.list_id
       WHERE l.branch_id = ? AND i.active = 1 AND l.active = 1 ORDER BY l.position, i.position`).all(branchId);
     const cover = Number(setting(branchId, 'reorder_cover_days')) || null;
@@ -83,7 +99,7 @@ export function registerPurchasing({ route, db, needUser, needBranch, bad, notFo
     return { supplier: sup, lines, text, subject: `Bestellung ForHuman ${branch} – ${date}` };
   }
   route('GET', '/api/stock/orderlist', (ctx) => {
-    const branchId = needBranch(ctx, ctx.query.get('branch'), 'shift_lead', 'manager', 'admin');
+    const branchId = need(needBranch(ctx, ctx.query.get('branch'), 'shift_lead', 'manager', 'admin'));
     const supplier = String(ctx.query.get('supplier') || '').trim();
     if (!supplier) throw bad('supplier');
     return orderList(branchId, supplier);
@@ -92,7 +108,7 @@ export function registerPurchasing({ route, db, needUser, needBranch, bad, notFo
   // Alle Positionen einer Bestellliste auf einmal als bestellt erfassen (Mengen dürfen angepasst werden)
   route('POST', '/api/stock/orders/bulk', (ctx) => {
     const u = needUser(ctx);
-    const branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin');
+    const branchId = need(needBranch(ctx, ctx.body.branch, 'manager', 'admin'));
     const lines = Array.isArray(ctx.body.lines) ? ctx.body.lines : [];
     if (!lines.length) throw bad('lines', 'Keine Positionen');
     const day = /^\d{4}-\d{2}-\d{2}$/;
@@ -114,7 +130,7 @@ export function registerPurchasing({ route, db, needUser, needBranch, bad, notFo
     const u = needUser(ctx);
     const list = db.prepare('SELECT * FROM control_lists WHERE id = ?').get(Number(ctx.params.id));
     if (!list) throw notFound();
-    const branchId = needBranch(ctx, list.branch_id, 'manager', 'admin');
+    const branchId = need(needBranch(ctx, list.branch_id, 'manager', 'admin'));
     const raw = String(ctx.body.csv || '').replace(/^﻿/, '');
     const rows = raw.split(/\r?\n/).filter((l) => l.trim());
     if (rows.length < 2) throw bad('csv', 'Mindestens Kopfzeile und eine Zeile');

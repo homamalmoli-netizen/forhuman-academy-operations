@@ -914,10 +914,13 @@ async function viewTrainModule(id) {
       ${!m.translation_reviewed ? `<div class="banner">${esc(tr('translation_unreviewed'))}</div>` : ''}
       ${!m.content_approved ? `<div class="banner">${icon('warn')} ${esc(tr('content_unapproved'))}</div>` : ''}
       <h2 class="sec-title">${icon('list')} ${esc(tr('step_by_step'))}</h2>
-      <ol class="step-cards">${m.steps.map((s, k) => `<li><span class="sc-num">${k + 1}</span><p>${esc(s)}</p></li>`).join('')}</ol>
+      ${needLearn ? `<div class="learn-done card"><p>${icon('list')} ${esc(tr('learn_first_text'))}</p><span class="bar thick"><i data-w="${Math.round((m.steps_done.length * 100) / (m.steps_total || 1))}"></i></span>
+        <small>${m.steps_done.length} ${esc(tr('of'))} ${m.steps_total} ${esc(tr('steps_learned'))}</small></div>` : ''}
+      <ol class="step-cards">${m.steps.map((s, k) => { const done = m.steps_done.includes(k); return `<li class="${done ? 'done' : ''}"><span class="sc-num">${done ? '✓' : k + 1}</span><p>${esc(s)}</p>
+        ${m.unlocked && m.state !== 'certified' && k < m.steps_total ? (done ? `<span class="badge ok">${icon('check')} ${esc(tr('step_learned'))}</span>`
+          : `<button class="secondary block step-btn" data-action="train-step" data-id="${m.id}" data-i="${k}">${icon('check')} ${esc(tr('step_learn_btn'))}</button>`) : ''}</li>`; }).join('')}</ol>
       ${canSpeak() ? `<div class="actions"><button class="act" data-action="speak" data-text="${esc(m.steps.join('. '))}">${icon('speak')}<span>${esc(tr('btn_speak'))}</span></button></div>` : ''}
-      ${needLearn ? `<div class="learn-done card"><p>${icon('list')} ${esc(tr('learn_first_text'))}</p><button class="primary block" data-action="train-learned" data-id="${m.id}" data-n="${m.steps_de_count}">${icon('check')} ${esc(tr('learned_all'))}</button></div>`
-        : m.learned && m.state !== 'certified' ? `<p class="badge ok">${icon('check')} ${esc(tr('learned_done'))}</p>` : ''}
+      ${m.learned && m.state !== 'certified' ? `<p class="badge ok">${icon('check')} ${esc(tr('learned_done'))}</p>` : ''}
       ${m.open_points.length ? `<div class="banner">${icon('warn')} <b>${esc(tr('open_points'))}:</b><ul>${m.open_points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
       ${m.state === 'needs_practical' ? `<div class="banner">${icon('shield')} ${esc(tr('practical_hint'))}</div>` : ''}
     </div>
@@ -1515,7 +1518,7 @@ async function mReadiness() {
     <p class="note">Reguläre Aufgaben und Kontrolllisten erst nach Freigabe. Lernen, Handbuch und Nachweise bleiben offen. Belehrung nach §43 IfSG vor erster Tätigkeit (höchstens 3 Monate alt), Arbeitgeberbelehrung bei Aufnahme und alle 2 Jahre. Kein Rechtsrat – Fristen bitte mit Fachberatung bestätigen.</p>
     <form data-submit="readiness-settings" class="form card inline"><label class="check"><input type="checkbox" name="gate_release" ${d.gate_release ? 'checked' : ''}> Sperre bis Freigabe</label>
       <label class="check"><input type="checkbox" name="gate_hygiene" ${d.gate_hygiene ? 'checked' : ''}> Hygiene-Check vor jeder Schicht</label>
-      <label class="check"><input type="checkbox" name="station_exam_required" ${d.station_exam_required ? 'checked' : ''}> Stationscheck erst nach Stationsprüfung (Akademie)</label>
+      <p class="note">${icon('lock')} Stationscheck immer erst nach bestandener Stationsprüfung (Akademie) – nicht abschaltbar.</p>
       <label>Antworten löschen nach (Tagen)<input name="retention_days" type="number" min="1" max="365" value="${d.retention_days}"></label><button class="primary">Speichern</button></form>
     <h2>Hygiene-Check: Rückfragen (${d.pending.length})</h2>
     ${d.pending.map((p) => `<form data-submit="hygiene-review" data-id="${p.id}" class="card form"><b>${esc(p.name)}</b> · ${esc(p.work_date)} · ${esc(p.shift)}
@@ -1533,7 +1536,8 @@ async function mReorder() {
   const lvl = { zero: ['0 – kritisch', 'change'], urgent: ['dringend', 'change'], below: ['unter Minimum', 'warn'], cover: ['reicht nicht lange genug', 'warn'] };
   const sup = Object.keys(d.groups).sort((a, b) => (a === 'METRO' ? -1 : b === 'METRO' ? 1 : a.localeCompare(b)));
   return `<h1>${icon('box')} Nachbestellliste</h1>
-    <section class="card order-sup-grid">${sup.length ? sup.map((g) => `<a class="tile" href="#/manage/order/${encodeURIComponent(g)}"><span class="tile-ico">${icon('clip')}</span><span class="tile-txt"><b>Bestellliste ${esc(g)}</b><small>${d.groups[g].filter((r) => r.suggest == null || r.suggest > 0).length} Positionen · weiterleiten per E-Mail oder WhatsApp</small></span><span class="tile-go">${icon('chev', 'rtl-flip')}</span></a>`).join('') : '<p class="note">Nach der nächsten Inventur erscheinen hier die Bestelllisten je Lieferant.</p>'}</section>
+    ${d.purchasing ? '' : `<p class="note">${icon('lock')} Modul „Inventur → Bestellliste“ ist für diese Filiale aus (Betreiber schaltet es unter Lagerbestand ein).</p>`}
+    <section class="card order-sup-grid ${d.purchasing ? '' : 'hidden'}">${sup.length ? sup.map((g) => `<a class="tile" href="#/manage/order/${encodeURIComponent(g)}"><span class="tile-ico">${icon('clip')}</span><span class="tile-txt"><b>Bestellliste ${esc(g)}</b><small>${d.groups[g].filter((r) => r.suggest == null || r.suggest > 0).length} Positionen · weiterleiten per E-Mail oder WhatsApp</small></span><span class="tile-go">${icon('chev', 'rtl-flip')}</span></a>`).join('') : '<p class="note">Nach der nächsten Inventur erscheinen hier die Bestelllisten je Lieferant.</p>'}</section>
     <p class="note">Vorschlag aus der letzten Kontrolle bzw. Bestandsbestätigung: Zielbestand (sonst Minimum) minus Ist minus bereits bestellt. Es wird <b>nichts automatisch bestellt</b>; keine Preise. Eine Bestellung schließt keinen Alarm – erst ein bestätigter Bestand.</p>
     <a class="secondary" href="/api/stock/reorder?branch=${S.branch}&format=csv">${icon('box')} Einkaufsliste als CSV</a>
     ${sup.map((g) => `<h2>${esc(g)}</h2>${d.groups[g].map((r) => `<form data-submit="order" data-item="${r.item_id}" class="card form">
@@ -1582,10 +1586,15 @@ async function mOrder(arg) {
 
 // Lagerbestand: Ist aus der letzten Inventur, Minimum/Ziel, Verbrauch pro Tag und Reichweite (Schätzung aus echten Zählungen)
 async function mLager() {
+  const mod = await get(`/api/purchasing/module?branch=${S.branch}`);
+  const toggle = S.me.is_admin ? `<section class="card ${mod.on ? 'ok-card' : 'banner-card'}"><b>Modul „Inventur → Bestellliste“: ${mod.on ? 'an' : 'aus'}</b>
+    <p class="note">Je Filiale ein- oder ausschaltbar. Aus: keine Lagerübersicht, keine Bestelllisten, kein Artikel-Import – Kontrolllisten und Wareneingang laufen weiter.</p>
+    <button class="${mod.on ? 'secondary' : 'primary'}" data-action="purchasing-module" data-on="${mod.on ? 0 : 1}">${mod.on ? 'Ausschalten' : 'Einschalten'}</button></section>` : '';
+  if (!mod.on) return `<h1>${icon('report')} Lagerbestand & Reichweite</h1>${toggle}${S.me.is_admin ? '' : '<p class="note">Dieses Modul ist für die Filiale ausgeschaltet. Der Betreiber kann es einschalten.</p>'}`;
   const d = await get(`/api/stock/overview?branch=${S.branch}`);
   const LV = { zero: ['0', 'change'], urgent: ['dringend', 'change'], below: ['unter Minimum', 'warn'], unknown: ['noch nicht gezählt', ''] };
   const f = (n) => (n == null ? '–' : String(n).replace('.', ','));
-  return `<h1>${icon('report')} Lagerbestand & Reichweite</h1>
+  return `<h1>${icon('report')} Lagerbestand & Reichweite</h1>${toggle}
     <p class="note">Ist-Mengen aus der letzten Inventur bzw. dem letzten Wareneingang. „Verbrauch/Tag“ und „reicht noch“ sind Schätzungen aus mindestens zwei Zählungen (vorher + geliefert − nachher). Ohne genug Zählungen steht „–“ – es wird nichts erfunden.</p>
     <form data-submit="stock-settings" class="card form inline"><label>Bestellung soll reichen für (Tage, leer = nur Mindestbestand)<input name="cover_days" type="number" min="1" max="60" value="${d.cover_days ?? ''}"></label><button class="primary">${esc(tr('save'))}</button></form>
     <div class="tbl-wrap"><table class="tbl lager"><thead><tr><th>Artikel</th><th>Ist</th><th>Min / Ziel</th><th>Verbrauch/Tag</th><th>Reicht noch</th><th>Bestellt</th></tr></thead><tbody>
@@ -2391,7 +2400,8 @@ document.addEventListener('click', async (ev) => {
     if (A === 'order-share') { if (navigator.share) { try { await navigator.share({ title: S.orderSubject, text: S.orderText }); } catch {} } else location.href = `https://wa.me/?text=${encodeURIComponent(S.orderText || '')}`; return; }
     if (A === 'order-copy') { try { await navigator.clipboard.writeText(S.orderText || ''); S.flash = { type: 'ok', text: 'Bestellliste kopiert' }; } catch { S.flash = { type: 'error', text: 'Kopieren nicht möglich – Text markieren und kopieren' }; } return route(); }
     if (A === 'train-approval') { await post(`/api/admin/train/modules/${el.dataset.id}/approval`, { approve: el.dataset.val === '1' }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
-    if (A === 'train-learned') { await post(`/api/train/modules/${el.dataset.id}/learned`, { branch: S.branch, steps_seen: Number(el.dataset.n) }); S.flash = { type: 'ok', text: tr('learned_ok') }; return route(); }
+    if (A === 'purchasing-module') { await api('PUT', '/api/purchasing/module', { branch: S.branch, on: el.dataset.on === '1' }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
+    if (A === 'train-step') { const r = await post(`/api/train/modules/${el.dataset.id}/steps/${el.dataset.i}/done`, { branch: S.branch }); if (r.learned) S.flash = { type: 'ok', text: tr('learned_ok') }; return route(); }
     if (A === 'final-start') { const r = await post('/api/train/final/start', { branch: S.branch, lang: S.lang }); location.hash = `#/final/exam/${r.attempt_id}`; return; }
     if (A === 'train-start') { const r = await post(`/api/train/modules/${el.dataset.id}/start`, { branch: S.branch, lang: S.lang }); location.hash = `#/texam/${r.attempt_id}`; return; }
     if (A === 'staff-reset') { const r = await post(`/api/staff/${el.dataset.id}/reset`); S.lastInvite = { name: el.dataset.name, ...r }; S.flash = { type: 'ok', text: 'Neuer Code erstellt – altes Passwort ist ungültig.' }; return route(); }
@@ -2569,7 +2579,7 @@ document.addEventListener('submit', async (ev) => {
       case 'driver-settings': await api('PUT', '/api/drivers/settings', { branch: S.branch, licence_check_months: fd.licence_check_months }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'release': await post(`/api/readiness/${form.dataset.user}/release`, { branch: S.branch, prior_activity: !!fd.prior_activity, note: fd.note }); S.flash = { type: 'ok', text: 'Freigegeben.' }; break;
       case 'revoke': await post(`/api/readiness/${form.dataset.user}/revoke`, { branch: S.branch, note: fd.note }); S.flash = { type: 'ok', text: 'Freigabe entzogen.' }; break;
-      case 'readiness-settings': await api('PUT', '/api/readiness/settings', { branch: S.branch, gate_release: !!fd.gate_release, gate_hygiene: !!fd.gate_hygiene, station_exam_required: !!fd.station_exam_required, retention_days: fd.retention_days }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'readiness-settings': await api('PUT', '/api/readiness/settings', { branch: S.branch, gate_release: !!fd.gate_release, gate_hygiene: !!fd.gate_hygiene, retention_days: fd.retention_days }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'hygiene-review': await post(`/api/hygiene/${form.dataset.id}/review`, { decision: submitter?.value }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'chem-edit': await api('PUT', `/api/cleaning-products/${form.dataset.id}`, { ...fd, ...(S.photos['sopchem-' + form.dataset.id]?.id ? { image_media_id: S.photos['sopchem-' + form.dataset.id].id } : {}) }); delete S.photos['sopchem-' + form.dataset.id]; S.flash = { type: 'ok', text: 'Gespeichert – Eintrag ist wieder Entwurf, bitte freigeben.' }; break;
       case 'chem-new': await post('/api/cleaning-products', { name: fd.name, manufacturer: fd.manufacturer }); S.flash = { type: 'ok', text: tr('saved') }; break;

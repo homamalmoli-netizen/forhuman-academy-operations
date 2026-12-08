@@ -1291,6 +1291,15 @@ const MIGRATIONS = [
   );
   ALTER TABLE control_items ADD COLUMN ean TEXT;
   ALTER TABLE control_items ADD COLUMN cover_days INTEGER CHECK (cover_days IS NULL OR cover_days BETWEEN 1 AND 60);`,
+  // 30: Lernfortschritt je einzelnem Lernschritt (statt pauschal „alles gelernt“), je Inhaltsversion
+  `CREATE TABLE train_step_progress (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    module_id INTEGER NOT NULL REFERENCES train_modules(id),
+    module_version INTEGER NOT NULL,
+    step_index INTEGER NOT NULL,
+    done_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (user_id, module_id, module_version, step_index)
+  );`,
 ];
 
 export function openDb(file = ':memory:') {
