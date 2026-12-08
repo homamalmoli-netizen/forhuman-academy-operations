@@ -676,3 +676,10 @@ fieldset.days label { font-weight: 600; }
 .learn-done { border: 2px solid var(--gold); background: #fffaf0; margin-top: 14px; }
 .final-card { margin: 0 0 14px; }
 .exam-result .ico.huge { color: var(--gold); }
+
+/* Bestellliste */
+.order-sup-grid { display: grid; gap: 10px; }
+.order-text { white-space: pre-wrap; background: #faf8f4; border: 1px solid var(--line); border-radius: 12px; padding: 12px; font-size: .92rem; overflow-wrap: anywhere; }
+.qty-in { width: 96px; min-height: 44px; }
+.import-card { background: #faf8f4; }
+@media print { .order-text { border: 0; background: #fff; font-size: 12pt; } }

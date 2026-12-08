@@ -1027,6 +1027,30 @@ try {
     await mg.locator('input[name=station_exam_required]').waitFor();
   });
 
+  await step('Inventur → Bestellliste: Artikel per CSV hochladen, Lagerbestand mit Reichweite, Bestellliste für METRO weiterleiten', async () => {
+    const mg = await newPage();
+    await mg.goto(D + '/');
+    await mg.click('[data-persona=manager_halle]');
+    await mg.locator('header.top').waitFor();
+    await nav(mg, '#/manage/controls');
+    const det = mg.locator('details.card').filter({ has: mg.locator('form[data-submit=ctl-import]') }).first();
+    await det.locator(':scope > summary').click();
+    await det.locator('form[data-submit=ctl-import] textarea[name=csv]').fill('Artikel;Einheit;Minimum;Ziel;Lieferant;Artikelnummer;Gebinde\nDEMO Pommes 9 kg;Karton;3;8;METRO;DEMO-001;9 kg');
+    await det.locator('form[data-submit=ctl-import] button').click();
+    await mg.locator('.flash.ok', { hasText: 'Import' }).waitFor();
+    await nav(mg, '#/manage/lager');
+    await mg.locator('table.lager').waitFor();
+    await shotFull(mg, '109-lagerbestand-reichweite');
+    await nav(mg, '#/manage/reorder');
+    await mg.locator('h1', { hasText: 'Nachbestellliste' }).waitFor();
+    const tile = mg.locator('a.tile[href^="#/manage/order/"]').first();
+    if (await tile.count()) {
+      await tile.click();
+      await mg.locator('form[data-submit=supplier-save]').waitFor();
+      await shotFull(mg, '110-bestellliste-metro');
+    }
+  });
+
   await step('Design 2.0: Start, Lernfortschritt, Kursseite in DE und AR bei 360/390/768/1024/1440 px – keine Überlagerung, AR-Seitenleiste rechts', async () => {
     const d2 = await newPage();
     await d2.goto(D + '/');

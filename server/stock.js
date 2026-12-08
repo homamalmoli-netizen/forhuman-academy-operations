@@ -67,7 +67,7 @@ export function escalateZeroAlerts(db, branchId, now = new Date(), notify) {
 }
 
 /** Letzter bekannter Bestand je Artikel: neueste Kontrolle oder Bestandsbestätigung bei Lieferung. */
-function latestStock(db, itemId) {
+export function latestStock(db, itemId) {
   const c = db.prepare(`SELECT x.qty, r.completed_at at FROM control_run_lines x JOIN control_runs r ON r.id = x.run_id
     WHERE x.item_id = ? AND r.status = 'done' ORDER BY r.completed_at DESC LIMIT 1`).get(itemId);
   const d = db.prepare(`SELECT rc.stock_after qty, rc.received_at at FROM stock_order_receipts rc JOIN stock_orders o ON o.id = rc.order_id
@@ -76,21 +76,47 @@ function latestStock(db, itemId) {
   return !d || (c && c.at >= d.at) ? c : d;
 }
 
+const DAY = 86400000;
+/** Durchschnittlicher Tagesverbrauch aus den letzten Zählungen: (vorher + geliefert − nachher) / Tage. Schätzung, nur aus echten Daten. */
+export function usageOf(db, itemId) {
+  const counts = db.prepare(`SELECT x.qty, r.completed_at at FROM control_run_lines x JOIN control_runs r ON r.id = x.run_id
+    WHERE x.item_id = ? AND r.status = 'done' AND r.completed_at IS NOT NULL ORDER BY r.completed_at DESC LIMIT 6`).all(itemId).reverse();
+  let used = 0, days = 0;
+  for (let k = 1; k < counts.length; k++) {
+    const a = counts[k - 1], b = counts[k];
+    const d = (Date.parse(b.at) - Date.parse(a.at)) / DAY;
+    if (!(d >= 0.25)) continue;
+    const got = db.prepare(`SELECT COALESCE(SUM(rc.qty), 0) q FROM stock_order_receipts rc JOIN stock_orders o ON o.id = rc.order_id
+      WHERE o.item_id = ? AND rc.received_at > ? AND rc.received_at <= ?`).get(itemId, a.at, b.at).q;
+    const u = a.qty + got - b.qty;
+    if (u < 0) continue; // unplausibel (z. B. Lieferung nicht erfasst) – nicht mitrechnen
+    used += u; days += d;
+  }
+  if (days < 1) return null;
+  return { per_day: Math.round((used / days) * 100) / 100, based_on_days: Math.round(days * 10) / 10 };
+}
+
 export function reorderList(db, branchId) {
   const items = db.prepare(`SELECT i.*, l.name list FROM control_items i JOIN control_lists l ON l.id = i.list_id
     WHERE l.branch_id = ? AND i.active = 1 AND l.active = 1 ORDER BY l.position, i.position`).all(branchId);
+  const coverDefault = Number(db.prepare("SELECT value FROM branch_settings WHERE branch_id = ? AND key = 'reorder_cover_days'").get(branchId)?.value) || null;
   const out = [];
   for (const i of items) {
     const s = latestStock(db, i.id);
     if (!s) continue;
-    const level = levelFor(i, s.qty);
+    // Reichweite: reicht der Bestand nicht für die gewünschten Tage, kommt der Artikel auch ohne Unterschreiten des Minimums auf die Liste
+    const use = usageOf(db, i.id);
+    const cover = i.cover_days ?? coverDefault;
+    const daysLeft = use && use.per_day > 0 ? Math.round((s.qty / use.per_day) * 10) / 10 : null;
+    const level = levelFor(i, s.qty) || (cover && daysLeft != null && daysLeft < cover ? 'cover' : null);
     if (!level) continue;
     const outstanding = db.prepare("SELECT COALESCE(SUM(qty_ordered - qty_received), 0) q FROM stock_orders WHERE item_id = ? AND status IN ('ordered','partial')").get(i.id).q;
     const base = i.target_qty ?? i.min_qty;
-    const suggest = base != null ? Math.max(0, Math.round((base - s.qty - outstanding) * 100) / 100) : null;
+    const needs = [base != null ? base - s.qty - outstanding : null, cover && use ? use.per_day * cover - s.qty - outstanding : null].filter((x) => x != null);
+    const suggest = needs.length ? Math.max(0, Math.ceil(Math.max(...needs) * 100) / 100) : null;
     out.push({ item_id: i.id, name: i.name, unit: i.unit, list: i.list, supplier: i.supplier || null, article_no: i.article_no, pack_info: i.pack_info,
       critical: !!i.critical, image_media_id: i.image_media_id, qty: s.qty, counted_at: s.at, min_qty: i.min_qty, target_qty: i.target_qty,
-      level, outstanding, suggest });
+      level, outstanding, suggest, per_day: use?.per_day ?? null, days_left: daysLeft, cover_days: cover });
   }
   return out;
 }
@@ -120,8 +146,8 @@ export function registerStock({ route, db, needUser, needBranch, HttpError, bad,
     const list = reorderList(db, branchId);
     if (ctx.query.get('format') === 'csv') {
       const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const rows = [['Lieferant', 'Artikel', 'Artikelnummer', 'Gebinde', 'Einheit', 'Ist', 'Minimum', 'Zielbestand', 'Bereits bestellt', 'Vorschlag Menge', 'Stufe']]
-        .concat(list.map((r) => [r.supplier || 'unbekannt', r.name, r.article_no, r.pack_info, r.unit, r.qty, r.min_qty ?? 'offen', r.target_qty ?? '', r.outstanding, r.suggest ?? 'offen', r.level]));
+      const rows = [['Lieferant', 'Artikel', 'Artikelnummer', 'Gebinde', 'Einheit', 'Ist', 'Minimum', 'Zielbestand', 'Bereits bestellt', 'Vorschlag Menge', 'Stufe', 'Verbrauch/Tag (Schätzung)', 'Reicht noch (Tage)']]
+        .concat(list.map((r) => [r.supplier || 'unbekannt', r.name, r.article_no, r.pack_info, r.unit, r.qty, r.min_qty ?? 'offen', r.target_qty ?? '', r.outstanding, r.suggest ?? 'offen', r.level, r.per_day ?? '', r.days_left ?? '']));
       ctx.res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="nachbestellliste-${berlinDate()}.csv"` });
       ctx.res.end('\ufeff' + rows.map((r) => r.map(esc).join(';')).join('\r\n'));
       return undefined;

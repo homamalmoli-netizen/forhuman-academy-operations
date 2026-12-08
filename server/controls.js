@@ -412,6 +412,11 @@ export function registerControls({ route, db, needUser, needBranch, HttpError, b
       if (b.image_media_id === null || b.image_media_id === '') image = null;
       else { const m = db.prepare("SELECT id FROM media WHERE id = ? AND branch_id = ? AND purged_at IS NULL").get(Number(b.image_media_id), branchId); if (!m) throw bad('image'); image = m.id; }
     }
+    const ean = b.ean === undefined ? i.ean : (String(b.ean || '').trim() || null);
+    if (ean && !/^\d{8,14}$/.test(ean)) throw bad('ean', 'EAN: 8–14 Ziffern');
+    let cover = i.cover_days;
+    if (b.cover_days !== undefined) { cover = b.cover_days === '' || b.cover_days === null ? null : Number(b.cover_days); if (cover != null && !(Number.isInteger(cover) && cover >= 1 && cover <= 60)) throw bad('cover_days', 'Reichweite 1–60 Tage'); }
+    db.prepare('UPDATE control_items SET ean = ?, cover_days = ? WHERE id = ?').run(ean, cover, i.id);
     db.prepare(`UPDATE control_items SET unit = ?, min_qty = ?, active = ?, supplier = ?, critical = ?, urgent_below = ?, target_qty = ?, article_no = ?, pack_info = ?, storage_hint = ?, image_media_id = ? WHERE id = ?`)
       .run(unit, min, b.active != null ? (b.active ? 1 : 0) : i.active, txt(b.supplier, i.supplier, 80), b.critical != null ? (b.critical ? 1 : 0) : i.critical,
         urgent, target, txt(b.article_no, i.article_no, 40), txt(b.pack_info, i.pack_info, 120), txt(b.storage_hint, i.storage_hint, 300), image, i.id);

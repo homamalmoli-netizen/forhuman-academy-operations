@@ -1280,6 +1280,17 @@ const MIGRATIONS = [
     issued_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     UNIQUE (user_id, branch_id)
   );`,
+  // 29: Lieferanten (Kontakt, Kundennummer) je Filiale; EAN und Reichweite je Artikel
+  `CREATE TABLE suppliers (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    name TEXT NOT NULL,
+    email TEXT, phone TEXT, customer_no TEXT, order_note TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (branch_id, name)
+  );
+  ALTER TABLE control_items ADD COLUMN ean TEXT;
+  ALTER TABLE control_items ADD COLUMN cover_days INTEGER CHECK (cover_days IS NULL OR cover_days BETWEEN 1 AND 60);`,
 ];
 
 export function openDb(file = ':memory:') {

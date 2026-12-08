@@ -1,6 +1,6 @@
 # End-to-End-Ergebnis
 
-Ausgeführt: 2026-12-08T00:35:34.173Z · Chrome · Handy-Ansicht 390×844
+Ausgeführt: 2026-12-08T01:10:15.557Z · Chrome · Handy-Ansicht 390×844
 
 - ✅ Startseite: Sprache wählen und Demo ohne Login
 - ✅ Öffnung: eine Aufgabe pro Bildschirm, Erledigt
@@ -67,6 +67,7 @@ Ausgeführt: 2026-12-08T00:35:34.173Z · Chrome · Handy-Ansicht 390×844
 - ✅ Richtig/Falsch: Beispielfotos mit grünem Haken und rotem X, Platzhalter ohne Foto
 - ✅ Material: Betreiber legt Tuch (METRO) an, ordnet es der Aufgabe zu, Mitarbeiter sieht es bei der Aufgabe
 - ✅ Abschlussprüfung erst bei 100 %; Betreiber gibt Inhalte frei; Stationsprüfung schaltbar
+- ✅ Inventur → Bestellliste: Artikel per CSV hochladen, Lagerbestand mit Reichweite, Bestellliste für METRO weiterleiten
 - ✅ Design 2.0: Start, Lernfortschritt, Kursseite in DE und AR bei 360/390/768/1024/1440 px – keine Überlagerung, AR-Seitenleiste rechts
 - ✅ Pflichtschritte: ohne Abhaken kein Abschluss (Serversperre), mit Abhaken erledigt
 - ✅ Betreiber: Medien hochladen und freigeben, fehlende Unterlagen, Fritteuse gerätegenau
@@ -76,4 +77,4 @@ Ausgeführt: 2026-12-08T00:35:34.173Z · Chrome · Handy-Ansicht 390×844
 - ✅ Produktion: nur Anmeldung, keine Demo-Buttons, keine Standardkonten
 - ✅ Offline: keine falsche Erfolgsmeldung
 
-**73 von 73 bestanden.** Screenshots: `docs/screenshots/`
+**74 von 74 bestanden.** Screenshots: `docs/screenshots/`
