@@ -107,6 +107,13 @@ function notify(db, branchId, kind, message, ref) {
   db.prepare('INSERT INTO notifications (branch_id, kind, message, ref) VALUES (?,?,?,?)').run(branchId, kind, message, ref ?? null);
 }
 
+/** Verknüpfte Schulungslektion (Akademie-Stufe) einer Aufgabe – Titel in der Sprache der Person. */
+function trainingLink(db, moduleId, lang) {
+  if (!moduleId) return null;
+  const m = db.prepare('SELECT m.id, m.level, a.title FROM train_modules m JOIN train_areas a ON a.id = m.area_id WHERE m.id = ?').get(moduleId);
+  return m ? { id: m.id, level: m.level, title: pickLang(j(m.title), lang) } : null;
+}
+
 function taskView(db, row, lang, user) {
   const title = j(row.title), hint = j(row.hint);
   const q = row.required_course_id ? qualification(db, user.id, row.required_course_id, row.branch_id) : { ok: true };
@@ -120,7 +127,7 @@ function taskView(db, row, lang, user) {
     category: row.category, frequency: row.frequency,
     title: pickLang(title, lang), hint: pickLang(hint, lang), title_de: title.de,
     requires_photo: !!row.requires_photo, measure_unit: row.measure_unit, limit_min: row.limit_min, limit_max: row.limit_max,
-    sop_id: row.sop_id, required_course_id: row.required_course_id, qualified: q.ok && stationOk, course_ok: q.ok, station_ok: stationOk,
+    sop_id: row.sop_id, training: trainingLink(db, row.train_module_id, lang), required_course_id: row.required_course_id, qualified: q.ok && stationOk, course_ok: q.ok, station_ok: stationOk,
     completed_by: row.completed_by_name ?? null, completed_at: row.completed_at, measured_value: row.measured_value, note: row.note,
     photos: row.photos ? String(row.photos).split(',').map(Number) : [],
     photo_pair: !!row.photo_pair,
@@ -130,7 +137,7 @@ function taskView(db, row, lang, user) {
 }
 
 const OCC_SELECT = `SELECT o.*, t.title, t.hint, t.icon, t.category, t.frequency, t.requires_photo, t.measure_unit, t.limit_min, t.limit_max,
-  t.sop_id, t.required_course_id, t.station_id, t.role, t.link, t.action, t.carry_over, t.fryer_id, t.cleaning_agent, t.zone, t.cleaning_product_id, t.photo_pair, s.name AS station_name,
+  t.sop_id, t.train_module_id, t.required_course_id, t.station_id, t.role, t.link, t.action, t.carry_over, t.fryer_id, t.cleaning_agent, t.zone, t.cleaning_product_id, t.photo_pair, s.name AS station_name,
   (SELECT display_name FROM users WHERE id = o.assigned_to) AS assigned_name, (SELECT display_name FROM users WHERE id = o.started_by) AS started_name, s.position AS station_pos, u.display_name AS completed_by_name,
   (SELECT group_concat(e.media_id) FROM task_evidence e WHERE e.occurrence_id = o.id) AS photos
   FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id LEFT JOIN users u ON u.id = o.completed_by
@@ -699,53 +706,105 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     return db.prepare('SELECT t.*, s.name AS station_name FROM task_templates t LEFT JOIN stations s ON s.id = t.station_id WHERE t.branch_id = ? ORDER BY t.shift, t.position').all(branchId)
       .map((t) => ({ ...t, title: j(t.title), hint: j(t.hint), station_name: t.station_name ? j(t.station_name).de : null }));
   });
+  // Admin/Leitung pflegen jede Aufgabe vollständig: Texte DE/AR, Schicht, Häufigkeit, Bereich, Symbol, Station, Rolle,
+  // Anleitung (SOP), Schulungslektion, Reinigung (Zone, Mittel), Foto-Pflicht, Messwert und Grenzwerte (nur mit Quelle).
+  const CATS = ['routine', 'hygiene', 'cleaning', 'haccp', 'equipment', 'goods', 'pest', 'maintenance', 'safety'];
+  const FREQS = ['daily', 'weekly', 'monthly'];
+  const txt = (v, max) => String(v ?? '').trim().slice(0, max);
+  function applyTemplate(t, b, branchId) {
+    const f = {};
+    const title = j(t.title), hint = j(t.hint);
+    if (b.title_de !== undefined) { if (!txt(b.title_de, 120)) throw bad('title_de', 'Deutscher Titel ist Pflicht'); title.de = txt(b.title_de, 120); }
+    if (b.title_ar !== undefined) { if (txt(b.title_ar, 120)) title.ar = txt(b.title_ar, 120); else delete title.ar; }
+    if (b.hint_de !== undefined) hint.de = txt(b.hint_de, 200);
+    if (b.hint_ar !== undefined) { if (txt(b.hint_ar, 200)) hint.ar = txt(b.hint_ar, 200); else delete hint.ar; }
+    f.title = JSON.stringify(title); f.hint = JSON.stringify(hint);
+    if (b.shift !== undefined && b.shift !== t.shift) {
+      if (!SHIFTS.includes(b.shift)) throw bad('shift');
+      f.shift = b.shift;
+      f.position = (db.prepare('SELECT MAX(position) m FROM task_templates WHERE branch_id = ? AND shift = ?').get(branchId, b.shift).m || 0) + 10;
+    }
+    if (b.category !== undefined) { if (!CATS.includes(b.category)) throw bad('category'); f.category = b.category; }
+    if (b.frequency !== undefined) { if (!FREQS.includes(b.frequency)) throw bad('frequency'); f.frequency = b.frequency; }
+    if (b.month_day !== undefined) {
+      const d = b.month_day === '' || b.month_day == null ? null : Number(b.month_day);
+      if (d != null && !(Number.isInteger(d) && d >= 1 && d <= 28)) throw bad('month_day', 'Monatstag 1–28');
+      f.month_day = d;
+    }
+    if ((f.frequency ?? t.frequency) === 'monthly' && (f.month_day !== undefined ? f.month_day : t.month_day) == null) throw bad('month_day', 'Monatlich: Tag 1–28 angeben');
+    if (b.weekdays !== undefined) { const w = [...new Set(String(b.weekdays).replace(/[^1-7]/g, ''))].sort().join(''); if (!w) throw bad('weekdays', 'Mindestens ein Wochentag'); f.weekdays = w; }
+    if (b.icon !== undefined) { if (!/^[a-zA-Z]{1,20}$/.test(String(b.icon))) throw bad('icon'); f.icon = String(b.icon); }
+    if (b.measure_unit !== undefined) f.measure_unit = txt(b.measure_unit, 12) || null;
+    if (b.sop_id !== undefined) {
+      f.sop_id = b.sop_id === '' || b.sop_id == null ? null : Number(b.sop_id);
+      if (f.sop_id && !db.prepare('SELECT 1 FROM sops WHERE id = ?').get(f.sop_id)) throw bad('sop_id', 'Anleitung nicht gefunden');
+    }
+    if (b.train_module_id !== undefined) {
+      f.train_module_id = b.train_module_id === '' || b.train_module_id == null ? null : Number(b.train_module_id);
+      if (f.train_module_id && !db.prepare('SELECT 1 FROM train_modules WHERE id = ?').get(f.train_module_id)) throw bad('train_module_id', 'Schulungslektion nicht gefunden');
+    }
+    if (b.station_id !== undefined) {
+      f.station_id = b.station_id === null || b.station_id === '' ? null : Number(b.station_id);
+      if (f.station_id && !db.prepare('SELECT 1 FROM stations WHERE id = ? AND branch_id = ?').get(f.station_id, branchId)) throw bad('station');
+    }
+    if (b.role !== undefined) f.role = b.role === 'shift_lead' ? 'shift_lead' : 'all';
+    if (b.cleaning_agent !== undefined) f.cleaning_agent = txt(b.cleaning_agent, 120) || null;
+    if (b.interval_days !== undefined) {
+      f.interval_days = b.interval_days === '' || b.interval_days == null ? null : Number(b.interval_days);
+      if (f.interval_days != null && !(Number.isInteger(f.interval_days) && f.interval_days >= 1 && f.interval_days <= 365)) throw bad('interval_days', 'Intervall 1–365 Tage');
+    }
+    if (b.carry_over !== undefined) f.carry_over = b.carry_over ? 1 : 0;
+    const iv = f.interval_days !== undefined ? f.interval_days : t.interval_days;
+    if (iv) f.carry_over = 1;
+    if (b.zone !== undefined) { f.zone = b.zone === '' || b.zone == null ? null : String(b.zone); if (f.zone && !ZONES.includes(f.zone)) throw bad('zone'); }
+    if (b.cleaning_product_id !== undefined) {
+      f.cleaning_product_id = b.cleaning_product_id === '' || b.cleaning_product_id == null ? null : Number(b.cleaning_product_id);
+      if (f.cleaning_product_id && !db.prepare('SELECT 1 FROM cleaning_products WHERE id = ?').get(f.cleaning_product_id)) throw bad('cleaning_product');
+    }
+    if (b.active != null) f.active = b.active ? 1 : 0;
+    if (b.requires_photo != null) f.requires_photo = b.requires_photo ? 1 : 0;
+    for (const k of ['limit_min', 'limit_max']) if (b[k] !== undefined) { f[k] = b[k] === null || b[k] === '' ? null : Number(b[k]); if (f[k] != null && !Number.isFinite(f[k])) throw bad(k); }
+    if (b.limit_source !== undefined) f.limit_source = txt(b.limit_source, 200) || null;
+    const lim = (k) => (f[k] !== undefined ? f[k] : t[k]);
+    if ((lim('limit_min') != null || lim('limit_max') != null) && !lim('limit_source')) throw bad('limit_source', 'Grenzwerte nur mit Quelle (HACCP-Plan / Herstellerangabe)');
+    const keys = Object.keys(f);
+    db.prepare(`UPDATE task_templates SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => f[k]), t.id);
+    return f;
+  }
+  route('GET', '/api/templates/:id', (ctx) => {
+    const t = db.prepare('SELECT * FROM task_templates WHERE id = ?').get(Number(ctx.params.id));
+    if (!t) throw notFound();
+    const branchId = needBranch(ctx, t.branch_id, 'manager', 'admin');
+    const sops = db.prepare('SELECT s.id, s.code, (SELECT content FROM sop_versions v WHERE v.sop_id = s.id ORDER BY version_no DESC LIMIT 1) AS content, (SELECT 1 FROM sop_versions v WHERE v.sop_id = s.id AND v.status = \'approved\') AS approved FROM sops s ORDER BY s.code').all()
+      .map((s) => ({ id: s.id, code: s.code, title: j(s.content)?.de?.title || s.code, approved: !!s.approved }));
+    const modules = db.prepare('SELECT m.id, m.level, a.title, a.position FROM train_modules m JOIN train_areas a ON a.id = m.area_id WHERE a.active = 1 ORDER BY a.position, m.level').all()
+      .map((m) => ({ id: m.id, label: `${j(m.title).de} · Stufe ${m.level}` }));
+    const stations = db.prepare('SELECT id, name FROM stations WHERE branch_id = ? ORDER BY position').all(branchId).map((x) => ({ id: x.id, name: j(x.name).de }));
+    const products = db.prepare('SELECT id, name, status FROM cleaning_products ORDER BY name').all();
+    return { template: { ...t, title: j(t.title), hint: j(t.hint) }, sops, modules, stations, products, zones: ZONES };
+  });
   route('POST', '/api/templates', (ctx) => {
     const u = needUser(ctx);
     const branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin');
     const { shift, title_de } = ctx.body;
     if (!SHIFTS.includes(shift) || !String(title_de || '').trim()) throw bad('template', 'Schicht und Titel nötig');
     const pos = (db.prepare('SELECT MAX(position) m FROM task_templates WHERE branch_id = ? AND shift = ?').get(branchId, shift).m || 0) + 10;
-    const st = ctx.body.station_id ? db.prepare('SELECT id FROM stations WHERE id = ? AND branch_id = ?').get(Number(ctx.body.station_id), branchId)?.id : null;
-    if (ctx.body.station_id && !st) throw bad('station');
-    const intv = ctx.body.interval_days === '' || ctx.body.interval_days == null ? null : Number(ctx.body.interval_days);
-    if (intv != null && !(Number.isInteger(intv) && intv >= 1 && intv <= 365)) throw bad('interval_days', 'Intervall 1–365 Tage');
-    const cat = ['routine', 'hygiene', 'cleaning', 'haccp', 'equipment', 'goods', 'pest', 'maintenance', 'safety'].includes(ctx.body.category) ? ctx.body.category : 'routine';
-    const id = db.prepare('INSERT INTO task_templates (branch_id, shift, position, category, icon, title, hint, requires_photo, station_id, interval_days, carry_over) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-      .run(branchId, shift, pos, cat, ctx.body.icon || 'check', JSON.stringify({ de: String(title_de).trim().slice(0, 120) }),
-        JSON.stringify({ de: String(ctx.body.hint_de || '').trim().slice(0, 200) }), ctx.body.requires_photo ? 1 : 0, st ?? null, intv, intv || ctx.body.carry_over ? 1 : 0).lastInsertRowid;
-    audit(db, { actor: u.id, branch: branchId, action: 'create', entity: 'template', id: Number(id), payload: ctx.body });
-    return { id: Number(id) };
+    const id = Number(tx(db, () => {
+      const nid = db.prepare("INSERT INTO task_templates (branch_id, shift, position, title, hint) VALUES (?,?,?,'{}','{}')").run(branchId, shift, pos).lastInsertRowid;
+      const t = db.prepare('SELECT * FROM task_templates WHERE id = ?').get(nid);
+      const { shift: _s, ...rest } = ctx.body;
+      applyTemplate(t, { category: 'routine', icon: 'check', ...rest, carry_over: rest.carry_over }, branchId);
+      return nid;
+    }));
+    audit(db, { actor: u.id, branch: branchId, action: 'create', entity: 'template', id, payload: ctx.body });
+    return { id };
   });
   route('PATCH', '/api/templates/:id', (ctx) => {
     const u = needUser(ctx);
     const t = db.prepare('SELECT * FROM task_templates WHERE id = ?').get(Number(ctx.params.id));
     if (!t) throw notFound();
     const branchId = needBranch(ctx, t.branch_id, 'manager', 'admin');
-    const b = ctx.body;
-    if ((b.limit_min != null || b.limit_max != null) && !String(b.limit_source || t.limit_source || '').trim()) {
-      throw bad('limit_source', 'Grenzwerte nur mit Quelle (HACCP-Plan / Herstellerangabe)');
-    }
-    let stationId = t.station_id;
-    if (b.station_id !== undefined) {
-      stationId = b.station_id === null || b.station_id === '' ? null : Number(b.station_id);
-      if (stationId && !db.prepare('SELECT 1 FROM stations WHERE id = ? AND branch_id = ?').get(stationId, branchId)) throw bad('station');
-    }
-    const role = b.role !== undefined ? (b.role === 'shift_lead' ? 'shift_lead' : 'all') : t.role;
-    const agent = b.cleaning_agent !== undefined ? String(b.cleaning_agent || '').trim().slice(0, 120) || null : t.cleaning_agent;
-    const interval = b.interval_days !== undefined ? (b.interval_days === '' || b.interval_days == null ? null : Number(b.interval_days)) : t.interval_days;
-    if (interval != null && !(Number.isInteger(interval) && interval >= 1 && interval <= 365)) throw bad('interval_days', 'Intervall 1–365 Tage');
-    const carry = b.carry_over !== undefined ? (b.carry_over ? 1 : 0) : t.carry_over;
-    const zone = b.zone !== undefined ? (b.zone === '' || b.zone == null ? null : String(b.zone)) : t.zone;
-    if (zone && !ZONES.includes(zone)) throw bad('zone');
-    const product = b.cleaning_product_id !== undefined ? (b.cleaning_product_id === '' || b.cleaning_product_id == null ? null : Number(b.cleaning_product_id)) : t.cleaning_product_id;
-    if (product && !db.prepare('SELECT 1 FROM cleaning_products WHERE id = ?').get(product)) throw bad('cleaning_product');
-    const fields = { role, station_id: stationId, active: b.active != null ? (b.active ? 1 : 0) : t.active, requires_photo: b.requires_photo != null ? (b.requires_photo ? 1 : 0) : t.requires_photo,
-      weekdays: b.weekdays != null ? String(b.weekdays).replace(/[^1-7]/g, '') || t.weekdays : t.weekdays,
-      limit_min: b.limit_min !== undefined ? (b.limit_min === null || b.limit_min === '' ? null : Number(b.limit_min)) : t.limit_min,
-      limit_max: b.limit_max !== undefined ? (b.limit_max === null || b.limit_max === '' ? null : Number(b.limit_max)) : t.limit_max,
-      limit_source: b.limit_source !== undefined ? String(b.limit_source || '').slice(0, 200) || null : t.limit_source };
-    db.prepare('UPDATE task_templates SET zone=?, cleaning_product_id=?, cleaning_agent=?, interval_days=?, carry_over=?, role=?, station_id=?, active=?, requires_photo=?, weekdays=?, limit_min=?, limit_max=?, limit_source=? WHERE id = ?')
-      .run(zone, product, agent, interval, interval ? 1 : carry, fields.role, fields.station_id, fields.active, fields.requires_photo, fields.weekdays, fields.limit_min, fields.limit_max, fields.limit_source, t.id);
+    const fields = tx(db, () => applyTemplate(t, ctx.body, branchId));
     audit(db, { actor: u.id, branch: branchId, action: 'update', entity: 'template', id: t.id, payload: fields });
     return { ok: true };
   });

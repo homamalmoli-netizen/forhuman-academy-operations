@@ -491,6 +491,8 @@ const T = {
   device_safety: ['Gefährlich – Gerät nicht mehr benutzen (sperrt das Gerät sofort)', 'Dangerous – stop using it (blocks the equipment at once)', 'خطير – لا تستخدم الجهاز (يُحظر فورًا)', 'Tehlikeli – kullanma (cihazı hemen kilitler)'],
   device_blocked_now: ['Gerät ist gesperrt. Nicht benutzen – Leitung ist informiert.', 'Equipment is blocked. Do not use – manager informed.', 'الجهاز محظور. لا تستخدمه – تم إبلاغ المدير.', 'Cihaz kilitlendi. Kullanma – yönetici bilgilendirildi.'],
   device_blocked_hint: ['Gesperrt – nicht benutzen', 'Blocked – do not use', 'محظور – لا تستخدمه', 'Kilitli – kullanma'],
+  btn_guide_task: ['Anleitung', 'Instructions', 'التعليمات', 'Talimat'],
+  btn_training: ['Schulung', 'Training', 'التدريب', 'Eğitim'],
   welcome_name: ['Willkommen', 'Welcome', 'أهلًا', 'Hoş geldin'],
   your_progress: ['Dein Lernfortschritt', 'Your learning progress', 'تقدّمك في التعلم', 'Öğrenme ilerlemen'],
   start_lesson: ['Lektion starten', 'Start lesson', 'ابدأ الدرس', 'Derse başla'],
