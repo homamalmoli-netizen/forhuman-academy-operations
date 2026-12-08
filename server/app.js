@@ -22,6 +22,7 @@ import { registerControls, seedControls, berlinToUtc } from './controls.js';
 import { registerStock } from './stock.js';
 import { registerReadiness, workGate } from './readiness.js';
 import { registerGuides } from './guides.js';
+import { registerMaterials, materialsFor, setTemplateMaterials } from './materials.js';
 import { registerDrivers } from './drivers.js';
 import { registerReports } from './reports.js';
 import { registerWaste } from './waste.js';
@@ -131,6 +132,7 @@ function taskView(db, row, lang, user) {
     completed_by: row.completed_by_name ?? null, completed_at: row.completed_at, measured_value: row.measured_value, note: row.note,
     photos: row.photos ? String(row.photos).split(',').map(Number) : [],
     photo_pair: !!row.photo_pair,
+    materials: row.template_id ? materialsFor(db, row.template_id, lang) : [],
     checklist: ['open', 'rework'].includes(row.status) ? checklistFor(db, row, lang) : null, checklist_done: row.checklist ? j(row.checklist) : null,
     ...(row.category === 'cleaning' || row.zone || row.cleaning_product_id ? cleaningInfo(db, row.branch_id, row.zone, row.cleaning_product_id) : {}),
   };
@@ -767,7 +769,8 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (b.limit_source !== undefined) f.limit_source = txt(b.limit_source, 200) || null;
     const lim = (k) => (f[k] !== undefined ? f[k] : t[k]);
     if ((lim('limit_min') != null || lim('limit_max') != null) && !lim('limit_source')) throw bad('limit_source', 'Grenzwerte nur mit Quelle (HACCP-Plan / Herstellerangabe)');
-    const keys = Object.keys(f);
+    if (b.material_ids !== undefined) f.materials = setTemplateMaterials(db, t.id, b.material_ids, bad);
+    const keys = Object.keys(f).filter((k) => k !== 'materials');
     db.prepare(`UPDATE task_templates SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => f[k]), t.id);
     return f;
   }
@@ -781,7 +784,9 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       .map((m) => ({ id: m.id, label: `${j(m.title).de} · Stufe ${m.level}` }));
     const stations = db.prepare('SELECT id, name FROM stations WHERE branch_id = ? ORDER BY position').all(branchId).map((x) => ({ id: x.id, name: j(x.name).de }));
     const products = db.prepare('SELECT id, name, status FROM cleaning_products ORDER BY name').all();
-    return { template: { ...t, title: j(t.title), hint: j(t.hint) }, sops, modules, stations, products, zones: ZONES };
+    const materials = db.prepare('SELECT id, name, kind, active FROM materials ORDER BY kind, id').all().map((m) => ({ ...m, name: j(m.name).de }));
+    const material_ids = db.prepare('SELECT material_id FROM template_materials WHERE template_id = ?').all(t.id).map((r) => r.material_id);
+    return { template: { ...t, title: j(t.title), hint: j(t.hint), material_ids }, sops, modules, stations, products, materials, zones: ZONES };
   });
   route('POST', '/api/templates', (ctx) => {
     const u = needUser(ctx);
@@ -1201,6 +1206,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerStock({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, SEC_HEADERS });
   registerReadiness({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify });
   registerGuides({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound });
+  registerMaterials({ route, db, needUser, needAdmin, bad, notFound });
   registerCleaningCalendar({ route, db, needUser, needBranch, bad });
   registerQuality({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, mediaInBranch, notify: ctlNotify, needAdmin });
   registerAcademyMedia({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError, audit, branchIdsFor });

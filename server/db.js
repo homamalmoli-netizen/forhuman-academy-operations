@@ -1232,6 +1232,25 @@ const MIGRATIONS = [
    ALTER TABLE sops ADD COLUMN applies_to TEXT;`,
   // 26: Aufgabe ↔ Schulungslektion (Akademie-Stufe) direkt verknüpfen
   `ALTER TABLE task_templates ADD COLUMN train_module_id INTEGER REFERENCES train_modules(id);`,
+  // 27: Material je Aufgabe (Tücher, Bürsten …) und Bezugsquelle der Reinigungsmittel (z. B. METRO)
+  `CREATE TABLE materials (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,                 -- JSON je Sprache, de Pflicht
+    note TEXT NOT NULL DEFAULT '{}',    -- JSON je Sprache, kurzer Hinweis
+    kind TEXT NOT NULL DEFAULT 'other' CHECK (kind IN ('cloth','brush','bucket','sponge','scraper','gloves','bottle','other')),
+    color TEXT,
+    zone TEXT,
+    image_media_id INTEGER REFERENCES media(id),
+    article_no TEXT,
+    supplier TEXT,
+    active INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE template_materials (
+    template_id INTEGER NOT NULL REFERENCES task_templates(id),
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    PRIMARY KEY (template_id, material_id)
+  );
+  ALTER TABLE cleaning_products ADD COLUMN supplier TEXT;`,
 ];
 
 export function openDb(file = ':memory:') {

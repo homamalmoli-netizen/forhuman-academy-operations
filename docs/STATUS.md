@@ -222,3 +222,11 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Übersetzungen (AR) zeigen dieselben Fotos wie Deutsch; Beschriftung je Sprache
 - Sichtbar bei der Anleitung, bei „Anleitung“ zur Aufgabe und in der Pflicht-Checkliste
 - Tests: test/examples.test.js, E2E Screenshots 103/104
+
+## Teil 3 (08.12.2026): Material und METRO-Reinigungsmittel
+- Leitung → Material (Betreiber): Name DE/AR, Art, Farbe, Zone, Bezugsquelle (z. B. METRO), Artikelnummer, Hinweis DE/AR, Produktfoto, aktiv
+- Zuordnung zur Aufgabe unter „Aufgaben-Vorlagen → Bearbeiten“; die Aufgabe zeigt „Material“ mit Foto/Symbol und Farbe
+- Reinigungsmittel: Feld Bezugsquelle, Produktfoto hochladbar
+- Produktfotos (Material und Mittel) erscheinen erst nach Freigabe in der Medienverwaltung
+- Keine Dosierungen beim Material – nur beim freigegebenen Reinigungsmittel
+- Migration 27; Tests: test/materials.test.js, calendar.test angepasst; E2E Screenshots 105/106

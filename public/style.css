@@ -661,3 +661,13 @@ fieldset.days label { font-weight: 600; }
 .ex figcaption { padding: 6px 8px; font-size: .88rem; overflow-wrap: break-word; }
 .ex-good figcaption b { color: #1d7a3a; } .ex-bad figcaption b { color: #c62828; }
 .ex-edit { margin: 0 0 14px; } .ex-col.good b { color: #1d7a3a; } .ex-col.bad b { color: #c62828; }
+
+/* Material zur Aufgabe */
+.mat-box { margin: 10px 0; padding: 10px 12px; border-radius: 14px; background: #f6f3ee; text-align: start; }
+.mat-box h3 { margin: 0 0 6px; display: flex; gap: 6px; align-items: center; font-size: 1rem; }
+.mat-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.mat-list li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; align-items: center; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 6px; }
+.mat-list small { display: block; }
+.mat-img { width: 52px; height: 52px; object-fit: cover; border-radius: 10px; }
+.mat-ico { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 10px; background: #fbe9ea; color: var(--red); }
+.mat-ico .ico { width: 28px; height: 28px; }

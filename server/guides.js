@@ -175,7 +175,7 @@ export function seedGuides(db) {
   });
 }
 
-const FIELDS = ['name', 'manufacturer', 'product_url', 'article_no', 'application', 'dosage', 'contact_time', 'ppe', 'material_notes', 'sds_url', 'sop_code'];
+const FIELDS = ['name', 'manufacturer', 'supplier', 'product_url', 'article_no', 'application', 'dosage', 'contact_time', 'ppe', 'material_notes', 'sds_url', 'sop_code'];
 const REQUIRED_FOR_APPROVAL = ['application', 'dosage', 'contact_time', 'ppe'];
 
 export function registerGuides({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound }) {

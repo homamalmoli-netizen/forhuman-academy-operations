@@ -174,6 +174,15 @@ function cleaningBox(n) {
   return `<section class="clean-box">${zone}${prod}</section>`;
 }
 
+// Material zur Aufgabe (vom Betreiber zugeordnet); Foto nur, wenn freigegeben
+const MAT_ICON = { cloth: 'clean', brush: 'clean', bucket: 'box', sponge: 'clean', scraper: 'build', gloves: 'hands', bottle: 'spray', other: 'box' };
+function materialBox(n) {
+  if (!n.materials?.length) return '';
+  return `<section class="mat-box"><h3>${icon('box')} ${esc(tr('materials'))}</h3><ul class="mat-list">${n.materials.map((m) => `<li>
+    ${m.image_media_id ? `<img src="/api/media/${m.image_media_id}" alt="" class="mat-img">` : `<span class="mat-ico">${icon(MAT_ICON[m.kind] || 'box')}</span>`}
+    <span><b>${m.color ? `<span class="zone-dot c-${m.color}"></span>` : ''}${esc(m.name)}</b>${m.note ? `<small>${esc(m.note)}</small>` : ''}${m.supplier || m.article_no ? `<small>${esc([m.supplier, m.article_no].filter(Boolean).join(' · '))}</small>` : ''}</span></li>`).join('')}</ul></section>`;
+}
+
 function taskCard(n) {
   const sayText = `${n.title}. ${n.hint || ''}`;
   return `<article class="task-card ${n.status === 'rework' ? 'rework' : ''}" data-task="${n.id}">
@@ -185,6 +194,7 @@ function taskCard(n) {
         <h1 class="task-title">${esc(n.title)}</h1>
         ${n.hint ? `<p class="task-hint">${esc(n.hint)}</p>` : ''}
         ${cleaningBox(n)}
+        ${materialBox(n)}
         ${checklistBox(n)}
         ${n.measure_unit ? `<label class="value-input">${esc(tr('enter_value'))}<span><input id="value" inputmode="decimal" type="number" step="0.1" aria-label="${esc(tr('enter_value'))}"> ${esc(n.measure_unit)}</span></label>` : ''}
         ${n.photo_pair ? `${photoField('before', tr('photo_before'))}${photoField('evidence', tr('photo_after'))}` : n.requires_photo ? photoField('evidence', tr('photo_required')) : ''}
@@ -1335,7 +1345,7 @@ function manageNav(active) {
   const items = [['ops', 'dash', 'Betreiber-Übersicht'], ['dayreport', 'report', 'Tagesbericht'], ['dashboard', 'dash', 'Übersicht'], ['positions', 'store', 'Positionsplan'], ['observe', 'eye', 'Stationscheck'], ['stations', 'star', 'Stationen & Stufen'],
     ['staff', 'lock', 'Mitarbeiter & Zugänge'], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Störungen'], ['haccp', 'thermo', 'HACCP & Sperren'], ['inspect', 'shield', 'Inspektion'], ['pestctl', 'bug', 'Schädlingskontrolle'], ['devices', 'settings', 'Wartung & Geräte'], ['waste', 'trash', 'Warenverlust'], ['prices', 'box', 'Einkaufspreise'], ['retrain', 'school', 'Nachschulung'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
     ['readiness', 'shield', 'Einarbeitung & Hygiene'], ['chem', 'spray', 'Reinigungsmittel'], ['controls', 'box', 'Kontrolllisten'], ['reorder', 'box', 'Nachbestellliste'], ['academy', 'school', 'Schulungsbereiche'], ['drivers', 'car', 'Fahrer & Fahrzeuge'], ['training', 'school', 'Schulung & Freigaben'], ['stock', 'box', 'Bestand & Codes'], ['oil', 'oil', 'Öl-Grenzwerte'], ['audit', 'history', 'Protokoll']];
-  if (S.me.is_admin) items.push(['standards', 'star', 'Sollvorgaben Produkte'], ['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['media', 'camera', 'Medien (Fotos & Videos)'], ['missing', 'warn', 'Fehlende Unterlagen'], ['users', 'user', 'Benutzer & Filialen']);
+  if (S.me.is_admin) items.push(['standards', 'star', 'Sollvorgaben Produkte'], ['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['media', 'camera', 'Medien (Fotos & Videos)'], ['materials', 'clean', 'Material'], ['missing', 'warn', 'Fehlende Unterlagen'], ['users', 'user', 'Benutzer & Filialen']);
   const allowed = { dashboard: true, staffing: isShiftLead(), week: isShiftLead(), daily: isShiftLead(), onboarding: isTrainer(), positions: isShiftLead(), observe: isTrainer(), stations: isShiftLead() || isTrainer(), training: isTrainer() || isManager() };
   const visible = items.filter(([k]) => isManager() || allowed[k]);
   return `<nav class="subnav">${visible.map(([k, ic, l]) => `<a href="#/manage/${k}" class="${active === k ? 'on' : ''}">${icon(ic)} ${l}</a>`).join('')}</nav>`;
@@ -1344,7 +1354,7 @@ function manageNav(active) {
 async function viewManage(sub = 'dashboard', arg) {
   const __seq = renderSeq;
   try {
-    const fn = { haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, tpl: mTpl, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers }[sub] || mDashboard;
+    const fn = { haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, tpl: mTpl, materials: mMaterials, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers }[sub] || mDashboard;
     const html = await fn(arg);
     render(__seq, `${manageNav(sub)}<div class="manage">${html}</div>`);
   } catch (e) { render(__seq, `${manageNav(sub)}${errorBox(e)}`); }
@@ -1445,9 +1455,10 @@ async function mChem() {
   return `<h1>${icon('spray')} Reinigungsmittel</h1>
     <p class="note">Dosierung, Einwirkzeit, Schutzausrüstung und Anwendung nur aus Etikett bzw. Sicherheitsdatenblatt übernehmen – nichts schätzen. Mitarbeiter sehen nur freigegebene Einträge. Jede Änderung setzt den Eintrag auf Entwurf zurück. Anleitungen je Bereich: unter „Anleitungen“ als Entwürfe (Fotos/Videos/Werte ergänzen, dann freigeben).</p>
     ${list.map((p) => `<details class="card"><summary><b>${esc(p.name)}</b> · <span class="badge ${p.status === 'approved' ? 'ok' : 'warn'}">${p.status === 'approved' ? 'freigegeben' : 'Entwurf'}</span></summary>
-      <form data-submit="chem-edit" data-id="${p.id}" class="form">${f(p, 'name', 'Name')}${f(p, 'manufacturer', 'Hersteller')}${f(p, 'product_url', 'Produktlink (https)')}${f(p, 'article_no', 'Artikelnummer (verifiziert)')}
+      <form data-submit="chem-edit" data-id="${p.id}" class="form">${f(p, 'name', 'Name')}${f(p, 'manufacturer', 'Hersteller')}${f(p, 'supplier', 'Bezugsquelle (z. B. METRO)')}${f(p, 'product_url', 'Produktlink (https)')}${f(p, 'article_no', 'Artikelnummer (verifiziert)')}
         ${f(p, 'application', 'Anwendung', true)}${f(p, 'dosage', 'Dosierung')}${f(p, 'contact_time', 'Einwirkzeit')}${f(p, 'ppe', 'Schutzausrüstung')}${f(p, 'material_notes', 'Materialverträglichkeit / Hinweise', true)}
         ${f(p, 'sds_url', 'Sicherheitsdatenblatt (https)')}${f(p, 'sop_code', 'Zugehörige Anleitung (Code)')}
+        <div class="sop-photo">${p.image_media_id ? `<img class="thumb" src="/api/media/${p.image_media_id}" alt="">` : ''}${photoField('sopchem-' + p.id, 'Produktfoto (ohne Personen)')}</div>
         <div class="row"><button class="primary">Speichern</button>${p.status !== 'approved' ? `<button type="button" class="secondary" data-action="chem-approve" data-id="${p.id}">Freigeben</button>` : ''}</div></form></details>`).join('')}
     <form data-submit="chem-new" class="form card inline"><input name="name" placeholder="Neues Reinigungsmittel" required aria-label="Name"><input name="manufacturer" placeholder="Hersteller" aria-label="Hersteller"><button class="primary">Hinzufügen</button></form>`;
 }
@@ -2004,7 +2015,9 @@ async function mTpl(id) {
       <section class="card form"><h2>${icon('spray')} Reinigung</h2><div class="grid2">
         <label>Farbzone der Utensilien<select name="zone">${opt('', '–', t.zone)}${d.zones.map((z) => opt(z, ZONE_DE[z] || z, t.zone)).join('')}</select></label>
         <label>Reinigungsmittel<select name="cleaning_product_id">${opt('', '–', t.cleaning_product_id)}${d.products.map((p) => opt(p.id, p.name + (p.status === 'approved' ? '' : ' (Entwurf)'), t.cleaning_product_id)).join('')}</select></label></div>
-        <p class="note">Dosierung, Einwirkzeit und Schutzausrüstung kommen nur aus dem freigegebenen Mittel – nicht aus der Aufgabe.</p></section>
+        <p class="note">Dosierung, Einwirkzeit und Schutzausrüstung kommen nur aus dem freigegebenen Mittel – nicht aus der Aufgabe.</p>
+        <fieldset class="days"><legend>Material</legend>${d.materials.length ? d.materials.map((m) => `<label class="check"><input type="checkbox" name="mat${m.id}" ${t.material_ids.includes(m.id) ? 'checked' : ''}> ${esc(m.name)}${m.active ? '' : ' (aus)'}</label>`).join('') : '<span class="note">Noch kein Material angelegt</span>'}</fieldset>
+        ${S.me.is_admin ? `<a class="small" href="#/manage/materials">${icon('edit')} Material pflegen</a>` : ''}</section>
       <section class="card form"><h2>${icon('camera')} Nachweis</h2><div class="grid2">
         <label class="check"><input type="checkbox" name="requires_photo" ${t.requires_photo ? 'checked' : ''}> Foto Pflicht</label>
         <label class="check"><input type="checkbox" name="active" ${t.active ? 'checked' : ''}> Aktiv</label>
@@ -2015,6 +2028,32 @@ async function mTpl(id) {
         <p class="note">Grenzwerte nur mit Quelle. Die App erfindet keine Werte.</p></section>
       <button class="primary block">${icon('check')} Speichern</button>
     </form>`;
+}
+
+const MAT_DE = { cloth: 'Tuch', brush: 'Bürste', bucket: 'Eimer', sponge: 'Schwamm', scraper: 'Schaber', gloves: 'Handschuhe', bottle: 'Sprühflasche', other: 'Sonstiges' };
+const COL_DE = { red: 'Rot', green: 'Grün', blue: 'Blau', yellow: 'Gelb', white: 'Weiß', black: 'Schwarz', purple: 'Lila', orange: 'Orange', grey: 'Grau', brown: 'Braun' };
+async function mMaterials() {
+  if (!S.me.is_admin) return '<p class="note">Material pflegt der Betreiber.</p>';
+  const list = await get('/api/materials');
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur ?? '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
+  const form = (m = { name: {}, note: {}, active: 1 }, key = 'new') => `<form data-submit="material-save" data-id="${m.id || ''}" class="form"><div class="grid2">
+      <label>Name Deutsch<input name="name_de" required maxlength="80" value="${esc(m.name.de || '')}"></label>
+      <label lang="ar" dir="rtl">الاسم بالعربية<input name="name_ar" maxlength="80" value="${esc(m.name.ar || '')}"></label>
+      <label>Art<select name="kind">${Object.entries(MAT_DE).map(([k, v]) => opt(k, v, m.kind)).join('')}</select></label>
+      <label>Farbe<select name="color">${opt('', '–', m.color)}${Object.entries(COL_DE).map(([k, v]) => opt(k, v, m.color)).join('')}</select></label>
+      <label>Zone<select name="zone">${opt('', '–', m.zone)}${Object.entries(ZONE_DE).map(([k, v]) => opt(k, v, m.zone)).join('')}</select></label>
+      <label>Bezugsquelle (z. B. METRO)<input name="supplier" maxlength="60" value="${esc(m.supplier || '')}"></label>
+      <label>Artikelnummer (verifiziert)<input name="article_no" maxlength="40" value="${esc(m.article_no || '')}"></label>
+      <label class="check"><input type="checkbox" name="active" ${m.active ? 'checked' : ''}> Aktiv</label>
+      <label>Hinweis Deutsch<input name="note_de" maxlength="200" value="${esc(m.note.de || '')}"></label>
+      <label lang="ar" dir="rtl">ملاحظة بالعربية<input name="note_ar" maxlength="200" value="${esc(m.note.ar || '')}"></label></div>
+      <div class="sop-photo">${m.image_media_id ? `<img class="thumb" src="/api/media/${m.image_media_id}" alt=""> <span class="badge ${m.image_approved ? 'ok' : 'warn'}">${m.image_approved ? 'Foto freigegeben' : 'Foto noch nicht freigegeben'}</span><label class="check"><input type="checkbox" name="noimage"> Foto entfernen</label>` : ''}
+        ${photoField('sopmat-' + key, 'Produktfoto (ohne Personen)')}</div>
+      <button class="primary">${icon('check')} Speichern</button></form>`;
+  return `<h1>${icon('clean')} Material</h1>
+    <p class="note">Material (Tücher, Bürsten, Eimer …) einmal anlegen und unter „Aufgaben-Vorlagen → Bearbeiten“ zuordnen. Produktfotos erscheinen bei der Aufgabe erst nach Freigabe in der Medienverwaltung. Keine Dosierungen hier – die stehen nur beim freigegebenen Reinigungsmittel.</p>
+    ${list.map((m) => `<details class="card"><summary>${icon(MAT_ICON[m.kind] || 'box')} <b>${esc(m.name.de)}</b> · ${esc(MAT_DE[m.kind])}${m.color ? ` · ${esc(COL_DE[m.color])}` : ''} · <small>${m.used} Aufgabe(n)</small>${m.active ? '' : ' <span class="badge">aus</span>'}</summary>${form(m, m.id)}</details>`).join('') || '<p class="note">Noch kein Material angelegt.</p>'}
+    <section class="card"><h2>${icon('add')} Neues Material</h2>${form()}</section>`;
 }
 
 async function mTraining() {
@@ -2426,7 +2465,7 @@ document.addEventListener('submit', async (ev) => {
       case 'revoke': await post(`/api/readiness/${form.dataset.user}/revoke`, { branch: S.branch, note: fd.note }); S.flash = { type: 'ok', text: 'Freigabe entzogen.' }; break;
       case 'readiness-settings': await api('PUT', '/api/readiness/settings', { branch: S.branch, gate_release: !!fd.gate_release, gate_hygiene: !!fd.gate_hygiene, retention_days: fd.retention_days }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'hygiene-review': await post(`/api/hygiene/${form.dataset.id}/review`, { decision: submitter?.value }); S.flash = { type: 'ok', text: tr('saved') }; break;
-      case 'chem-edit': await api('PUT', `/api/cleaning-products/${form.dataset.id}`, fd); S.flash = { type: 'ok', text: 'Gespeichert – Eintrag ist wieder Entwurf, bitte freigeben.' }; break;
+      case 'chem-edit': await api('PUT', `/api/cleaning-products/${form.dataset.id}`, { ...fd, ...(S.photos['sopchem-' + form.dataset.id]?.id ? { image_media_id: S.photos['sopchem-' + form.dataset.id].id } : {}) }); delete S.photos['sopchem-' + form.dataset.id]; S.flash = { type: 'ok', text: 'Gespeichert – Eintrag ist wieder Entwurf, bitte freigeben.' }; break;
       case 'chem-new': await post('/api/cleaning-products', { name: fd.name, manufacturer: fd.manufacturer }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'receive': {
         const r = await post(`/api/stock/orders/${form.dataset.id}/receive`, { qty: fd.qty, stock_after: fd.stock_after });
@@ -2521,8 +2560,16 @@ document.addEventListener('submit', async (ev) => {
         const wd = [1, 2, 3, 4, 5, 6, 7].filter((i) => fd['wd' + i]).join('');
         await api('PATCH', `/api/templates/${form.dataset.id}`, { title_de: fd.title_de, title_ar: fd.title_ar, hint_de: fd.hint_de, hint_ar: fd.hint_ar, shift: fd.shift, frequency: fd.frequency,
           month_day: fd.month_day, interval_days: fd.interval_days, weekdays: wd, station_id: fd.station_id || null, role: fd.role, category: fd.category, icon: fd.icon,
-          sop_id: fd.sop_id || null, train_module_id: fd.train_module_id || null, zone: fd.zone, cleaning_product_id: fd.cleaning_product_id, requires_photo: !!fd.requires_photo, active: !!fd.active,
+          sop_id: fd.sop_id || null, train_module_id: fd.train_module_id || null, material_ids: Object.keys(fd).filter((k) => /^mat\d+$/.test(k)).map((k) => Number(k.slice(3))), zone: fd.zone, cleaning_product_id: fd.cleaning_product_id, requires_photo: !!fd.requires_photo, active: !!fd.active,
           measure_unit: fd.measure_unit, limit_source: fd.limit_source, limit_min: fd.limit_min, limit_max: fd.limit_max });
+        S.flash = { type: 'ok', text: tr('saved') }; break;
+      }
+      case 'material-save': {
+        const key = form.dataset.id || 'new';
+        const body = { name_de: fd.name_de, name_ar: fd.name_ar, kind: fd.kind, color: fd.color, zone: fd.zone, supplier: fd.supplier, article_no: fd.article_no, note_de: fd.note_de, note_ar: fd.note_ar, active: !!fd.active };
+        if (S.photos['sopmat-' + key]?.id) body.image_media_id = S.photos['sopmat-' + key].id; else if (fd.noimage) body.image_media_id = null;
+        if (form.dataset.id) await api('PUT', `/api/materials/${form.dataset.id}`, body); else await post('/api/materials', body);
+        delete S.photos['sopmat-' + key];
         S.flash = { type: 'ok', text: tr('saved') }; break;
       }
       case 'tpl-new': { const r = await post('/api/templates', { branch: S.branch, shift: fd.shift, title_de: fd.title_de, hint_de: fd.hint_de, requires_photo: !!fd.requires_photo, station_id: fd.station_id || null, category: fd.category, interval_days: fd.interval_days }); S.flash = { type: 'ok', text: tr('saved') }; location.hash = `#/manage/tpl/${r.id}`; break; }

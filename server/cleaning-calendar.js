@@ -16,7 +16,8 @@ export function productView(db, id) {
   if (!id) return null;
   const p = db.prepare('SELECT * FROM cleaning_products WHERE id = ?').get(id);
   if (!p) return null;
-  const base = { id: p.id, name: p.name, manufacturer: p.manufacturer, approved: p.status === 'approved', image_media_id: p.image_media_id ?? null };
+  const base = { id: p.id, name: p.name, manufacturer: p.manufacturer, approved: p.status === 'approved', supplier: p.supplier ?? null, article_no: p.article_no ?? null,
+    image_media_id: p.image_media_id && db.prepare('SELECT lib_status FROM media WHERE id = ?').get(p.image_media_id)?.lib_status === 'approved' ? p.image_media_id : null };
   return base.approved ? { ...base, application: p.application, dosage: p.dosage, contact_time: p.contact_time, ppe: p.ppe, sds_url: p.sds_url } : base;
 }
 
