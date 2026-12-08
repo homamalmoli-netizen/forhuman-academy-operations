@@ -238,3 +238,13 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Kumulative Abschlussprüfung (#/final): erst bei 100 % der Pflichtbereiche; 2 Fragen je Bereich (mit Sicherheitsfrage, falls vorhanden), gemischt; 80 % und alle Sicherheitsfragen richtig → Gesamtzertifikat (FH-G-…)
 - Demo: Inhalte vom Demo-Betreiber freigegeben, Stationsprüfung aus (im Echtbetrieb: Entwurf bzw. an)
 - Migration 28; Tests: test/final-exam.test.js; E2E Screenshots 52 (Lernpflicht), 107, 108
+
+## Inventur → Bestellliste → METRO (08.12.2026)
+- Leitung → Kontrolllisten: Artikelliste je Liste als CSV hochladen (Artikel; Einheit; Minimum; Ziel; Lieferant; Artikelnummer; EAN; Gebinde; Lagerort; Reichweite Tage). Vorhandene Artikel werden per Artikelnummer/Name aktualisiert, leere Zellen ändern nichts, fehlerhafte Datei wird ganz abgelehnt. Keine Preise.
+- Nach jeder Inventur (Kontrollliste) entsteht automatisch die Bestellliste: unter Minimum, Bestand 0, oder Reichweite kürzer als gewünscht
+- Leitung → Lagerbestand & Reichweite: Ist, Min/Ziel, Verbrauch pro Tag und „reicht noch X Tage“ (Schätzung aus mindestens zwei Zählungen + Lieferungen; sonst „–“)
+- Einstellung „Bestellung soll reichen für X Tage“ je Filiale (und je Artikel); Vorschlag = größerer Wert aus Zielbestand und Reichweite, abzüglich Ist und bereits bestellt
+- Bestellliste je Lieferant: Mengen anpassen, Text per E-Mail / Teilen (WhatsApp) / Kopieren / Drucken / CSV weiterleiten, danach „Alle als bestellt erfassen“ (Wareneingang sieht die Bestellung)
+- Lieferant-Kontakt (E-Mail, Telefon, Kundennummer, Schlusssatz) nur in der App-Datenbank, nicht im Code
+- Die App bestellt nie selbst
+- Migration 29; Tests: test/purchasing.test.js; E2E Screenshots 109/110

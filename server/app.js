@@ -23,6 +23,7 @@ import { registerStock } from './stock.js';
 import { registerReadiness, workGate } from './readiness.js';
 import { registerGuides } from './guides.js';
 import { registerMaterials, materialsFor, setTemplateMaterials } from './materials.js';
+import { registerPurchasing } from './purchasing.js';
 import { registerDrivers } from './drivers.js';
 import { registerReports } from './reports.js';
 import { registerWaste } from './waste.js';
@@ -1204,6 +1205,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerTraining({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound });
   const { notify: ctlNotify } = registerControls({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch });
   registerStock({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, SEC_HEADERS });
+  registerPurchasing({ route, db, needUser, needBranch, bad, notFound, HttpError });
   registerReadiness({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify });
   registerGuides({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound });
   registerMaterials({ route, db, needUser, needAdmin, bad, notFound });

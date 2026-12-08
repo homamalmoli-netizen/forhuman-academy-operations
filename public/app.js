@@ -1382,7 +1382,7 @@ async function viewOil() {
 function manageNav(active) {
   const items = [['ops', 'dash', 'Betreiber-Übersicht'], ['dayreport', 'report', 'Tagesbericht'], ['dashboard', 'dash', 'Übersicht'], ['positions', 'store', 'Positionsplan'], ['observe', 'eye', 'Stationscheck'], ['stations', 'star', 'Stationen & Stufen'],
     ['staff', 'lock', 'Mitarbeiter & Zugänge'], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Störungen'], ['haccp', 'thermo', 'HACCP & Sperren'], ['inspect', 'shield', 'Inspektion'], ['pestctl', 'bug', 'Schädlingskontrolle'], ['devices', 'settings', 'Wartung & Geräte'], ['waste', 'trash', 'Warenverlust'], ['prices', 'box', 'Einkaufspreise'], ['retrain', 'school', 'Nachschulung'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
-    ['readiness', 'shield', 'Einarbeitung & Hygiene'], ['chem', 'spray', 'Reinigungsmittel'], ['controls', 'box', 'Kontrolllisten'], ['reorder', 'box', 'Nachbestellliste'], ['academy', 'school', 'Schulungsbereiche'], ['drivers', 'car', 'Fahrer & Fahrzeuge'], ['training', 'school', 'Schulung & Freigaben'], ['stock', 'box', 'Bestand & Codes'], ['oil', 'oil', 'Öl-Grenzwerte'], ['audit', 'history', 'Protokoll']];
+    ['readiness', 'shield', 'Einarbeitung & Hygiene'], ['chem', 'spray', 'Reinigungsmittel'], ['controls', 'box', 'Kontrolllisten'], ['reorder', 'box', 'Nachbestellliste'], ['lager', 'report', 'Lagerbestand & Reichweite'], ['academy', 'school', 'Schulungsbereiche'], ['drivers', 'car', 'Fahrer & Fahrzeuge'], ['training', 'school', 'Schulung & Freigaben'], ['stock', 'box', 'Bestand & Codes'], ['oil', 'oil', 'Öl-Grenzwerte'], ['audit', 'history', 'Protokoll']];
   if (S.me.is_admin) items.push(['standards', 'star', 'Sollvorgaben Produkte'], ['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['media', 'camera', 'Medien (Fotos & Videos)'], ['materials', 'clean', 'Material'], ['missing', 'warn', 'Fehlende Unterlagen'], ['users', 'user', 'Benutzer & Filialen']);
   const allowed = { dashboard: true, staffing: isShiftLead(), week: isShiftLead(), daily: isShiftLead(), onboarding: isTrainer(), positions: isShiftLead(), observe: isTrainer(), stations: isShiftLead() || isTrainer(), training: isTrainer() || isManager() };
   const visible = items.filter(([k]) => isManager() || allowed[k]);
@@ -1392,7 +1392,7 @@ function manageNav(active) {
 async function viewManage(sub = 'dashboard', arg) {
   const __seq = renderSeq;
   try {
-    const fn = { haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, tpl: mTpl, materials: mMaterials, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers }[sub] || mDashboard;
+    const fn = { haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, lager: mLager, order: mOrder, tpl: mTpl, materials: mMaterials, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers }[sub] || mDashboard;
     const html = await fn(arg);
     render(__seq, `${manageNav(sub)}<div class="manage">${html}</div>`);
   } catch (e) { render(__seq, `${manageNav(sub)}${errorBox(e)}`); }
@@ -1472,6 +1472,10 @@ async function mControls() {
         <label>Fällig um (HH:MM, mehrere mit Komma)<input name="due_times" value="${esc(l.due_times)}" required></label></div>
         <label class="check"><input type="checkbox" name="photo_required" ${l.photo_required ? 'checked' : ''}> Foto Pflicht</label><label class="check"><input type="checkbox" name="active" ${l.active ? 'checked' : ''}> aktiv</label>
         <button class="primary">Liste speichern</button></form>
+      <form data-submit="ctl-import" data-id="${l.id}" class="form card import-card"><h3>${icon('up')} Artikelliste hochladen (CSV)</h3>
+        <p class="note">Spalten (Kopfzeile, Trennzeichen ; ): Artikel; Einheit; Minimum; Ziel; Lieferant; Artikelnummer; EAN; Gebinde; Lagerort; Reichweite Tage. Pflicht: Artikel und Einheit. Vorhandene Artikel (gleiche Artikelnummer oder gleicher Name) werden aktualisiert, leere Zellen ändern nichts. Keine Preise.</p>
+        <label>Datei<input type="file" name="file" accept=".csv,text/csv"></label><label>oder Text einfügen<textarea name="csv" rows="3" placeholder="Artikel;Einheit;Minimum;Ziel;Lieferant;Artikelnummer"></textarea></label>
+        <button class="secondary">Importieren</button></form>
       <table class="tbl"><thead><tr><th>Artikel</th><th>Einheit</th><th>Mindestwert</th><th></th></tr></thead><tbody>
       ${l.items.map((i) => `<tr><td>${i.image_media_id ? `<img class="thumb" src="/api/media/${i.image_media_id}" alt="">` : ''}${esc(i.name)}${i.critical ? ' <span class="badge warn">zeitkritisch</span>' : ''}${i.supplier ? ` <small>${esc(i.supplier)}</small>` : ''}</td>
         <td colspan="3"><details><summary>${esc(i.unit)} · min. ${i.min_qty ?? 'offen'}${i.urgent_below != null ? ` · dringend unter ${i.urgent_below}` : ''}</summary>
@@ -1479,7 +1483,9 @@ async function mControls() {
         <label>Mindestwert (leer = offen)<input name="min_qty" type="number" step="0.01" min="0" value="${i.min_qty ?? ''}"></label>
         <label>Dringend unter<input name="urgent_below" type="number" step="0.01" min="0" value="${i.urgent_below ?? ''}"></label><label>Zielbestand<input name="target_qty" type="number" step="0.01" min="0" value="${i.target_qty ?? ''}"></label>
         <label>Lieferant<input name="supplier" value="${esc(i.supplier || '')}" placeholder="z. B. METRO"></label><label>Artikelnummer (nur verifiziert)<input name="article_no" value="${esc(i.article_no || '')}"></label>
-        <label>Gebinde laut Etikett<input name="pack_info" value="${esc(i.pack_info || '')}"></label></div>
+        <label>Gebinde laut Etikett<input name="pack_info" value="${esc(i.pack_info || '')}"></label>
+        <label>EAN (Barcode)<input name="ean" inputmode="numeric" value="${esc(i.ean || '')}"></label>
+        <label>Bestellung soll reichen für (Tage, leer = Filialwert)<input name="cover_days" type="number" min="1" max="60" value="${i.cover_days ?? ''}"></label></div>
         <label class="check"><input type="checkbox" name="critical" ${i.critical ? 'checked' : ''}> zeitkritisch</label>
         <p class="note">Produktbild: oben „Produktbild aufnehmen“, dann hier speichern.</p><button class="small primary">speichern</button></form></details></td></tr>`).join('')}</tbody></table>
       <form data-submit="ctl-item-new" data-id="${l.id}" class="inline"><input name="name" placeholder="Neuer Artikel" required aria-label="Neuer Artikel"><input name="unit" placeholder="Einheit" aria-label="Einheit" size="8"><input name="min_qty" type="number" step="0.01" min="0" placeholder="min." aria-label="Mindestwert" size="6"><button class="small primary">hinzufügen</button></form>
@@ -1524,20 +1530,71 @@ async function mReadiness() {
 
 async function mReorder() {
   const d = await get(`/api/stock/reorder?branch=${S.branch}`);
-  const lvl = { zero: ['0 – kritisch', 'change'], urgent: ['dringend', 'change'], below: ['unter Minimum', 'warn'] };
+  const lvl = { zero: ['0 – kritisch', 'change'], urgent: ['dringend', 'change'], below: ['unter Minimum', 'warn'], cover: ['reicht nicht lange genug', 'warn'] };
   const sup = Object.keys(d.groups).sort((a, b) => (a === 'METRO' ? -1 : b === 'METRO' ? 1 : a.localeCompare(b)));
   return `<h1>${icon('box')} Nachbestellliste</h1>
+    <section class="card order-sup-grid">${sup.length ? sup.map((g) => `<a class="tile" href="#/manage/order/${encodeURIComponent(g)}"><span class="tile-ico">${icon('clip')}</span><span class="tile-txt"><b>Bestellliste ${esc(g)}</b><small>${d.groups[g].filter((r) => r.suggest == null || r.suggest > 0).length} Positionen · weiterleiten per E-Mail oder WhatsApp</small></span><span class="tile-go">${icon('chev', 'rtl-flip')}</span></a>`).join('') : '<p class="note">Nach der nächsten Inventur erscheinen hier die Bestelllisten je Lieferant.</p>'}</section>
     <p class="note">Vorschlag aus der letzten Kontrolle bzw. Bestandsbestätigung: Zielbestand (sonst Minimum) minus Ist minus bereits bestellt. Es wird <b>nichts automatisch bestellt</b>; keine Preise. Eine Bestellung schließt keinen Alarm – erst ein bestätigter Bestand.</p>
     <a class="secondary" href="/api/stock/reorder?branch=${S.branch}&format=csv">${icon('box')} Einkaufsliste als CSV</a>
     ${sup.map((g) => `<h2>${esc(g)}</h2>${d.groups[g].map((r) => `<form data-submit="order" data-item="${r.item_id}" class="card form">
       <div class="ctl-name">${r.image_media_id ? `<img class="thumb" src="/api/media/${r.image_media_id}" alt="">` : ''}<b>${esc(r.name)}</b> <span class="badge ${lvl[r.level][1]}">${lvl[r.level][0]}</span>${r.critical ? ' <span class="badge warn">zeitkritisch</span>' : ''}
-        <small>${esc(r.list)} · Ist ${r.qty} ${esc(r.unit)} · min. ${r.min_qty ?? 'offen'}${r.target_qty != null ? ` · Ziel ${r.target_qty}` : ''}${r.outstanding ? ` · bereits bestellt ${r.outstanding}` : ''}${r.pack_info ? ' · ' + esc(r.pack_info) : ''}${r.article_no ? ' · Art. ' + esc(r.article_no) : ''}</small></div>
+        <small>${esc(r.list)} · Ist ${r.qty} ${esc(r.unit)}${r.days_left != null ? ` · reicht ca. ${String(r.days_left).replace('.', ',')} Tage` : ''} · min. ${r.min_qty ?? 'offen'}${r.target_qty != null ? ` · Ziel ${r.target_qty}` : ''}${r.outstanding ? ` · bereits bestellt ${r.outstanding}` : ''}${r.pack_info ? ' · ' + esc(r.pack_info) : ''}${r.article_no ? ' · Art. ' + esc(r.article_no) : ''}</small></div>
       <div class="grid2"><label>Bestellmenge (${esc(r.unit)})<input name="qty" type="number" step="0.01" min="0.01" value="${r.suggest || ''}" required></label>
         <label>Lieferant<input name="supplier" value="${esc(r.supplier || '')}"></label><label>Erwartet am<input name="expected_on" type="date"></label></div>
       <button class="small primary">Als bestellt erfassen</button></form>`).join('')}`).join('') || '<p class="note">Nichts nachzubestellen.</p>'}
     <h2>Offene Bestellungen</h2><table class="tbl"><thead><tr><th>Artikel</th><th>Menge</th><th>Lieferant</th><th>Status</th><th></th></tr></thead><tbody>
     ${d.orders.map((o) => `<tr><td>${esc(o.name)}</td><td>${o.qty_received}/${o.qty_ordered} ${esc(o.unit)}</td><td>${esc(o.supplier || '–')}${o.expected_on ? '<br><small>' + esc(o.expected_on) + '</small>' : ''}</td>
       <td>${o.status === 'partial' ? 'Teillieferung' : 'bestellt'}<br><small>${esc(o.ordered_name)} · ${esc(o.ordered_on)}</small></td><td><button class="small" data-action="order-cancel" data-id="${o.id}">stornieren</button></td></tr>`).join('') || '<tr><td colspan="5">Keine.</td></tr>'}</tbody></table>`;
+}
+
+// Bestellliste je Lieferant: Text zum Weiterleiten (E-Mail, WhatsApp/Teilen, Kopieren, Drucken), danach als bestellt erfassen
+async function mOrder(arg) {
+  const supplier = decodeURIComponent(arg || '');
+  const d = await get(`/api/stock/orderlist?${qs({ branch: S.branch, supplier })}`);
+  const sup = d.supplier;
+  S.orderText = d.text; S.orderSubject = d.subject; S.orderEmail = sup.email || '';
+  return `<a class="back-link" href="#/manage/reorder">${icon('back')} Nachbestellliste</a>
+    <h1>${icon('clip')} Bestellliste ${esc(supplier)}</h1>
+    <p class="note">Die App bestellt nicht selbst. Liste prüfen, Mengen anpassen und weiterleiten – danach „Als bestellt erfassen“, damit der Wareneingang die Lieferung zuordnen kann. Keine Preise.</p>
+    ${d.lines.length ? `<form data-submit="order-bulk" data-supplier="${esc(supplier)}" class="card form">
+      <table class="tbl"><thead><tr><th>Artikel</th><th>Ist</th><th>Menge</th></tr></thead><tbody>
+      ${d.lines.map((r) => `<tr><td><b>${esc(r.name)}</b><br><small>${r.article_no ? 'Art.-Nr. ' + esc(r.article_no) : 'Art.-Nr. offen'}${r.pack_info ? ' · ' + esc(r.pack_info) : ''}</small></td>
+        <td>${r.qty} ${esc(r.unit)}${r.days_left != null ? `<br><small>reicht ca. ${String(r.days_left).replace('.', ',')} T.</small>` : ''}</td>
+        <td><input name="q${r.item_id}" type="number" step="0.01" min="0" value="${r.suggest ?? ''}" placeholder="${r.suggest == null ? 'Menge?' : ''}" aria-label="Menge ${esc(r.name)}" class="qty-in"> <small>${esc(r.unit)}</small></td></tr>`).join('')}</tbody></table>
+      <label>Erwartet am<input name="expected_on" type="date"></label>
+      <button class="primary block">${icon('check')} Alle als bestellt erfassen</button></form>
+      <section class="card"><h2>${icon('book')} Text zum Weiterleiten</h2><pre class="order-text" id="order-text">${esc(d.text)}</pre>
+        <div class="tool-row">
+          <button class="tool-btn" data-action="order-mail">${icon('cloud')}<span>E-Mail${sup.email ? '' : ' (Adresse fehlt)'}</span></button>
+          <button class="tool-btn" data-action="order-share">${icon('link')}<span>Teilen / WhatsApp</span></button>
+          <button class="tool-btn" data-action="order-copy">${icon('list')}<span>Kopieren</span></button>
+          <button class="tool-btn" data-action="print">${icon('report')}<span>Drucken</span></button>
+          <a class="tool-btn" href="/api/stock/reorder?branch=${S.branch}&format=csv">${icon('box')}<span>CSV</span></a></div></section>`
+      : '<p class="note">Für diesen Lieferanten ist gerade nichts nachzubestellen.</p>'}
+    <form data-submit="supplier-save" class="card form"><h2>${icon('store')} Kontakt ${esc(supplier)}</h2><input type="hidden" name="name" value="${esc(supplier)}">
+      <div class="grid2"><label>E-Mail für Bestellungen<input name="email" type="email" value="${esc(sup.email || '')}"></label>
+        <label>Telefon<input name="phone" value="${esc(sup.phone || '')}"></label>
+        <label>Kundennummer<input name="customer_no" value="${esc(sup.customer_no || '')}"></label>
+        <label>Schlusssatz der Bestellung<input name="order_note" value="${esc(sup.order_note || '')}" placeholder="Bitte Liefertermin bestätigen. Vielen Dank!"></label></div>
+      <p class="note">Kundennummer und Kontakt stehen nur in der App-Datenbank, nicht im Code.</p>
+      <button class="secondary">${esc(tr('save'))}</button></form>`;
+}
+
+// Lagerbestand: Ist aus der letzten Inventur, Minimum/Ziel, Verbrauch pro Tag und Reichweite (Schätzung aus echten Zählungen)
+async function mLager() {
+  const d = await get(`/api/stock/overview?branch=${S.branch}`);
+  const LV = { zero: ['0', 'change'], urgent: ['dringend', 'change'], below: ['unter Minimum', 'warn'], unknown: ['noch nicht gezählt', ''] };
+  const f = (n) => (n == null ? '–' : String(n).replace('.', ','));
+  return `<h1>${icon('report')} Lagerbestand & Reichweite</h1>
+    <p class="note">Ist-Mengen aus der letzten Inventur bzw. dem letzten Wareneingang. „Verbrauch/Tag“ und „reicht noch“ sind Schätzungen aus mindestens zwei Zählungen (vorher + geliefert − nachher). Ohne genug Zählungen steht „–“ – es wird nichts erfunden.</p>
+    <form data-submit="stock-settings" class="card form inline"><label>Bestellung soll reichen für (Tage, leer = nur Mindestbestand)<input name="cover_days" type="number" min="1" max="60" value="${d.cover_days ?? ''}"></label><button class="primary">${esc(tr('save'))}</button></form>
+    <div class="tbl-wrap"><table class="tbl lager"><thead><tr><th>Artikel</th><th>Ist</th><th>Min / Ziel</th><th>Verbrauch/Tag</th><th>Reicht noch</th><th>Bestellt</th></tr></thead><tbody>
+    ${d.items.map((i) => { const low = i.days_left != null && i.cover_days && i.days_left < i.cover_days; const lv = i.level ? LV[i.level] : null;
+      return `<tr class="${lv && lv[1] === 'change' ? 'st-problem' : lv || low ? 'low' : ''}"><td><b>${esc(i.name)}</b><br><small>${esc(i.list)}${i.supplier ? ' · ' + esc(i.supplier) : ''}</small></td>
+      <td>${f(i.qty)} ${esc(i.unit)}${i.counted_at ? `<br><small>${fmtTime(i.counted_at)}</small>` : ''}${lv ? `<br><span class="badge ${lv[1]}">${lv[0]}</span>` : ''}</td>
+      <td>${f(i.min_qty)} / ${f(i.target_qty)}</td><td>${f(i.per_day)}${i.based_on_days ? `<br><small>aus ${f(i.based_on_days)} T.</small>` : ''}</td>
+      <td>${i.days_left != null ? `<b>${f(i.days_left)} Tage</b>` : '–'}${low ? '<br><span class="badge warn">zu kurz</span>' : ''}</td><td>${i.outstanding ? f(i.outstanding) : '–'}</td></tr>`; }).join('')}</tbody></table></div>
+    <p><a class="primary" href="#/manage/reorder">${icon('clip')} Zu den Bestelllisten</a></p>`;
 }
 
 async function mAcademy(arg) {
@@ -2330,6 +2387,9 @@ document.addEventListener('click', async (ev) => {
     if (A === 'alert-ack') { await post(`/api/stock/alerts/${el.dataset.id}/ack`); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (A === 'order-cancel') { await post(`/api/stock/orders/${el.dataset.id}/cancel`); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (A === 'note-read') { await post(`/api/notifications/${el.dataset.id}/read`); return route(); }
+    if (A === 'order-mail') { location.href = `mailto:${encodeURIComponent(S.orderEmail || '')}?subject=${encodeURIComponent(S.orderSubject || '')}&body=${encodeURIComponent(S.orderText || '')}`; return; }
+    if (A === 'order-share') { if (navigator.share) { try { await navigator.share({ title: S.orderSubject, text: S.orderText }); } catch {} } else location.href = `https://wa.me/?text=${encodeURIComponent(S.orderText || '')}`; return; }
+    if (A === 'order-copy') { try { await navigator.clipboard.writeText(S.orderText || ''); S.flash = { type: 'ok', text: 'Bestellliste kopiert' }; } catch { S.flash = { type: 'error', text: 'Kopieren nicht möglich – Text markieren und kopieren' }; } return route(); }
     if (A === 'train-approval') { await post(`/api/admin/train/modules/${el.dataset.id}/approval`, { approve: el.dataset.val === '1' }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (A === 'train-learned') { await post(`/api/train/modules/${el.dataset.id}/learned`, { branch: S.branch, steps_seen: Number(el.dataset.n) }); S.flash = { type: 'ok', text: tr('learned_ok') }; return route(); }
     if (A === 'final-start') { const r = await post('/api/train/final/start', { branch: S.branch, lang: S.lang }); location.hash = `#/final/exam/${r.attempt_id}`; return; }
@@ -2478,7 +2538,7 @@ document.addEventListener('submit', async (ev) => {
         S.flash = { type: 'ok', text: tr('saved') }; break;
       }
       case 'ctl-item': {
-        const body = { unit: fd.unit, min_qty: fd.min_qty, urgent_below: fd.urgent_below, target_qty: fd.target_qty, supplier: fd.supplier, article_no: fd.article_no, pack_info: fd.pack_info, critical: !!fd.critical };
+        const body = { unit: fd.unit, min_qty: fd.min_qty, urgent_below: fd.urgent_below, target_qty: fd.target_qty, supplier: fd.supplier, article_no: fd.article_no, pack_info: fd.pack_info, critical: !!fd.critical, ean: fd.ean, cover_days: fd.cover_days };
         if (S.photo?.purpose === 'product') { body.image_media_id = S.photo.id; S.photo = null; }
         await api('PUT', `/api/controls/items/${form.dataset.id}`, body); S.flash = { type: 'ok', text: tr('saved') }; break;
       }
@@ -2525,6 +2585,19 @@ document.addEventListener('submit', async (ev) => {
         const answers = [...Array(n)].map((_, i) => Number(fd['q' + i]));
         const r = await post(`/api/train/attempts/${form.dataset.id}/submit`, { answers, lang: S.lang });
         return viewTrainResult(form.dataset.module, r);
+      }
+      case 'order-bulk': {
+        const lines = Object.keys(fd).filter((k) => /^q\d+$/.test(k) && Number(fd[k]) > 0).map((k) => ({ item_id: Number(k.slice(1)), qty: Number(fd[k]) }));
+        await post('/api/stock/orders/bulk', { branch: S.branch, supplier: form.dataset.supplier, lines, expected_on: fd.expected_on });
+        S.flash = { type: 'ok', text: `${lines.length} Positionen als bestellt erfasst` }; location.hash = '#/manage/reorder'; break;
+      }
+      case 'supplier-save': await api('PUT', '/api/suppliers', { branch: S.branch, ...fd }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'stock-settings': await api('PUT', '/api/stock/settings', { branch: S.branch, cover_days: fd.cover_days }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'ctl-import': {
+        const file = form.querySelector('input[type=file]')?.files?.[0];
+        const csv = file ? await file.text() : fd.csv;
+        const r = await post(`/api/controls/lists/${form.dataset.id}/import`, { csv });
+        S.flash = { type: 'ok', text: `Import: ${r.created} neu, ${r.updated} aktualisiert` }; break;
       }
       case 'final-exam': {
         const n = form.querySelectorAll('fieldset').length;
