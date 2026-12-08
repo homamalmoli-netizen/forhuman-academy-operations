@@ -562,10 +562,11 @@ export function seedDemo(db) {
 
     const fryerCourse = idBy(db, 'courses', 'C-FRYER-GGM');
     const insFryer = db.prepare('INSERT INTO fryers (branch_id, name, manufacturer, model, model_verified, oil_product, course_id) VALUES (?,?,?,?,?,?,?)');
-    insFryer.run(halle, 'Hähnchen 1', 'GGM Gastro', 'Hochdruckfritteuse (Modell zu prüfen)', 0, 'DEMO Frittieröl (fiktiv)', fryerCourse);
+    // Betreibervorgabe (#20, 06.12.): Hochdruckfritteuse = Henny Penny, strikt getrennt von offenen Frymaster/GGM-Fritteusen
+    insFryer.run(halle, 'Hähnchen 1', 'Henny Penny', 'Druckfritteuse (Modell zu prüfen)', 0, 'DEMO Frittieröl (fiktiv)', fryerCourse);
     insFryer.run(halle, 'Pommes 1', 'Frymaster', 'RE122-BLSCS', 0, 'DEMO Frittieröl (fiktiv)', fryerCourse);
-    insFryer.run(leuna, 'Hähnchen 1', 'GGM Gastro', 'Hochdruckfritteuse (Modell zu prüfen)', 0, 'DEMO Frittieröl (fiktiv)', fryerCourse);
-    db.prepare("UPDATE fryers SET change_interval_days = 7, device_serial = 'DEMO-SN-' || id").run();
+    insFryer.run(leuna, 'Hähnchen 1', 'Henny Penny', 'Druckfritteuse (Modell zu prüfen)', 0, 'DEMO Frittieröl (fiktiv)', fryerCourse);
+    db.prepare("UPDATE fryers SET change_interval_days = 7, device_serial = 'DEMO-SN-' || id, fryer_type = CASE WHEN manufacturer = 'Henny Penny' THEN 'pressure' ELSE 'open' END").run();
 
     // Demo-Mitarbeiter A hat Hygiene bestanden; Fritteuse noch nicht -> Fritteusen-Aufgaben gesperrt (Qualifikationsprüfung sichtbar).
     const hyg = idBy(db, 'courses', 'C-HYGIENE');

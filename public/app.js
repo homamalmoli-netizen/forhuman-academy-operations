@@ -173,6 +173,7 @@ function taskCard(n) {
         <h1 class="task-title">${esc(n.title)}</h1>
         ${n.hint ? `<p class="task-hint">${esc(n.hint)}</p>` : ''}
         ${cleaningBox(n)}
+        ${checklistBox(n)}
         ${n.measure_unit ? `<label class="value-input">${esc(tr('enter_value'))}<span><input id="value" inputmode="decimal" type="number" step="0.1" aria-label="${esc(tr('enter_value'))}"> ${esc(n.measure_unit)}</span></label>` : ''}
         ${n.photo_pair ? `${photoField('before', tr('photo_before'))}${photoField('evidence', tr('photo_after'))}` : n.requires_photo ? photoField('evidence', tr('photo_required')) : ''}
         <div class="actions">
@@ -186,7 +187,7 @@ function taskCard(n) {
           ${n.link === 'oil_check' || n.link === 'oil_change' ? `<a class="act" href="#/oil">${icon('oil')}<span>${esc(tr('tab_oil'))}</span></a>` : ''}
           <a class="act warn" href="#/problem/${n.id}">${icon('warn')}<span>${esc(tr('btn_problem'))}</span></a>
         </div>
-        <button class="done-btn" data-action="complete" data-id="${n.id}">${icon('check')}<span>${esc(tr('btn_done'))}</span></button>
+        <button class="done-btn ${n.checklist && (S.checked?.[n.id] || []).length < n.checklist.steps.length ? 'waiting' : ''}" data-action="complete" data-id="${n.id}">${icon('check')}<span>${esc(tr('btn_done'))}</span></button>
       </article>`;
 }
 
@@ -492,15 +493,32 @@ function photoField(purpose, label) {
       ${ready && p.preview ? `<img class="thumb" src="${p.preview}" alt="">` : ''}</div>`;
 }
 
+function stepMedia(x) {
+  return `${x.media_id ? `<img class="step-photo" src="/api/media/${x.media_id}" alt="" loading="lazy">` : ''}${x.video_id ? `<video class="step-video" src="/api/media/${x.video_id}" controls preload="metadata" playsinline></video>` : ''}`;
+}
+// Pflichtschritte aus der freigegebenen Anleitung: jeder einzeln abhaken (der Server prüft es beim Abschluss)
+function checklistBox(n) {
+  if (!n.checklist) return '';
+  return `<fieldset class="checklist"><legend>${icon('list')} ${esc(tr('checklist_title'))}</legend>
+    ${n.checklist.steps.map((x, i) => `<label class="check-step"><input type="checkbox" data-change="check-step" data-task="${n.id}" data-step="${i}" ${(S.checked?.[n.id] || []).includes(i) ? 'checked' : ''}><span class="num">${i + 1}</span><span class="txt">${esc(x.text)}</span></label>${stepMedia(x)}`).join('')}
+    <p class="note">${esc(tr('checklist_note'))}</p></fieldset>`;
+}
+function videoField(purpose, label) {
+  const p = S.photos[purpose] || (S.photo && S.photo.purpose === purpose ? S.photo : null);
+  return `<div class="photo-field ${p ? 'ready' : ''}"><label class="photo-btn">${icon('camera')}<span>${esc(p ? tr('video_ok') : label)}</span>
+    <input type="file" accept="video/mp4,video/webm,video/quicktime" data-change="photo" data-purpose="${purpose}" hidden></label></div>`;
+}
+
 async function completeTask(id) {
   const n = S.current;
   const body = {};
   if (n?.measure_unit) body.value = document.getElementById('value')?.value;
   if (S.photos.evidence?.id) body.media_id = S.photos.evidence.id; else if (S.photo?.purpose === 'evidence') body.media_id = S.photo.id;
   if (n?.photo_pair && S.photos.before?.id) body.before_media_id = S.photos.before.id;
+  if (n?.checklist) body.checked = [...document.querySelectorAll('.checklist input[data-step]:checked')].map((x) => Number(x.dataset.step));
   try {
     const r = await post(`/api/tasks/${id}/complete`, body);
-    S.photo = null; S.photos = {};
+    S.photo = null; S.photos = {}; if (S.checked) delete S.checked[id];
     S.flash = { type: r.deviation ? 'error' : 'ok', text: r.deviation ? 'Grenzwert verletzt – Leitung ist informiert.' : tr('saved') };
     if (location.hash.startsWith('#/task/')) { history.back(); return; }
     route();
@@ -530,7 +548,7 @@ async function viewSop(id) {
       ${!s.translation_reviewed ? `<div class="banner">${esc(tr('translation_unreviewed'))}</div>` : ''}
       <h1>${icon(s.icon)} ${esc(s.title)}</h1><p class="meta">${esc(s.code)} · Version ${s.version}</p>
       ${canSpeak() ? `<button class="act" data-action="speak" data-text="${esc(s.title + '. ' + all)}">${icon('speak')}<span>${esc(tr('btn_speak'))}</span></button>` : ''}
-      <ol class="steps">${s.steps.map((x, i) => `<li><span class="num">${i + 1}</span><span class="step-ico">${icon(x.icon)}</span><p>${esc(x.text)}</p>${x.media_id ? `<img class="step-photo" src="/api/media/${x.media_id}" alt="" loading="lazy">` : ''}</li>`).join('')}</ol>
+      <ol class="steps">${s.steps.map((x, i) => `<li><span class="num">${i + 1}</span><span class="step-ico">${icon(x.icon)}</span><p>${esc(x.text)}</p>${stepMedia(x)}</li>`).join('')}</ol>
       <button class="secondary" data-action="back">${esc(tr('back'))}</button></section>`);
 }
 
@@ -545,11 +563,13 @@ async function viewTaskHelp(id) {
   const col = (L, title, hint, sop) => `<section class="card help-col" lang="${L}" dir="${L === 'ar' ? 'rtl' : 'ltr'}">
       <small class="lang-tag">${L === 'ar' ? 'العربية' : 'Deutsch'}</small>
       <h2>${esc(title || '–')}</h2>${hint ? `<p>${esc(hint)}</p>` : ''}
-      ${sop ? `<h3>${icon('book')} ${esc(sop.title)}</h3><ol class="steps">${sop.steps.map((x, i) => `<li><span class="num">${i + 1}</span><span class="step-ico">${icon(x.icon)}</span><p>${esc(x.text)}</p>${x.media_id ? `<img class="step-photo" src="/api/media/${x.media_id}" alt="" loading="lazy">` : ''}</li>`).join('')}</ol>` : ''}
+      ${sop ? `<h3>${icon('book')} ${esc(sop.title)}</h3><ol class="steps">${sop.steps.map((x, i) => `<li><span class="num">${i + 1}</span><span class="step-ico">${icon(x.icon)}</span><p>${esc(x.text)}</p>${stepMedia(x)}</li>`).join('')}</ol>` : ''}
       ${canSpeak() ? `<button class="act" data-action="speak-lang" data-lang="${L}" data-text="${esc([title, hint, ...(sop ? sop.steps.map((x) => x.text) : [])].filter(Boolean).join('. '))}">${icon('speak')}<span>${esc(tr('btn_speak'))}</span></button>` : ''}</section>`;
   const sop = h.sop && h.sop.de ? h.sop : null;
   render(__seq, `<button class="back-link linklike" data-action="back">${icon('back')} ${esc(tr('back'))}</button>
     <h1 class="page-title">${icon('help')} ${esc(tr('btn_help'))}</h1>
+    ${h.device ? `<p class="meta">${icon('fryer')} ${esc(tr(h.device.type === 'pressure' ? 'fryer_pressure' : 'fryer_open'))}</p>` : ''}
+    ${h.device && !h.device.approved ? `<div class="banner danger">${icon('lock')} ${esc(tr('device_no_guide'))}</div>` : ''}
     ${sop?.safety_review === 'pending' ? `<div class="banner danger">${icon('warn')} ${esc(tr('draft_not_for_use'))}</div>` : ''}
     ${h.sop && !sop ? `<p class="note">${esc(tr('sop_not_published'))}</p>` : ''}${!h.sop ? `<p class="note">${esc(tr('no_sop_yet'))}</p>` : ''}
     <div class="help-grid">${col('de', h.task.de.title, h.task.de.hint, sop?.de)}${col('ar', h.task.ar.title || h.task.de.title, h.task.ar.hint, sop?.ar)}</div>
@@ -1188,6 +1208,11 @@ async function viewOil() {
   const __seq = renderSeq;
   let fryers;
   try { fryers = await get(`/api/oil?branch=${S.branch}`); } catch (e) { return render(__seq, errorBox(e)); }
+  const guides = {};
+  await Promise.all(fryers.map(async (f) => { try { guides[f.id] = (await get(`/api/fryers/${f.id}/guide`)).guide; } catch { guides[f.id] = null; } }));
+  const guideLine = (f) => { const g = guides[f.id]; if (!g) return '';
+    return `<p class="meta">${icon('fryer')} <b>${esc(f.fryer_type ? tr(f.fryer_type === 'pressure' ? 'fryer_pressure' : 'fryer_open') : '–')}</b></p>
+      ${g.approved ? `<a class="secondary" href="#/sop/${g.sop_id}">${icon('book')} ${esc(tr('device_guide'))}</a>` : `<div class="banner danger">${icon('lock')} ${esc(tr('device_no_guide'))}</div>`}`; };
   const stateLabel = (f) => ({ ok: tr('oil_ok'), warn: tr('oil_warn'), change: tr('oil_change_now'), unknown: tr('oil_unknown') }[f.state]);
   const reason = (f) => ({ no_limit: tr('oil_no_limit'), no_measurement: tr('oil_no_measure'), not_measured_today: tr('oil_not_today') }[f.reason] || '');
   const changeInfo = (f) => f.next_change_due ? `${esc(tr('next_change'))}: <b>${new Date(f.next_change_due).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' })}</b>${f.change_state === 'overdue' ? ` <span class="badge change">${esc(tr('overdue'))}</span>` : f.change_state === 'due' ? ` <span class="badge warn">${esc(tr('inventory_due'))}</span>` : ''}` : f.change_interval_days ? `${esc(tr('next_change'))}: –` : '';
@@ -1197,6 +1222,7 @@ async function viewOil() {
       <h2>${icon('fryer')} ${esc(f.name)} <span class="badge ${f.state}">${esc(stateLabel(f))}</span></h2>
       ${f.blocked ? `<div class="banner danger">${icon('lock')} ${esc(tr('blocked_fryer'))}<br><small>${esc(f.blocked_reason || '')}</small></div>` : ''}
       <p class="meta">${esc(f.manufacturer || '')} ${esc(f.model || '')}${f.model_verified ? '' : ' · Modell nicht verifiziert'} · ${esc(f.oil_product || '')}</p>
+      ${guideLine(f)}
       <p>${f.last_tpm != null ? `TPM ${f.last_tpm} %` : ''}${f.last_temperature != null ? ` · ${f.last_temperature} °C` : ''}${f.last_measured_at ? ` · ${fmtTime(f.last_measured_at)}` : ''} ${f.tpm_limit != null ? `· Grenzwert ${f.tpm_limit} % (${esc(f.limit_source || '')})` : ''}</p>
       <p>${changeInfo(f)}</p>
       ${reason(f) && !f.blocked ? `<p class="note">${esc(reason(f))}</p>` : ''}
@@ -1221,7 +1247,7 @@ function manageNav(active) {
   const items = [['ops', 'dash', 'Betreiber-Übersicht'], ['dayreport', 'report', 'Tagesbericht'], ['dashboard', 'dash', 'Übersicht'], ['positions', 'store', 'Positionsplan'], ['observe', 'eye', 'Stationscheck'], ['stations', 'star', 'Stationen & Stufen'],
     ['staff', 'lock', 'Mitarbeiter & Zugänge'], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Störungen'], ['haccp', 'thermo', 'HACCP & Sperren'], ['inspect', 'shield', 'Inspektion'], ['pestctl', 'bug', 'Schädlingskontrolle'], ['devices', 'settings', 'Wartung & Geräte'], ['waste', 'trash', 'Warenverlust'], ['prices', 'box', 'Einkaufspreise'], ['retrain', 'school', 'Nachschulung'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
     ['readiness', 'shield', 'Einarbeitung & Hygiene'], ['chem', 'spray', 'Reinigungsmittel'], ['controls', 'box', 'Kontrolllisten'], ['reorder', 'box', 'Nachbestellliste'], ['academy', 'school', 'Schulungsbereiche'], ['drivers', 'car', 'Fahrer & Fahrzeuge'], ['training', 'school', 'Schulung & Freigaben'], ['stock', 'box', 'Bestand & Codes'], ['oil', 'oil', 'Öl-Grenzwerte'], ['audit', 'history', 'Protokoll']];
-  if (S.me.is_admin) items.push(['standards', 'star', 'Sollvorgaben Produkte'], ['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['users', 'user', 'Benutzer & Filialen']);
+  if (S.me.is_admin) items.push(['standards', 'star', 'Sollvorgaben Produkte'], ['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['media', 'camera', 'Medien (Fotos & Videos)'], ['missing', 'warn', 'Fehlende Unterlagen'], ['users', 'user', 'Benutzer & Filialen']);
   const allowed = { dashboard: true, staffing: isShiftLead(), week: isShiftLead(), daily: isShiftLead(), onboarding: isTrainer(), positions: isShiftLead(), observe: isTrainer(), stations: isShiftLead() || isTrainer(), training: isTrainer() || isManager() };
   const visible = items.filter(([k]) => isManager() || allowed[k]);
   return `<nav class="subnav">${visible.map(([k, ic, l]) => `<a href="#/manage/${k}" class="${active === k ? 'on' : ''}">${icon(ic)} ${l}</a>`).join('')}</nav>`;
@@ -1230,7 +1256,7 @@ function manageNav(active) {
 async function viewManage(sub = 'dashboard', arg) {
   const __seq = renderSeq;
   try {
-    const fn = { haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, users: mUsers }[sub] || mDashboard;
+    const fn = { haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers }[sub] || mDashboard;
     const html = await fn(arg);
     render(__seq, `${manageNav(sub)}<div class="manage">${html}</div>`);
   } catch (e) { render(__seq, `${manageNav(sub)}${errorBox(e)}`); }
@@ -1919,17 +1945,58 @@ async function mSops(arg) {
     return `<h1>${icon('edit')} ${esc(s.code)} bearbeiten</h1><p class="note">Speichern erzeugt eine neue Entwurfsversion. Erst „Freigeben“ macht sie für Mitarbeiter sichtbar. Übersetzungen anderer Sprachen bleiben aus der Vorversion erhalten und gelten als ungeprüft.</p>
       <form data-submit="sop-save" data-id="${s.id}" class="form"><label>Titel (DE)<input name="title" value="${esc(de.title)}" required></label>
       <p class="note">Fotos: nur den Arbeitsschritt zeigen – keine Personen, keine Gesichter. Fotos sind für alle Filialen sichtbar.</p>
-      ${[0, 1, 2, 3, 4, 5].map((k) => `<div class="grid2"><label>Schritt ${k + 1}<textarea name="step${k}" rows="2">${esc(de.steps[k]?.text || '')}</textarea></label>
+      ${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((k) => `<div class="grid2"><label>Schritt ${k + 1}<textarea name="step${k}" rows="2">${esc(de.steps[k]?.text || '')}</textarea></label>
         <label>Symbol<select name="icon${k}">${['check', 'hands', 'spray', 'clean', 'warn', 'shield', 'lock', 'book', 'power', 'snow', 'fryer', 'thermo', 'trash', 'run'].map((i) => `<option ${de.steps[k]?.icon === i ? 'selected' : ''}>${i}</option>`).join('')}</select></label></div>
         <div class="sop-photo">${de.steps[k]?.media_id ? `<img class="thumb" src="/api/media/${de.steps[k].media_id}" alt=""><input type="hidden" name="media${k}" value="${de.steps[k].media_id}"><label class="check"><input type="checkbox" name="nomedia${k}"> Foto entfernen</label>` : ''}
-        ${photoField('sop-' + k, `Foto für Schritt ${k + 1}`)}</div>`).join('')}
-      <button class="primary">Neue Version speichern</button></form>`;
+        ${photoField('sop-' + k, `Foto für Schritt ${k + 1}`)}
+        ${de.steps[k]?.video_id ? `<video class="thumb" src="/api/media/${de.steps[k].video_id}" controls preload="metadata"></video><input type="hidden" name="video${k}" value="${de.steps[k].video_id}"><label class="check"><input type="checkbox" name="novideo${k}"> Video entfernen</label>` : ''}
+        ${videoField('sopvid-' + k, `Video für Schritt ${k + 1} (optional)`)}</div>`).join('')}
+      <button class="primary">Neue Version speichern</button></form>
+      <form data-submit="sop-applies" data-id="${s.id}" class="form card"><h2>${icon('fryer')} Gilt für Gerät</h2>
+        <p class="note">Nur setzen, wenn die Anleitung genau zu diesem Gerätetyp gehört. Druckfritteusen (Henny Penny) und offene Fritteusen (Frymaster/GGM) nie mischen.</p>
+        ${(() => { const ap = s.applies_to ? JSON.parse(s.applies_to) : {}; return `<div class="grid2"><label>Gerät<select name="kind"><option value="">– kein bestimmtes Gerät –</option><option value="fryer" ${ap.kind === 'fryer' ? 'selected' : ''}>Fritteuse</option></select></label>
+        <label>Typ<select name="fryer_type"><option value="">–</option><option value="pressure" ${ap.fryer_type === 'pressure' ? 'selected' : ''}>Druckfritteuse</option><option value="open" ${ap.fryer_type === 'open' ? 'selected' : ''}>Offene Fritteuse</option></select></label>
+        <label>Hersteller<input name="manufacturer" value="${esc(ap.manufacturer || '')}"></label><label>Modell (optional)<input name="model" value="${esc(ap.model || '')}"></label></div>`; })()}
+        <button class="secondary">${esc(tr('save'))}</button></form>`;
   }
   return `<h1>${icon('book')} Anleitungen (SOP)</h1>${sops.map((s) => { const appr = s.versions.find((v) => v.status === 'approved'); const draft = s.versions.find((v) => v.status === 'draft');
     return `<section class="card"><h2>${icon(s.icon)} ${esc(s.versions[0].content.de.title)} <small>${esc(s.code)}</small></h2>
       <p>Freigegeben: ${appr ? 'Version ' + appr.version_no + ' (' + fmtTime(appr.approved_at) + ')' : '<b>keine</b>'} · Entwurf: ${draft ? 'Version ' + draft.version_no : '–'}</p>
       <p>Fachliche/Hersteller-Prüfung: <select data-change="sop-review" data-id="${s.id}">${[['pending', 'ausstehend (Entwurf – nicht zur Anwendung)'], ['verified', 'geprüft'], ['not_required', 'nicht nötig']].map(([k, l]) => `<option value="${k}" ${s.safety_review === k ? 'selected' : ''}>${l}</option>`).join('')}</select></p>
       <div class="row"><a class="secondary" href="#/manage/sops/${s.id}">${icon('edit')} Bearbeiten</a>${draft ? `<button class="primary" data-action="sop-publish" data-id="${s.id}" data-version="${draft.version_no}">Version ${draft.version_no} freigeben</button>` : ''}</div></section>`; }).join('')}`;
+}
+
+// --- Medienverwaltung: Fotos und Videos für Anleitungen (nur Betreiber) ----------------------------
+async function mMedia() {
+  const lib = await get('/api/admin/media-library');
+  const st = { draft: ['warn', 'zu prüfen'], approved: ['ok', 'freigegeben'], rejected: ['change', 'abgelehnt'] };
+  return `<h1>${icon('camera')} Medien für Anleitungen</h1>
+    <p class="note">Nur echte eigene Aufnahmen oder freigegebene Herstellermedien. Keine Personen, keine Gesichter. Eine Anleitung kann erst freigegeben werden, wenn alle ihre Fotos/Videos hier freigegeben sind. Ein neues Foto/Video ersetzt ein altes über „Vorgänger“.</p>
+    <form data-submit="media-upload" class="form card"><h2>Hochladen</h2>
+      <label>Datei (Foto JPG/PNG/WEBP oder Video MP4/WEBM, Video bis 80 MB)<input type="file" name="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" required></label>
+      <div class="grid2"><label>Titel – was ist zu sehen?<input name="title" maxlength="120" required></label><label>Quelle<input name="source" maxlength="200" placeholder="Eigene Aufnahme Filiale … / Hersteller …" required></label></div>
+      <button class="primary">${icon('camera')} Hochladen</button></form>
+    ${lib.map((m) => `<section class="card media-item">
+      <div class="media-prev">${m.kind === 'video' ? `<video src="/api/media/${m.id}" controls preload="metadata" playsinline></video>` : `<img src="/api/media/${m.id}" alt="" loading="lazy">`}</div>
+      <h2>${esc(m.title || 'ohne Titel')} <span class="badge ${st[m.lib_status]?.[0] || 'warn'}">${st[m.lib_status]?.[1] || 'zu prüfen'}</span></h2>
+      <p class="meta">Nr. ${m.id} · ${m.kind === 'video' ? 'Video' : 'Foto'} · ${Math.round(m.size / 1024)} KB · ${esc(m.uploaded_by_name)} · ${fmtTime(m.created_at)}${m.replaces_id ? ` · ersetzt Nr. ${m.replaces_id}` : ''}${m.reviewed_by_name ? ` · geprüft von ${esc(m.reviewed_by_name)} ${fmtTime(m.reviewed_at)}` : ''}</p>
+      ${m.review_note ? `<p class="note">${esc(m.review_note)}</p>` : ''}
+      <p>Verwendet in: ${m.used_in.length ? m.used_in.map((u) => `${esc(u.title)} (${esc(u.code)}) · V${u.version} ${u.status === 'approved' ? 'freigegeben' : 'Entwurf'} · Schritt ${u.step}`).join('; ') : '<i>noch keiner Anleitung zugeordnet – im Anleitungs-Editor beim Schritt auswählen</i>'}</p>
+      <form data-submit="media-edit" data-id="${m.id}" class="form"><div class="grid2"><label>Titel<input name="title" value="${esc(m.title || '')}" maxlength="120"></label><label>Quelle<input name="source" value="${esc(m.source || '')}" maxlength="200"></label></div>
+        <label>Vorgänger (ersetzt Nr.)<input name="replaces_id" type="number" value="${m.replaces_id || ''}"></label><button class="secondary">${esc(tr('save'))}</button></form>
+      <form data-submit="media-review" data-id="${m.id}" class="form"><label class="check"><input type="checkbox" name="no_people"> Keine Personen oder Gesichter zu sehen</label>
+        <label>Notiz (bei Ablehnung Pflicht)<input name="note" maxlength="300"></label>
+        <div class="row"><button class="primary" name="decision" value="approve">${icon('check')} Freigeben</button><button class="secondary" name="decision" value="reject">Ablehnen</button></div></form>
+    </section>`).join('') || '<p class="note">Noch keine Fotos oder Videos hochgeladen.</p>'}`;
+}
+async function mMissing() {
+  const list = await get('/api/admin/academy/missing');
+  const sev = { high: ['change', 'zuerst'], normal: ['warn', 'wichtig'], low: ['ok', 'später'] };
+  const groups = [...new Set(list.map((x) => x.group))];
+  return `<h1>${icon('warn')} Fehlende Unterlagen für die Akademie</h1>
+    <p class="note">Das muss der Betreiber liefern oder freigeben. Ohne diese Unterlagen werden keine Herstellerangaben, Grenzwerte oder Fotos erfunden.</p>
+    ${groups.map((g) => { const items = list.filter((x) => x.group === g); const open = items.some((x) => x.severity === 'high') || items.length <= 6;
+      return `<details class="card" ${open ? 'open' : ''}><summary><h2>${esc(g)} <small>${items.length}</small></h2></summary><ul class="plain miss-list">${items.map((x) => `<li><span class="badge ${sev[x.severity][0]}">${sev[x.severity][1]}</span> <b>${esc(x.item)}</b><br>${esc(x.need)}</li>`).join('')}</ul></details>`; }).join('') || '<p>Nichts offen.</p>'}`;
 }
 
 async function mUsers() {
@@ -2088,13 +2155,21 @@ document.addEventListener('change', async (ev) => {
     if (C === 'observe-station') { observeSel.station = el.value; return route(); }
     if (C === 'tpl-station') { await api('PATCH', `/api/templates/${el.dataset.id}`, { station_id: el.value || null }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (C === 'sop-review') { await api('PATCH', `/api/admin/sops/${el.dataset.id}`, { safety_review: el.value }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
+    if (C === 'check-step') {
+      const card = el.closest('.task-card');
+      const all = [...card.querySelectorAll('[data-change=check-step]')];
+      S.checked = S.checked || {};
+      S.checked[el.dataset.task] = all.filter((x) => x.checked).map((x) => Number(x.dataset.step)); // bleibt erhalten, wenn danach ein Foto geladen wird
+      card.querySelector('.done-btn')?.classList.toggle('waiting', !all.every((x) => x.checked));
+      return;
+    }
     if (C === 'photo') {
       const f = el.files?.[0];
       if (!f) return;
       const label = el.closest('.photo-field');
       label?.classList.add('busy');
       const purpose = el.dataset.purpose;
-      const apiPurpose = purpose.startsWith('oil-') ? 'oil' : purpose.startsWith('sop-') ? 'sop' : ['fuel', 'interior', 'before'].includes(purpose) ? 'evidence' : purpose;
+      const apiPurpose = purpose.startsWith('oil-') ? 'oil' : purpose.startsWith('sop') ? 'sop' : ['fuel', 'interior', 'before'].includes(purpose) ? 'evidence' : purpose;
       const preview = f.type.startsWith('image/') ? URL.createObjectURL(f) : null;
       try {
         const r = await uploadPhoto(f, apiPurpose);
@@ -2302,14 +2377,24 @@ document.addEventListener('submit', async (ev) => {
       case 'receipt-doc': await post('/api/goods/documents', { branch: S.branch, receipt_no: fd.receipt_no, media_id: S.photo?.purpose === 'receipt' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'oil-limits': await api('PATCH', `/api/oil/${form.dataset.id}`, fd); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'sop-save': {
-        const steps = [0, 1, 2, 3, 4, 5].map((k) => ({ text: fd['step' + k], icon: fd['icon' + k],
-          media_id: S.photos['sop-' + k]?.id || (fd['nomedia' + k] ? undefined : fd['media' + k] ? Number(fd['media' + k]) : undefined) })).filter((s) => s.text && s.text.trim());
+        const steps = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((k) => ({ text: fd['step' + k], icon: fd['icon' + k],
+          media_id: S.photos['sop-' + k]?.id || (fd['nomedia' + k] ? undefined : fd['media' + k] ? Number(fd['media' + k]) : undefined),
+          video_id: S.photos['sopvid-' + k]?.id || (fd['novideo' + k] ? undefined : fd['video' + k] ? Number(fd['video' + k]) : undefined) })).filter((s) => s.text && s.text.trim());
         S.photos = {};
         const sops = await get('/api/admin/sops');
         const prev = sops.find((x) => x.id === Number(form.dataset.id)).versions[0].content;
         await post(`/api/admin/sops/${form.dataset.id}/versions`, { content: { ...prev, de: { title: fd.title, steps } }, reviewed_langs: ['de'] });
         S.flash = { type: 'ok', text: 'Neue Entwurfsversion gespeichert – jetzt freigeben.' }; location.hash = '#/manage/sops'; break;
       }
+      case 'sop-applies': await api('PUT', `/api/admin/sops/${form.dataset.id}/applies`, { kind: fd.kind, fryer_type: fd.fryer_type, manufacturer: fd.manufacturer, model: fd.model }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'media-upload': {
+        const file = form.querySelector('input[name=file]').files[0];
+        const blob = file.type.startsWith('image/') ? await shrinkImage(file) : file;
+        await api('POST', `/api/media?${qs({ branch: S.branch, purpose: 'sop', title: fd.title, source: fd.source })}`, blob, blob.type || 'application/octet-stream');
+        S.flash = { type: 'ok', text: 'Hochgeladen – jetzt prüfen und freigeben' }; break;
+      }
+      case 'media-edit': await api('PATCH', `/api/admin/media/${form.dataset.id}`, { title: fd.title, source: fd.source, replaces_id: fd.replaces_id }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'media-review': await post(`/api/admin/media/${form.dataset.id}/review`, { approve: submitter?.value === 'approve', no_people: !!fd.no_people, note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'user-new': await post('/api/admin/users', { username: fd.username, display_name: fd.display_name, password: fd.password, memberships: [{ branch_id: Number(fd.branch_id), role: fd.role }] }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'inventory': {
         const lines = Object.entries(fd).filter(([k, v]) => k.startsWith('c') && v !== '').map(([k, v]) => ({ item_id: Number(k.slice(1)), counted: v }));

@@ -491,6 +491,13 @@ const T = {
   device_safety: ['Gefährlich – Gerät nicht mehr benutzen (sperrt das Gerät sofort)', 'Dangerous – stop using it (blocks the equipment at once)', 'خطير – لا تستخدم الجهاز (يُحظر فورًا)', 'Tehlikeli – kullanma (cihazı hemen kilitler)'],
   device_blocked_now: ['Gerät ist gesperrt. Nicht benutzen – Leitung ist informiert.', 'Equipment is blocked. Do not use – manager informed.', 'الجهاز محظور. لا تستخدمه – تم إبلاغ المدير.', 'Cihaz kilitlendi. Kullanma – yönetici bilgilendirildi.'],
   device_blocked_hint: ['Gesperrt – nicht benutzen', 'Blocked – do not use', 'محظور – لا تستخدمه', 'Kilitli – kullanma'],
+  checklist_title: ['Pflichtschritte – jeden Schritt abhaken', 'Required steps – tick each step', 'الخطوات الإلزامية – ضع علامة على كل خطوة', 'Zorunlu adımlar – her adımı işaretle'],
+  checklist_note: ['Erst wenn alle Schritte abgehakt sind, kann die Aufgabe abgeschlossen werden.', 'The task can only be completed when all steps are ticked.', 'لا يمكن إنهاء المهمة إلا بعد وضع علامة على كل الخطوات.', 'Tüm adımlar işaretlenmeden görev tamamlanamaz.'],
+  device_guide: ['Anleitung für dieses Gerät', 'Guide for this device', 'دليل هذا الجهاز', 'Bu cihazın kılavuzu'],
+  device_no_guide: ['Keine freigegebene Anleitung für dieses Gerät – nur nach Einweisung durch die Leitung arbeiten.', 'No approved guide for this device – only work after instruction by the manager.', 'لا يوجد دليل معتمد لهذا الجهاز – اعمل فقط بعد تعليمات المدير.', 'Bu cihaz için onaylı kılavuz yok – sadece yöneticinin talimatından sonra çalış.'],
+  fryer_pressure: ['Druckfritteuse', 'Pressure fryer', 'مقلاة ضغط', 'Basınçlı fritöz'],
+  fryer_open: ['Offene Fritteuse', 'Open fryer', 'مقلاة مفتوحة', 'Açık fritöz'],
+  video_ok: ['Video bereit', 'Video ready', 'الفيديو جاهز', 'Video hazır'],
   photo_before: ['Foto VORHER (Pflicht)', 'Photo BEFORE (required)', 'صورة قبل (إلزامية)', 'ÖNCE fotoğrafı (zorunlu)'],
   photo_after: ['Foto NACHHER (Pflicht)', 'Photo AFTER (required)', 'صورة بعد (إلزامية)', 'SONRA fotoğrafı (zorunlu)'],
   // --- Sperre, Kontrollstellen, Qualität ---

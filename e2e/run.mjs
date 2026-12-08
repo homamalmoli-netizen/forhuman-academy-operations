@@ -52,6 +52,14 @@ async function newPage() {
 }
 const nav = (page, hash) => page.evaluate((h) => { location.hash = h; }, hash);
 const shot = (page, name) => page.screenshot({ path: join(shots, name + '.png'), fullPage: false });
+// Erledigt drücken; vorher alle Pflichtschritte der Checkliste abhaken (falls die Aufgabe eine freigegebene Anleitung hat)
+const done = async (page) => {
+  await page.locator('.done-btn').first().waitFor();
+  await page.waitForTimeout(100); // Karte vollständig gezeichnet
+  const boxes = page.locator('.checklist input[type=checkbox]');
+  for (let i = 0, n = await boxes.count(); i < n; i++) if (!(await boxes.nth(i).isChecked())) await boxes.nth(i).check({ force: true }); // Meldung oben kann den ersten Haken überdecken
+  await page.click('.done-btn');
+};
 const shotFull = (page, name) => page.screenshot({ path: join(shots, name + '.png'), fullPage: true });
 
 try {
@@ -67,17 +75,17 @@ try {
     await p.locator('.task-title', { hasText: 'Licht einschalten' }).waitFor();
     assert.equal(await p.locator('.task-card').count(), 1);
     await shot(p, '02-mitarbeiter-naechste-aufgabe');
-    await p.click('.done-btn');
+    await done(p);
     await p.locator('.task-title', { hasText: 'Rundgang' }).waitFor();
   });
 
   await step('Pflichtfoto: ohne Foto abgelehnt, mit Foto gespeichert', async () => {
-    await p.click('.done-btn');
+    await done(p);
     await p.locator('.flash.error', { hasText: 'Foto ist Pflicht' }).waitFor();
     await p.setInputFiles('input[data-change=photo]', photoPath);
     await p.locator('.photo-field.ready').waitFor();
     await shot(p, '03-pflichtfoto-bereit');
-    await p.click('.done-btn');
+    await done(p);
     await p.locator('.task-title', { hasText: 'Hände waschen' }).waitFor();
   });
 
@@ -87,7 +95,7 @@ try {
     await p.locator('.help-col[lang=ar] h3').waitFor();
     await shot(p, '04-anleitung');
     await p.goBack();
-    await p.click('.done-btn');
+    await done(p);
   });
 
   await step('Messwert Kühlschrank mit Foto', async () => {
@@ -96,7 +104,7 @@ try {
     await p.setInputFiles('input[data-change=photo]', photoPath);
     await p.locator('.photo-field.ready').waitFor();
     await shot(p, '05-messwert-temperatur');
-    await p.click('.done-btn');
+    await done(p);
     await p.locator('.task-title', { hasText: 'Tiefkühler' }).waitFor();
   });
 
@@ -229,7 +237,7 @@ try {
     await p.fill('#value', '-19');
     await p.setInputFiles('input[data-change=photo]', photoPath);
     await p.locator('.photo-field.ready').waitFor();
-    await p.click('.done-btn');
+    await done(p);
     await p.locator('.flash.ok').waitFor();
   });
 
@@ -884,6 +892,59 @@ try {
     await shotFull(e, '96-spuelbecken-anleitung');
   });
 
+  await step('Pflichtschritte: ohne Abhaken kein Abschluss (Serversperre), mit Abhaken erledigt', async () => {
+    const e = await newPage();
+    await e.goto(D + '/');
+    await e.click('[data-persona=employee_halle]');
+    await e.locator('.period-tiles').waitFor();
+    await nav(e, '#/tasks/daily');
+    await e.locator('a.task-row').first().waitFor();
+    const id = await e.evaluate(async () => {
+      const ids = [...document.querySelectorAll('a.task-row')].map((a) => (a.getAttribute('href') || '').split('/').pop()).filter(Boolean);
+      for (const i of ids) { const t = await fetch('/api/tasks/' + i + '?lang=de', { headers: { 'x-fh-request': '1' } }).then((r) => r.json()); if (t.checklist && t.status === 'open' && !t.requires_photo && !t.measure_unit && t.qualified) return i; }
+      return null;
+    });
+    assert.ok(id, 'offene Aufgabe mit Checkliste');
+    await nav(e, '#/task/' + id);
+    await e.locator('.checklist .check-step').first().waitFor();
+    await e.click('.done-btn');
+    await e.locator('.flash.error', { hasText: 'Noch nicht abgehakt' }).waitFor();
+    await e.locator('.checklist input[type=checkbox]').first().check({ force: true });
+    await shotFull(e, '97-pflichtschritte');
+    await done(e);
+    await e.locator('.flash.ok').waitFor();
+  });
+
+  await step('Betreiber: Medien hochladen und freigeben, fehlende Unterlagen, Fritteuse gerätegenau', async () => {
+    const ad = await newPage();
+    await ad.goto(D + '/');
+    await ad.click('[data-persona=admin]');
+    await ad.click('a[href="#/manage/missing"]');
+    await ad.locator('details[open] .miss-list li', { hasText: 'Henny-Penny-Herstellerhandbuch' }).first().waitFor();
+    await shotFull(ad, '98-fehlende-unterlagen');
+    await ad.click('a[href="#/manage/media"]');
+    const jpeg = join(mkdtempSync(join(tmpdir(), 'fh-up-')), 'testbild.jpg');
+    writeFileSync(jpeg, Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64'));
+    await ad.setInputFiles('form[data-submit=media-upload] input[name=file]', jpeg);
+    await ad.fill('form[data-submit=media-upload] input[name=title]', 'Fettfilter einsetzen (Testbild)');
+    await ad.fill('form[data-submit=media-upload] input[name=source]', 'Testbild E2E – kein Originalfoto');
+    await ad.click('form[data-submit=media-upload] button');
+    await ad.locator('.media-item', { hasText: 'Fettfilter einsetzen' }).waitFor();
+    const item = ad.locator('.media-item', { hasText: 'Fettfilter einsetzen' }).first();
+    await item.locator('input[name=no_people]').check();
+    await item.locator('button[value=approve]').click();
+    await ad.locator('.media-item', { hasText: 'Fettfilter einsetzen' }).first().locator('.badge.ok', { hasText: 'freigegeben' }).waitFor({ timeout: 15000 }).catch(async (e) => { throw new Error('Freigabe nicht sichtbar: ' + (await ad.locator('.flash').allInnerTexts()).join(' / ')); });
+    await shotFull(ad, '99-medienverwaltung');
+    const e = await newPage();
+    await e.goto(D + '/');
+    await e.click('[data-persona=shift_lead_halle]');
+    await e.locator('a.tab[href="#/shift"]').waitFor(); // erst angemeldet, dann navigieren
+    await nav(e, '#/oil');
+    await e.locator('.fryer .meta b', { hasText: 'Druckfritteuse' }).first().waitFor({ timeout: 15000 }).catch(() => { throw new Error('Fritteusen-Typ nicht sichtbar'); });
+    await e.locator('.fryer .banner.danger').first().waitFor();
+    await shotFull(e, '100-fritteuse-geraetegenau');
+  });
+
 
   // --- Betrieb: Melden & Prüfen, Störungen, Tagesbericht, Inspektion, HACCP, Wartung, Warenverlust ---
   await step('Mitarbeiter: Melden & Prüfen – Warenverlust erfassen, Ware sperren, Gerät defekt', async () => {
@@ -990,14 +1051,14 @@ try {
     await o.click('[data-persona=employee_leuna]');
     await o.locator('.task-title').waitFor();
     await o.context().setOffline(true);
-    await o.click('.done-btn');
+    await done(o);
     await o.locator('.flash.error', { hasText: 'NICHT gespeichert' }).waitFor();
     assert.equal(await o.locator('.flash.ok').count(), 0);
     assert.equal(await o.locator('.done-btn').count(), 1, 'Aufgabe bleibt sichtbar');
     assert.equal(await o.locator('#offline-banner').isVisible(), true);
     await shot(o, '25-offline-nicht-gespeichert');
     await o.context().setOffline(false);
-    await o.click('.done-btn');
+    await done(o);
     await o.locator('.flash.ok').waitFor();
   });
 } finally {
