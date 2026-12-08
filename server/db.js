@@ -1230,6 +1230,8 @@ const MIGRATIONS = [
    ALTER TABLE task_occurrences ADD COLUMN checklist TEXT;
    ALTER TABLE fryers ADD COLUMN fryer_type TEXT CHECK (fryer_type IN ('pressure','open'));
    ALTER TABLE sops ADD COLUMN applies_to TEXT;`,
+  // 26: Aufgabe ↔ Schulungslektion (Akademie-Stufe) direkt verknüpfen
+  `ALTER TABLE task_templates ADD COLUMN train_module_id INTEGER REFERENCES train_modules(id);`,
 ];
 
 export function openDb(file = ':memory:') {

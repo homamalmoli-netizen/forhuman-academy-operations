@@ -1,6 +1,6 @@
 # End-to-End-Ergebnis
 
-Ausgeführt: 2026-12-07T23:57:07.365Z · Chrome · Handy-Ansicht 390×844
+Ausgeführt: 2026-12-08T00:10:43.022Z · Chrome · Handy-Ansicht 390×844
 
 - ✅ Startseite: Sprache wählen und Demo ohne Login
 - ✅ Öffnung: eine Aufgabe pro Bildschirm, Erledigt
@@ -63,6 +63,7 @@ Ausgeführt: 2026-12-07T23:57:07.365Z · Chrome · Handy-Ansicht 390×844
 - ✅ Neuer Mitarbeiter: zuerst die Akademie, Aufgaben erst nach Freigabe
 - ✅ Reinigung: Leitung legt Farben der Utensilien fest, Aufgabe zeigt Zone und Mittel-Hinweis
 - ✅ Spülbecken: Pflichtfoto, Zone Lebensmittelkontakt, Anleitung DE/AR erst nach Freigabe
+- ✅ Admin: Aufgabe vollständig bearbeiten (DE/AR, Anleitung, Schulung) – Mitarbeiter sieht Anleitung und Schulung direkt
 - ✅ Design 2.0: Start, Lernfortschritt, Kursseite in DE und AR bei 360/390/768/1024/1440 px – keine Überlagerung, AR-Seitenleiste rechts
 - ✅ Pflichtschritte: ohne Abhaken kein Abschluss (Serversperre), mit Abhaken erledigt
 - ✅ Betreiber: Medien hochladen und freigeben, fehlende Unterlagen, Fritteuse gerätegenau
@@ -72,4 +73,4 @@ Ausgeführt: 2026-12-07T23:57:07.365Z · Chrome · Handy-Ansicht 390×844
 - ✅ Produktion: nur Anmeldung, keine Demo-Buttons, keine Standardkonten
 - ✅ Offline: keine falsche Erfolgsmeldung
 
-**69 von 69 bestanden.** Screenshots: `docs/screenshots/`
+**70 von 70 bestanden.** Screenshots: `docs/screenshots/`

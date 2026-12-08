@@ -208,3 +208,9 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Untere Leiste (Handy): schwarz, aktiver Punkt rot
 - Fehler behoben: Link „Zertifikate“ (#/train#certs) führte zur Aufgabenseite; jetzt #/train/certs
 - Offen: offizielles ForHuman-Logo als Datei (public/logo.svg ist ein Platzhalter), echte Fotos ohne Personen für Hero und Schritte
+
+## Teil 1 (08.12.2026): Aufgaben vollständig bearbeitbar
+- Leitung → Aufgaben-Vorlagen → „Bearbeiten“: Titel/Hinweis DE+AR, Schicht, Häufigkeit, Wochentage, Monatstag, Intervall, Station, Rolle, Bereich, Symbol, Anleitung (SOP), Schulungslektion, Farbzone, Reinigungsmittel, Foto-Pflicht, aktiv, Messwert und Grenzwerte (nur mit Quelle)
+- Neue Aufgabe öffnet direkt die Bearbeitung
+- Jede Aufgabe zeigt „Anleitung“ und – wenn verknüpft – „Schulung“ (direkt zur Akademie-Stufe)
+- Migration 26: task_templates.train_module_id; Tests: test/templates-edit.test.js, E2E Screenshots 101/102

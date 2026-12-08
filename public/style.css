@@ -645,3 +645,7 @@ body { background: var(--bg); }
   .tile-txt { padding: 10px 8px 10px 0; } [dir=rtl] .tile-txt { padding: 10px 0 10px 8px; }
   .tile-txt b { font-size: .92rem; } .tile-txt small { font-size: .74rem; }
 }
+
+/* Aufgabe bearbeiten */
+fieldset.days { display: flex; flex-wrap: wrap; gap: 6px 14px; border: 1.5px solid var(--line); }
+fieldset.days label { font-weight: 600; }

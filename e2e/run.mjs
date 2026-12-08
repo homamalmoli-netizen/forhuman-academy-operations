@@ -784,7 +784,7 @@ try {
     await hp.goto(D + '/');
     await hp.click('[data-persona=employee_leuna]');
     await hp.locator('.task-title').waitFor();
-    await hp.locator('a.act', { hasText: 'Hilfe' }).click();
+    await hp.locator('a.act', { hasText: 'Anleitung' }).click();
     await hp.locator('.help-col[lang=ar]').waitFor();
     assert.match(await hp.locator('.help-col[lang=ar] h2').innerText(), /[؀-ۿ]/);
     await shotFull(hp, '73-hilfe-de-ar');
@@ -890,6 +890,32 @@ try {
     await e.locator('.help-col[lang=de]').getByText('Erst reinigen, dann desinfizieren', { exact: false }).waitFor();
     await e.locator('.help-col[lang=ar] h3').waitFor();
     await shotFull(e, '96-spuelbecken-anleitung');
+  });
+
+  await step('Admin: Aufgabe vollständig bearbeiten (DE/AR, Anleitung, Schulung) – Mitarbeiter sieht Anleitung und Schulung direkt', async () => {
+    const mg = await newPage();
+    await mg.goto(D + '/');
+    await mg.click('[data-persona=manager_halle]');
+    await mg.locator('header.top').waitFor();
+    await nav(mg, '#/manage/templates');
+    await mg.locator('.tpl-list li', { hasText: 'Arbeitsflächen vor Arbeitsbeginn' }).first().locator('a[href^="#/manage/tpl/"]').click();
+    await mg.locator('form[data-submit=tpl-edit]').waitFor();
+    await mg.fill('form[data-submit=tpl-edit] input[name=title_ar]', 'تنظيف أسطح العمل قبل البدء');
+    await mg.selectOption('form[data-submit=tpl-edit] select[name=train_module_id]', { index: 1 });
+    await shotFull(mg, '101-aufgabe-bearbeiten');
+    await mg.click('form[data-submit=tpl-edit] button.primary');
+    await mg.locator('.flash.ok').waitFor();
+    const e = await newPage();
+    await e.goto(D + '/');
+    await e.click('[data-persona=employee_halle]');
+    await e.locator('.period-tiles').waitFor();
+    await nav(e, '#/tasks/daily');
+    await e.locator('a.task-row', { hasText: 'Arbeitsflächen vor Arbeitsbeginn' }).first().click();
+    await e.locator('a.act', { hasText: 'Anleitung' }).waitFor();
+    await e.locator('a.act', { hasText: 'Schulung' }).waitFor();
+    await shotFull(e, '102-aufgabe-anleitung-schulung');
+    await e.locator('a.act', { hasText: 'Schulung' }).click();
+    await e.locator('.course-layout').waitFor();
   });
 
   await step('Design 2.0: Start, Lernfortschritt, Kursseite in DE und AR bei 360/390/768/1024/1440 px – keine Überlagerung, AR-Seitenleiste rechts', async () => {

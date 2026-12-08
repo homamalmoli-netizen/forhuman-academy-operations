@@ -1,5 +1,5 @@
 // ForHuman Academy & Operations – Oberfläche (ohne Build-Schritt, reine ES-Module).
-import { icon } from './icons.js';
+import { icon, ICONS } from './icons.js';
 import { t, LANG_NAMES, SPEECH, RTL } from './i18n.js';
 import { classifyCode } from '/shared/codes.js';
 import * as Drafts from './drafts.js';
@@ -190,7 +190,8 @@ function taskCard(n) {
         ${n.photo_pair ? `${photoField('before', tr('photo_before'))}${photoField('evidence', tr('photo_after'))}` : n.requires_photo ? photoField('evidence', tr('photo_required')) : ''}
         <div class="actions">
           ${canSpeak() ? `<button class="act" data-action="speak" data-text="${esc(sayText)}">${icon('speak')}<span>${esc(tr('btn_speak'))}</span></button>` : ''}
-          <a class="act" href="#/taskhelp/${n.id}">${icon('help')}<span>${esc(tr('btn_help'))}</span></a>
+          <a class="act" href="#/taskhelp/${n.id}">${icon('book')}<span>${esc(tr('btn_guide_task'))}</span></a>
+          ${n.training ? `<a class="act" href="#/train/${n.training.id}">${icon('school')}<span>${esc(tr('btn_training'))}</span></a>` : ''}
           ${n.link === 'inventory' ? `<a class="act" href="#/inventory">${icon('box')}<span>${esc(tr('open_inventory'))}</span></a>` : ''}
           ${n.link === 'daily_early' || n.link === 'daily_late' ? `<a class="act" href="#/daily/${n.link === 'daily_early' ? 'early' : 'late'}">${icon('box')}<span>${esc(tr('daily_inventory'))}</span></a>` : ''}
           ${n.link === 'pest_check' ? `<a class="act" href="#/pest">${icon('bug')}<span>${esc(tr('pest_check'))}</span></a>` : ''}
@@ -1334,7 +1335,7 @@ function manageNav(active) {
 async function viewManage(sub = 'dashboard', arg) {
   const __seq = renderSeq;
   try {
-    const fn = { haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers }[sub] || mDashboard;
+    const fn = { haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, tpl: mTpl, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers }[sub] || mDashboard;
     const html = await fn(arg);
     render(__seq, `${manageNav(sub)}<div class="manage">${html}</div>`);
   } catch (e) { render(__seq, `${manageNav(sub)}${errorBox(e)}`); }
@@ -1937,6 +1938,8 @@ async function mTemplates() {
     ${Object.entries(byShift).map(([s, arr]) => `<h2>${SHIFT_DE[s]}</h2><ul class="tpl-list">${arr.map((tp) => `<li class="${tp.active ? '' : 'inactive'}">
       <span>${icon(tp.icon)} <b>${esc(tp.title.de)}</b> <small class="badge">${esc(tp.station_name || 'Allgemein')}</small> <small>${esc(tp.frequency)}${tp.frequency !== 'monthly' ? ' · Tage ' + esc(tp.weekdays) : ' · Tag ' + tp.month_day}${tp.measure_unit ? ' · Messwert ' + esc(tp.measure_unit) + (tp.limit_min != null || tp.limit_max != null ? ` (${tp.limit_min ?? '–'}…${tp.limit_max ?? '–'})` : ' (kein Grenzwert)') : ''}</small></span>
       <span class="tpl-actions">
+        <a class="small primary" href="#/manage/tpl/${tp.id}">${icon('edit')} Bearbeiten</a>
+        ${tp.sop_id ? `<small class="badge ok">${icon('book')} Anleitung</small>` : '<small class="badge warn">ohne Anleitung</small>'}${tp.train_module_id ? `<small class="badge ok">${icon('school')} Schulung</small>` : ''}
         <button class="small" data-action="tpl-move" data-id="${tp.id}" data-dir="up" aria-label="nach oben">${icon('up')}</button>
         <button class="small" data-action="tpl-move" data-id="${tp.id}" data-dir="down" aria-label="nach unten">${icon('down')}</button>
         <button class="small ${tp.requires_photo ? 'on' : ''}" data-action="tpl-photo" data-id="${tp.id}" data-val="${tp.requires_photo ? 0 : 1}">${icon('camera')} ${tp.requires_photo ? 'Pflicht' : 'optional'}</button>
@@ -1953,6 +1956,56 @@ async function mTemplates() {
       <label>Bereich<select name="category"><option value="routine">Routine</option><option value="cleaning">Reinigung</option><option value="maintenance">Wartung</option><option value="hygiene">Hygiene</option><option value="haccp">HACCP</option></select></label>
       <label>Intervall in Tagen ab letzter Erledigung (optional, z. B. Wartung)<input name="interval_days" type="number" min="1" max="365"></label>
       <label class="check"><input type="checkbox" name="requires_photo"> Foto Pflicht</label></div><button class="primary">${icon('add')} Anlegen</button></form>`;
+}
+
+// Aufgabe vollständig bearbeiten (Admin/Leitung): Texte DE/AR, Plan, Station, Anleitung, Schulung, Reinigung, Nachweis
+const CAT_DE = { routine: 'Routine', hygiene: 'Hygiene', cleaning: 'Reinigung', haccp: 'HACCP', equipment: 'Geräte', goods: 'Ware', pest: 'Schädlinge', maintenance: 'Wartung', safety: 'Arbeitsschutz' };
+const ZONE_DE = { raw_poultry: 'Rohgeflügel', food_contact: 'Lebensmittelkontakt', general: 'Allgemeine Flächen', wc: 'WC' };
+async function mTpl(id) {
+  const d = await get(`/api/templates/${Number(id)}`);
+  const t = d.template;
+  const opt = (v, label, cur) => `<option value="${esc(v)}" ${String(cur ?? '') === String(v) ? 'selected' : ''}>${esc(label)}</option>`;
+  const days = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+  const icons = Object.keys(ICONS).filter((k) => !['light', 'lightOff', 'back', 'next', 'up', 'down', 'chev', 'logout', 'lang', 'history'].includes(k));
+  return `<a class="back-link" href="#/manage/templates">${icon('back')} Aufgaben-Vorlagen</a>
+    <h1>${icon(t.icon)} Aufgabe bearbeiten</h1>
+    <form data-submit="tpl-edit" data-id="${t.id}" class="form">
+      <section class="card form"><h2>${icon('lang')} Texte</h2><div class="grid2">
+        <label>Titel Deutsch<input name="title_de" required maxlength="120" value="${esc(t.title.de || '')}"></label>
+        <label lang="ar" dir="rtl">العنوان بالعربية<input name="title_ar" maxlength="120" value="${esc(t.title.ar || '')}"></label>
+        <label>Hinweis Deutsch (ein Satz)<input name="hint_de" maxlength="200" value="${esc(t.hint.de || '')}"></label>
+        <label lang="ar" dir="rtl">ملاحظة بالعربية<input name="hint_ar" maxlength="200" value="${esc(t.hint.ar || '')}"></label></div>
+        <p class="note">Arabisch leer lassen, wenn noch nicht geprüft – dann sehen Mitarbeitende den deutschen Text.</p></section>
+      <section class="card form"><h2>${icon('history')} Wann</h2><div class="grid2">
+        <label>Schicht<select name="shift">${Object.entries(SHIFT_DE).map(([k, v]) => opt(k, v, t.shift)).join('')}</select></label>
+        <label>Häufigkeit<select name="frequency">${opt('daily', 'täglich', t.frequency)}${opt('weekly', 'wöchentlich', t.frequency)}${opt('monthly', 'monatlich', t.frequency)}</select></label>
+        <label>Monatstag (nur monatlich, 1–28)<input name="month_day" type="number" min="1" max="28" value="${t.month_day ?? ''}"></label>
+        <label>Intervall in Tagen ab letzter Erledigung (optional)<input name="interval_days" type="number" min="1" max="365" value="${t.interval_days ?? ''}"></label></div>
+        <fieldset class="days"><legend>Wochentage</legend>${days.map((x, i) => `<label class="check"><input type="checkbox" name="wd${i + 1}" ${t.weekdays.includes(String(i + 1)) ? 'checked' : ''}> ${x}</label>`).join('')}</fieldset></section>
+      <section class="card form"><h2>${icon('store')} Wer und wo</h2><div class="grid2">
+        <label>Station<select name="station_id">${opt('', 'Allgemein', t.station_id)}${d.stations.map((x) => opt(x.id, x.name, t.station_id)).join('')}</select></label>
+        <label>Rolle<select name="role">${opt('all', 'alle', t.role)}${opt('shift_lead', 'nur Schichtführung', t.role)}</select></label>
+        <label>Bereich<select name="category">${Object.entries(CAT_DE).map(([k, v]) => opt(k, v, t.category)).join('')}</select></label>
+        <label>Symbol<select name="icon">${icons.map((k) => opt(k, k, t.icon)).join('')}</select></label></div></section>
+      <section class="card form"><h2>${icon('book')} Anleitung und Schulung</h2>
+        <p class="note">Die Aufgabe zeigt direkt die Anleitung (nur freigegebene Version) und die Schulungslektion.</p><div class="grid2">
+        <label>Anleitung (SOP)<select name="sop_id">${opt('', '– keine –', t.sop_id)}${d.sops.map((x) => opt(x.id, `${x.title} (${x.code})${x.approved ? '' : ' – noch nicht freigegeben'}`, t.sop_id)).join('')}</select></label>
+        <label>Schulungslektion<select name="train_module_id">${opt('', '– keine –', t.train_module_id)}${d.modules.map((x) => opt(x.id, x.label, t.train_module_id)).join('')}</select></label></div>
+        <a class="small" href="#/manage/sops">${icon('edit')} Anleitungen bearbeiten</a></section>
+      <section class="card form"><h2>${icon('spray')} Reinigung</h2><div class="grid2">
+        <label>Farbzone der Utensilien<select name="zone">${opt('', '–', t.zone)}${d.zones.map((z) => opt(z, ZONE_DE[z] || z, t.zone)).join('')}</select></label>
+        <label>Reinigungsmittel<select name="cleaning_product_id">${opt('', '–', t.cleaning_product_id)}${d.products.map((p) => opt(p.id, p.name + (p.status === 'approved' ? '' : ' (Entwurf)'), t.cleaning_product_id)).join('')}</select></label></div>
+        <p class="note">Dosierung, Einwirkzeit und Schutzausrüstung kommen nur aus dem freigegebenen Mittel – nicht aus der Aufgabe.</p></section>
+      <section class="card form"><h2>${icon('camera')} Nachweis</h2><div class="grid2">
+        <label class="check"><input type="checkbox" name="requires_photo" ${t.requires_photo ? 'checked' : ''}> Foto Pflicht</label>
+        <label class="check"><input type="checkbox" name="active" ${t.active ? 'checked' : ''}> Aktiv</label>
+        <label>Messwert-Einheit (z. B. °C, leer = kein Messwert)<input name="measure_unit" maxlength="12" value="${esc(t.measure_unit || '')}"></label>
+        <label>Quelle der Grenzwerte (HACCP-Plan / Hersteller)<input name="limit_source" maxlength="200" value="${esc(t.limit_source || '')}"></label>
+        <label>Grenzwert min<input name="limit_min" type="number" step="0.1" value="${t.limit_min ?? ''}"></label>
+        <label>Grenzwert max<input name="limit_max" type="number" step="0.1" value="${t.limit_max ?? ''}"></label></div>
+        <p class="note">Grenzwerte nur mit Quelle. Die App erfindet keine Werte.</p></section>
+      <button class="primary block">${icon('check')} Speichern</button>
+    </form>`;
 }
 
 async function mTraining() {
@@ -2450,7 +2503,15 @@ document.addEventListener('submit', async (ev) => {
       case 'retrain-review': await post(`/api/retrainings/${form.dataset.id}/review`, { approve: submitter?.value === 'yes', module_id: Number(fd.module_id), note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'problem-action': await post(`/api/problems/${form.dataset.id}/${submitter?.value === 'rework' ? 'rework' : 'resolve'}`, { note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'approve-shift': await post('/api/shifts/approve', { branch: S.branch, shift: form.dataset.shift, date: form.dataset.date, note: fd.note }); S.flash = { type: 'ok', text: 'Schicht freigegeben' }; break;
-      case 'tpl-new': await post('/api/templates', { branch: S.branch, shift: fd.shift, title_de: fd.title_de, hint_de: fd.hint_de, requires_photo: !!fd.requires_photo, station_id: fd.station_id || null, category: fd.category, interval_days: fd.interval_days }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'tpl-edit': {
+        const wd = [1, 2, 3, 4, 5, 6, 7].filter((i) => fd['wd' + i]).join('');
+        await api('PATCH', `/api/templates/${form.dataset.id}`, { title_de: fd.title_de, title_ar: fd.title_ar, hint_de: fd.hint_de, hint_ar: fd.hint_ar, shift: fd.shift, frequency: fd.frequency,
+          month_day: fd.month_day, interval_days: fd.interval_days, weekdays: wd, station_id: fd.station_id || null, role: fd.role, category: fd.category, icon: fd.icon,
+          sop_id: fd.sop_id || null, train_module_id: fd.train_module_id || null, zone: fd.zone, cleaning_product_id: fd.cleaning_product_id, requires_photo: !!fd.requires_photo, active: !!fd.active,
+          measure_unit: fd.measure_unit, limit_source: fd.limit_source, limit_min: fd.limit_min, limit_max: fd.limit_max });
+        S.flash = { type: 'ok', text: tr('saved') }; break;
+      }
+      case 'tpl-new': { const r = await post('/api/templates', { branch: S.branch, shift: fd.shift, title_de: fd.title_de, hint_de: fd.hint_de, requires_photo: !!fd.requires_photo, station_id: fd.station_id || null, category: fd.category, interval_days: fd.interval_days }); S.flash = { type: 'ok', text: tr('saved') }; location.hash = `#/manage/tpl/${r.id}`; break; }
       case 'assign-code': await post(`/api/goods/unknown/${form.dataset.id}/assign`, { item_id: Number(fd.item_id) }); S.flash = { type: 'ok', text: 'Code zugeordnet' }; break;
       case 'item-new': await post('/api/items', { ...fd, branch: S.branch, needs_temperature: !!fd.needs_temperature }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'receipt-doc': await post('/api/goods/documents', { branch: S.branch, receipt_no: fd.receipt_no, media_id: S.photo?.purpose === 'receipt' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: 'ok', text: tr('saved') }; break;
