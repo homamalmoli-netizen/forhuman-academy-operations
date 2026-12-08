@@ -19,11 +19,14 @@ export function academyRequired(db, branchId) {
   return areas.filter((a) => codes.includes(a.code));
 }
 export function academyStatus(db, userId, branchId) {
-  const mods = academyRequired(db, branchId).map((a) => ({ ...db.prepare('SELECT id FROM train_modules WHERE area_id = ? AND level = 1').get(a.id), code: a.code, title: JSON.parse(a.title) })).filter((m) => m.id);
+  const mods = academyRequired(db, branchId).map((a) => ({ ...db.prepare('SELECT id, content_status FROM train_modules WHERE area_id = ? AND level = 1').get(a.id), code: a.code, title: JSON.parse(a.title) })).filter((m) => m.id);
   const done = (m) => !!db.prepare('SELECT 1 FROM train_certificates WHERE user_id = ? AND module_id = ? AND branch_id = ?').get(userId, m.id, branchId);
   const passed = (m) => !!db.prepare('SELECT 1 FROM train_attempts WHERE user_id = ? AND module_id = ? AND branch_id = ? AND passed = 1').get(userId, m.id, branchId);
-  const list = mods.map((m) => ({ id: m.id, code: m.code, title: m.title, state: done(m) ? 'certified' : passed(m) ? 'needs_practical' : 'open' }));
-  return { total: list.length, done: list.filter((m) => m.state === 'certified').length, modules: list };
+  // Ein Zertifikat zählt nur, wenn der Inhalt der Stufe vom Betreiber freigegeben ist (ungeprüfte Inhalte gelten nicht als abgeschlossen)
+  const list = mods.map((m) => ({ id: m.id, code: m.code, title: m.title, content_approved: m.content_status === 'approved',
+    state: done(m) ? (m.content_status === 'approved' ? 'certified' : 'unapproved') : passed(m) ? 'needs_practical' : 'open' }));
+  const ok = list.filter((m) => m.state === 'certified').length;
+  return { total: list.length, done: ok, percent: list.length ? Math.round((ok * 100) / list.length) : 0, modules: list };
 }
 
 // Hygiene-Check vor Schichtbeginn: betriebliche Standards (keine medizinischen Fragen, keine Diagnosen, kein Freitext).
@@ -104,7 +107,7 @@ export function registerReadiness({ route, db, needUser, needBranch, HttpError, 
       .map((h) => { const a = h.answers ? JSON.parse(h.answers) : {}; const no = Object.keys(a).filter((k) => a[k] === 'no');
         return { id: h.id, user_id: h.user_id, name: h.display_name, shift: h.shift, work_date: h.work_date, created_at: h.created_at, no, can_clear: !no.some((k) => NON_OVERRIDABLE.includes(k)) }; });
     return { people: people.map((p) => ({ ...p, ...readiness(db, p.id, branchId) })), pending,
-      gate_release: setting(db, branchId, 'gate_release', '1') === '1', gate_hygiene: setting(db, branchId, 'gate_hygiene', '1') === '1',
+      gate_release: setting(db, branchId, 'gate_release', '1') === '1', gate_hygiene: setting(db, branchId, 'gate_hygiene', '1') === '1', station_exam_required: setting(db, branchId, 'station_exam_required', '1') === '1',
       retention_days: Number(setting(db, branchId, 'hygiene_retention_days', '30')) };
   });
 
@@ -148,6 +151,7 @@ export function registerReadiness({ route, db, needUser, needBranch, HttpError, 
     const put = (k, v) => db.prepare('INSERT INTO branch_settings (branch_id, key, value) VALUES (?,?,?) ON CONFLICT (branch_id, key) DO UPDATE SET value = excluded.value').run(branchId, k, v);
     if (ctx.body.gate_release !== undefined) put('gate_release', ctx.body.gate_release ? '1' : '0');
     if (ctx.body.gate_hygiene !== undefined) put('gate_hygiene', ctx.body.gate_hygiene ? '1' : '0');
+    if (ctx.body.station_exam_required !== undefined) put('station_exam_required', ctx.body.station_exam_required ? '1' : '0');
     if (ctx.body.academy_required !== undefined) {
       const v = ctx.body.academy_required;
       const codes = db.prepare('SELECT code FROM train_areas').all().map((a) => a.code);

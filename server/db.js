@@ -1251,6 +1251,35 @@ const MIGRATIONS = [
     PRIMARY KEY (template_id, material_id)
   );
   ALTER TABLE cleaning_products ADD COLUMN supplier TEXT;`,
+  // 28: Inhaltsfreigabe je Stufe, 100 % Lernpflicht vor der Prüfung, kumulative Abschlussprüfung mit Gesamtzertifikat
+  `ALTER TABLE train_modules ADD COLUMN content_status TEXT NOT NULL DEFAULT 'draft' CHECK (content_status IN ('draft','approved'));
+  ALTER TABLE train_modules ADD COLUMN content_approved_by INTEGER REFERENCES users(id);
+  ALTER TABLE train_modules ADD COLUMN content_approved_at TEXT;
+  CREATE TABLE train_learning (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    module_id INTEGER NOT NULL REFERENCES train_modules(id),
+    module_version INTEGER NOT NULL,
+    learned_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (user_id, module_id)
+  );
+  CREATE TABLE train_final_attempts (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    lang TEXT NOT NULL DEFAULT 'de',
+    plan TEXT NOT NULL,
+    started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    submitted_at TEXT, answers TEXT, score INTEGER, total INTEGER, safety_ok INTEGER, passed INTEGER
+  );
+  CREATE TABLE train_final_certificates (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    attempt_id INTEGER NOT NULL REFERENCES train_final_attempts(id),
+    code TEXT NOT NULL UNIQUE,
+    issued_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    UNIQUE (user_id, branch_id)
+  );`,
 ];
 
 export function openDb(file = ':memory:') {

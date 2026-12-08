@@ -19,6 +19,8 @@ import { LEVEL3_MORE_A } from './training-content-5a.js';
 import { LEVEL3_MORE_B } from './training-content-5b.js';
 const LEVEL3_MORE = { ...LEVEL3_MORE_A, ...LEVEL3_MORE_B };
 import { HANDBOOK } from './handbook.js';
+import { academyStatus, academyRequired } from './readiness.js';
+export const FINAL_PER_AREA = 2;   // Abschlussprüfung: Fragen je Pflichtbereich (Stufe 1)
 
 export const POOL_TARGET = 20;     // Ziel je Stufe
 export const EXAM_MIN = 5;         // darunter ist die Prüfung „in Vorbereitung“
@@ -86,7 +88,10 @@ export function moduleState(db, userId, mod, branchId) {
     unlocked = !!db.prepare('SELECT 1 FROM train_attempts WHERE user_id = ? AND module_id = ? AND branch_id = ? AND passed = 1').get(userId, prev.id, branchId);
   }
   const state = cert ? 'certified' : passed ? 'needs_practical' : !unlocked ? 'locked' : pool < EXAM_MIN ? 'preparing' : 'open';
-  return { state, unlocked, pool, pool_target: POOL_TARGET, exam_ready: pool >= EXAM_MIN, certificate: cert || null, last_attempt: last || null };
+  // 100 % Lernpflicht: alle Lernschritte der aktuellen Version durchgearbeitet, bevor die Prüfung startet
+  const learned = mod.version != null && !!db.prepare('SELECT 1 FROM train_learning WHERE user_id = ? AND module_id = ? AND module_version = ?').get(userId, mod.id, mod.version);
+  return { state, unlocked, pool, pool_target: POOL_TARGET, exam_ready: pool >= EXAM_MIN, certificate: cert || null, last_attempt: last || null,
+    learned, content_approved: mod.content_status === 'approved' };
 }
 
 function issueCertificate(db, userId, mod, branchId, attemptId) {
@@ -144,7 +149,7 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
     const steps = content[L]?.steps?.length ? content[L].steps : content.de?.steps || [];
     return { id: m.id, area: pick(j(a.title), L), area_code: a.code, level: m.level, level_label: pick(LEVELS[m.level], L), title: modTitle(a, m, L),
       lang: L, translation_reviewed: m.reviewed_langs.split(',').includes(L), steps, video_url: m.video_url, open_points: j(m.open_points, []),
-      practical_required: !!m.practical_required, pass_percent: PASS_PERCENT, ...moduleState(db, u.id, m, branchId) };
+      practical_required: !!m.practical_required, pass_percent: PASS_PERCENT, steps_de_count: (content.de?.steps || []).length, ...moduleState(db, u.id, m, branchId) };
   });
 
   // Prüfung starten: Fragen (max. 20) und Antworten werden serverseitig zufällig gemischt.
@@ -155,6 +160,7 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
     const st = moduleState(db, u.id, m, branchId);
     if (!st.unlocked) throw new HttpError(403, 'locked', 'Erst die vorherige Stufe bestehen');
     if (!st.exam_ready) throw new HttpError(409, 'not_ready', 'Für diese Stufe sind noch nicht genug Fragen freigegeben');
+    if (!st.learned) throw new HttpError(409, 'learn_first', 'Erst alle Lernschritte durcharbeiten (100 %), dann die Prüfung');
     const L = langOf(ctx, ctx.body.lang);
     const qs = shuffle(db.prepare("SELECT * FROM train_questions WHERE module_id = ? AND status = 'active'").all(m.id)).slice(0, POOL_TARGET);
     const plan = qs.map((q) => ({ q: q.id, order: shuffle(j(q.content).de.options.map((_, i) => i)) }));
@@ -230,14 +236,127 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
     return { ok: true, certificate: code };
   });
 
+  // 100 % Lernpflicht: Person bestätigt, alle Lernschritte durchgearbeitet zu haben (gilt je Version des Inhalts)
+  route('POST', '/api/train/modules/:id/learned', (ctx) => {
+    const u = needUser(ctx);
+    const branchId = needBranch(ctx, ctx.body.branch);
+    const m = modFor(ctx.params.id);
+    if (!areaVisible(db, u, branchId, areaOf(m).audience)) throw notFound();
+    const st = moduleState(db, u.id, m, branchId);
+    if (!st.unlocked) throw new HttpError(403, 'locked', 'Erst die vorherige Stufe bestehen');
+    const steps = j(m.content).de?.steps || [];
+    if (Number(ctx.body.steps_seen) !== steps.length) throw bad('steps_seen', 'Bitte alle Lernschritte ansehen');
+    db.prepare(`INSERT INTO train_learning (user_id, module_id, module_version) VALUES (?,?,?)
+      ON CONFLICT (user_id, module_id) DO UPDATE SET module_version = excluded.module_version, learned_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`).run(u.id, m.id, m.version);
+    return { ok: true };
+  });
+
+  // Betreiber gibt den Inhalt einer Stufe frei (erst dann zählt ein Zertifikat für die Freigabe zur Arbeit)
+  route('POST', '/api/admin/train/modules/:id/approval', (ctx) => {
+    const a = needAdmin(ctx);
+    const m = modFor(ctx.params.id);
+    if (!ctx.body.approve) {
+      db.prepare("UPDATE train_modules SET content_status = 'draft', content_approved_by = NULL, content_approved_at = NULL WHERE id = ?").run(m.id);
+      audit(db, { actor: a.id, action: 'train_content_revoke', entity: 'train_module', id: m.id });
+      return { ok: true, content_status: 'draft' };
+    }
+    const missing = [];
+    if (!(j(m.content).de?.steps || []).length) missing.push('Lernschritte');
+    if (db.prepare("SELECT COUNT(*) n FROM train_questions WHERE module_id = ? AND status = 'active'").get(m.id).n < EXAM_MIN) missing.push(`mindestens ${EXAM_MIN} Prüfungsfragen`);
+    if (j(m.open_points, []).length) missing.push('offene Punkte klären');
+    if (missing.length) throw new HttpError(409, 'incomplete', `Für die Freigabe fehlt: ${missing.join(', ')}`);
+    db.prepare("UPDATE train_modules SET content_status = 'approved', content_approved_by = ?, content_approved_at = ? WHERE id = ?").run(a.id, new Date().toISOString(), m.id);
+    audit(db, { actor: a.id, action: 'train_content_approve', entity: 'train_module', id: m.id, payload: { version: m.version } });
+    return { ok: true, content_status: 'approved' };
+  });
+
+  // --- Kumulative Abschlussprüfung: erst bei 100 % (alle Pflichtbereiche Stufe 1 zertifiziert und freigegeben) ---
+  const finalInfo = (u, branchId) => {
+    const ac = academyStatus(db, u.id, branchId);
+    const cert = db.prepare('SELECT code, issued_at FROM train_final_certificates WHERE user_id = ? AND branch_id = ?').get(u.id, branchId);
+    const last = db.prepare('SELECT score, total, passed, safety_ok, submitted_at FROM train_final_attempts WHERE user_id = ? AND branch_id = ? AND submitted_at IS NOT NULL ORDER BY id DESC LIMIT 1').get(u.id, branchId);
+    return { total: ac.total, done: ac.done, percent: ac.percent, unlocked: ac.total > 0 && ac.done === ac.total, open: ac.modules.filter((x) => x.state !== 'certified').map((x) => ({ id: x.id, title: x.title, state: x.state })),
+      per_area: FINAL_PER_AREA, pass_percent: PASS_PERCENT, certificate: cert || null, last_attempt: last || null };
+  };
+  route('GET', '/api/train/final', (ctx) => {
+    const u = needUser(ctx);
+    const branchId = needBranch(ctx, ctx.query.get('branch'));
+    const L = langOf(ctx);
+    const f = finalInfo(u, branchId);
+    return { ...f, open: f.open.map((x) => ({ ...x, title: pick(x.title, L) })) };
+  });
+  route('POST', '/api/train/final/start', (ctx) => {
+    const u = needUser(ctx);
+    const branchId = needBranch(ctx, ctx.body.branch);
+    const f = finalInfo(u, branchId);
+    if (!f.unlocked) throw new HttpError(409, 'not_complete', `Erst alle Pflichtbereiche abschließen (${f.done} von ${f.total})`);
+    const L = langOf(ctx, ctx.body.lang);
+    const plan = [];
+    for (const a of academyRequired(db, branchId)) {
+      const mod = db.prepare('SELECT id FROM train_modules WHERE area_id = ? AND level = 1').get(a.id);
+      if (!mod) continue;
+      const qs = shuffle(db.prepare("SELECT * FROM train_questions WHERE module_id = ? AND status = 'active'").all(mod.id));
+      const safety = qs.find((q) => q.safety);
+      const pickQ = [...(safety ? [safety] : []), ...qs.filter((q) => q !== safety)].slice(0, FINAL_PER_AREA);
+      for (const q of pickQ) plan.push({ q: q.id, order: shuffle(j(q.content).de.options.map((_, i) => i)) });
+    }
+    const id = Number(db.prepare('INSERT INTO train_final_attempts (user_id, branch_id, lang, plan) VALUES (?,?,?,?)').run(u.id, branchId, L, JSON.stringify(shuffle(plan))).lastInsertRowid);
+    return { attempt_id: id, questions: plan.length };
+  });
+  const finalFor = (ctx, id) => {
+    const u = needUser(ctx);
+    const t = db.prepare('SELECT * FROM train_final_attempts WHERE id = ?').get(Number(id));
+    if (!t || t.user_id !== u.id) throw notFound();
+    if (t.submitted_at) throw new HttpError(409, 'submitted', 'Diese Prüfung ist schon abgegeben');
+    return { u, t };
+  };
+  route('GET', '/api/train/final/attempts/:id', (ctx) => {
+    const { t } = finalFor(ctx, ctx.params.id);
+    const L = langOf(ctx);
+    const plan = j(t.plan, []); const map = qMap(plan);
+    return { id: t.id, lang: L, pass_percent: PASS_PERCENT,
+      questions: plan.map((p, i) => { const q = map.get(p.q); const c = j(q.content); const lc = c[L] || c.de; return { index: i, safety: !!q.safety, q: lc.q, options: p.order.map((k) => lc.options[k]) }; }) };
+  });
+  route('POST', '/api/train/final/attempts/:id/submit', (ctx) => {
+    const { u, t } = finalFor(ctx, ctx.params.id);
+    if (Date.now() - Date.parse(t.started_at) > ATTEMPT_HOURS * 3600e3) throw new HttpError(409, 'expired', 'Zeit abgelaufen – bitte neu starten');
+    const plan = j(t.plan, []); const map = qMap(plan);
+    const answers = Array.isArray(ctx.body.answers) ? ctx.body.answers.map((x) => (x === null || x === '' ? null : Number(x))) : [];
+    if (answers.length !== plan.length || answers.some((x) => x === null || !Number.isInteger(x))) throw bad('answers', 'Bitte alle Fragen beantworten');
+    const L = LANGS.includes(ctx.body.lang) ? ctx.body.lang : t.lang;
+    const results = plan.map((p, i) => {
+      const q = map.get(p.q); const c = j(q.content); const lc = c[L] || c.de;
+      if (answers[i] < 0 || answers[i] >= p.order.length) throw bad('answers');
+      const correct = p.order[answers[i]] === 0;
+      return { index: i, correct, safety: !!q.safety, q: lc.q, given: lc.options[p.order[answers[i]]], right: lc.options[0], explain: correct ? null : (lc.explain || null) };
+    });
+    const score = results.filter((r) => r.correct).length;
+    const safetyOk = results.every((r) => !r.safety || r.correct);
+    const passed = safetyOk && score * 100 >= PASS_PERCENT * plan.length;
+    let certificate = null;
+    tx(db, () => {
+      db.prepare('UPDATE train_final_attempts SET submitted_at = ?, answers = ?, score = ?, total = ?, safety_ok = ?, passed = ?, lang = ? WHERE id = ?')
+        .run(new Date().toISOString(), JSON.stringify(answers), score, plan.length, safetyOk ? 1 : 0, passed ? 1 : 0, L, t.id);
+      if (passed && !db.prepare('SELECT 1 FROM train_final_certificates WHERE user_id = ? AND branch_id = ?').get(u.id, t.branch_id)) {
+        certificate = 'FH-G-' + randomBytes(5).toString('hex').toUpperCase();
+        db.prepare('INSERT INTO train_final_certificates (user_id, branch_id, attempt_id, code) VALUES (?,?,?,?)').run(u.id, t.branch_id, t.id, certificate);
+      }
+      audit(db, { actor: u.id, branch: t.branch_id, action: 'train_final_exam', entity: 'train_final', id: t.id, payload: { score, total: plan.length, safety_ok: safetyOk, passed } });
+    });
+    return { score, total: plan.length, percent: Math.round((score * 100) / plan.length), pass_percent: PASS_PERCENT, safety_ok: safetyOk, passed, certificate, results, final: true };
+  });
+
   route('GET', '/api/train/certificates', (ctx) => {
     const u = needUser(ctx);
     const L = langOf(ctx);
-    return db.prepare(`SELECT c.code, c.issued_at, c.branch_id, m.level, a.title, b.name branch, s.signed_at, su.display_name signed_by
+    const list = db.prepare(`SELECT c.code, c.issued_at, c.branch_id, m.level, a.title, b.name branch, s.signed_at, su.display_name signed_by
       FROM train_certificates c JOIN train_modules m ON m.id = c.module_id JOIN train_areas a ON a.id = m.area_id JOIN branches b ON b.id = c.branch_id
       LEFT JOIN train_signoffs s ON s.user_id = c.user_id AND s.module_id = c.module_id AND s.branch_id = c.branch_id LEFT JOIN users su ON su.id = s.signed_by
       WHERE c.user_id = ? ORDER BY c.issued_at DESC`).all(u.id)
       .map((r) => ({ code: r.code, issued_at: r.issued_at, branch: r.branch, title: `${pick(j(r.title), L)} · ${pick(LEVELS[r.level], L)}`, signed_by: r.signed_by, signed_at: r.signed_at }));
+    const finals = db.prepare('SELECT f.code, f.issued_at, b.name branch FROM train_final_certificates f JOIN branches b ON b.id = f.branch_id WHERE f.user_id = ?').all(u.id)
+      .map((r) => ({ ...r, final: true, title: pick({ de: 'Gesamtzertifikat ForHuman Akademie', en: 'ForHuman Academy overall certificate', ar: 'الشهادة الشاملة لأكاديمية ForHuman' }, L) }));
+    return [...finals, ...list];
   });
 
   // Leitung/Trainer: Matrix Personen × Bereiche, offene praktische Freigaben
@@ -269,7 +388,7 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
     needAdmin(ctx);
     const m = modFor(ctx.params.id); const a = areaOf(m);
     return { id: m.id, title: modTitle(a, m, 'de'), level: m.level, content: j(m.content), video_url: m.video_url || '', open_points: j(m.open_points, []),
-      practical_required: !!m.practical_required, reviewed_langs: m.reviewed_langs.split(','), version: m.version,
+      practical_required: !!m.practical_required, reviewed_langs: m.reviewed_langs.split(','), version: m.version, content_status: m.content_status, content_approved_at: m.content_approved_at,
       questions: db.prepare("SELECT * FROM train_questions WHERE module_id = ? AND status <> 'archived' ORDER BY position, id").all(m.id).map((q) => ({ id: q.id, safety: !!q.safety, status: q.status, content: j(q.content) })) };
   });
   route('PUT', '/api/train/modules/:id', (ctx) => {
@@ -284,7 +403,7 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
     const open = Array.isArray(b.open_points) ? b.open_points.map((s) => String(s).trim()).filter(Boolean).slice(0, 20) : j(m.open_points, []);
     const reviewed = Array.isArray(b.reviewed_langs) ? ['de', ...b.reviewed_langs.filter((l) => l === 'en' || l === 'ar')] : m.reviewed_langs.split(',');
     const pr = b.practical_required === undefined ? m.practical_required : (b.practical_required ? 1 : 0);
-    db.prepare('UPDATE train_modules SET content = ?, video_url = ?, open_points = ?, practical_required = ?, reviewed_langs = ?, version = version + 1, updated_by = ?, updated_at = ? WHERE id = ?')
+    db.prepare("UPDATE train_modules SET content = ?, video_url = ?, open_points = ?, practical_required = ?, reviewed_langs = ?, version = version + 1, updated_by = ?, updated_at = ?, content_status = 'draft', content_approved_by = NULL, content_approved_at = NULL WHERE id = ?")
       .run(JSON.stringify(content), video, JSON.stringify(open), pr, [...new Set(reviewed)].join(','), admin.id, new Date().toISOString(), m.id);
     audit(db, { actor: admin.id, action: 'train_module_edit', entity: 'train_module', id: m.id, payload: { video: !!video, open_points: open.length } });
     return { ok: true };
