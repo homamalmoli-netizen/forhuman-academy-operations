@@ -649,3 +649,15 @@ body { background: var(--bg); }
 /* Aufgabe bearbeiten */
 fieldset.days { display: flex; flex-wrap: wrap; gap: 6px 14px; border: 1.5px solid var(--line); }
 fieldset.days label { font-weight: 600; }
+
+/* Richtig/Falsch-Beispiele: grüner Haken, rotes X */
+.examples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0; grid-column: 1 / -1; width: 100%; }
+.ex { position: relative; margin: 0; border-radius: 14px; overflow: hidden; background: #fff; border: 3px solid; display: grid; }
+.ex-good { border-color: #1d7a3a; } .ex-bad { border-color: #c62828; }
+.ex img, .ex-ph { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: grid; place-items: center; background: #f1ece3; color: #8a8378; }
+.ex-ph .ico { width: 34px; height: 34px; } .ex-ph { align-content: center; gap: 4px; }
+.ex-mark { position: absolute; top: 6px; inset-inline-end: 6px; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 1.4rem; font-weight: 900; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+.ex-good .ex-mark { background: #1d7a3a; } .ex-bad .ex-mark { background: #c62828; }
+.ex figcaption { padding: 6px 8px; font-size: .88rem; overflow-wrap: break-word; }
+.ex-good figcaption b { color: #1d7a3a; } .ex-bad figcaption b { color: #c62828; }
+.ex-edit { margin: 0 0 14px; } .ex-col.good b { color: #1d7a3a; } .ex-col.bad b { color: #c62828; }

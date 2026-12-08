@@ -64,7 +64,8 @@ export function checklistFor(db, row, lang = 'de') {
   if (!de.length) return null;
   const loc = pick(lang);
   return { sop_id: a.sop.id, version: a.version.version_no,
-    steps: de.map((s, i) => ({ text: (loc[i] || s).text, media_id: s.media_id ?? null, video_id: s.video_id ?? null })) };
+    steps: de.map((s, i) => ({ text: (loc[i] || s).text, media_id: s.media_id ?? null, video_id: s.video_id ?? null,
+      good_id: s.good_id ?? null, bad_id: s.bad_id ?? null, good_note: (loc[i] || s).good_note || s.good_note || null, bad_note: (loc[i] || s).bad_note || s.bad_note || null })) };
 }
 
 /** Serverseitige Prüfung beim Abschließen: alle Pflichtschritte abgehakt? Gibt den Nachweis zum Speichern zurück. */
@@ -80,7 +81,7 @@ export function checkChecklist(db, row, checked, bad) {
 /** Medien einer Anleitungsversion (Fotos und Videos aller Sprachen). */
 function mediaOf(content) {
   const ids = new Set();
-  for (const L of Object.keys(content || {})) for (const s of content[L]?.steps || []) { if (s.media_id) ids.add(Number(s.media_id)); if (s.video_id) ids.add(Number(s.video_id)); }
+  for (const L of Object.keys(content || {})) for (const s of content[L]?.steps || []) for (const k of ['media_id', 'video_id', 'good_id', 'bad_id']) if (s[k]) ids.add(Number(s[k]));
   return [...ids];
 }
 
@@ -97,7 +98,7 @@ export function registerAcademyMedia({ route, db, needUser, needBranch, needAdmi
     for (const v of db.prepare("SELECT v.sop_id, v.version_no, v.status, v.content, s.code FROM sop_versions v JOIN sops s ON s.id = v.sop_id WHERE v.status IN ('draft','approved')").all()) {
       const c = j(v.content, {});
       (c.de?.steps || []).forEach((st, i) => {
-        for (const id of [st.media_id, st.video_id].filter(Boolean)) {
+        for (const id of [st.media_id, st.video_id, st.good_id, st.bad_id].filter(Boolean)) {
           const arr = usage.get(Number(id)) || [];
           arr.push({ sop_id: v.sop_id, code: v.code, title: c.de.title, version: v.version_no, status: v.status, step: i + 1 });
           usage.set(Number(id), arr);

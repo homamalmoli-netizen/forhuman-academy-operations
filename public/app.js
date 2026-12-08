@@ -555,8 +555,17 @@ function photoField(purpose, label) {
       ${ready && p.preview ? `<img class="thumb" src="${p.preview}" alt="">` : ''}</div>`;
 }
 
+// Richtig/Falsch-Beispiel: grüner Haken / rotes X; ohne Foto ein Platzhalter (Foto folgt nach Freigabe)
+function exampleBox(x) {
+  if (!x.good_id && !x.bad_id && !x.good_note && !x.bad_note) return '';
+  const fig = (k, ok) => (x[k + '_id'] || x[k + '_note'] ? `<figure class="ex ${ok ? 'ex-good' : 'ex-bad'}">
+      ${x[k + '_id'] ? `<img src="/api/media/${x[k + '_id']}" alt="" loading="lazy">` : `<span class="ex-ph">${icon('camera')}<small>${esc(tr('photo_follows'))}</small></span>`}
+      <span class="ex-mark" aria-hidden="true">${ok ? '✓' : '✗'}</span>
+      <figcaption><b>${esc(tr(ok ? 'ex_right' : 'ex_wrong'))}</b>${x[k + '_note'] ? ` · ${esc(x[k + '_note'])}` : ''}</figcaption></figure>` : '');
+  return `<div class="examples">${fig('good', true)}${fig('bad', false)}</div>`;
+}
 function stepMedia(x) {
-  return `${x.media_id ? `<img class="step-photo" src="/api/media/${x.media_id}" alt="" loading="lazy">` : ''}${x.video_id ? `<video class="step-video" src="/api/media/${x.video_id}" controls preload="metadata" playsinline></video>` : ''}`;
+  return `${exampleBox(x)}${x.media_id ? `<img class="step-photo" src="/api/media/${x.media_id}" alt="" loading="lazy">` : ''}${x.video_id ? `<video class="step-video" src="/api/media/${x.video_id}" controls preload="metadata" playsinline></video>` : ''}`;
 }
 // Pflichtschritte aus der freigegebenen Anleitung: jeder einzeln abhaken (der Server prüft es beim Abschluss)
 function checklistBox(n) {
@@ -2081,7 +2090,12 @@ async function mSops(arg) {
         <div class="sop-photo">${de.steps[k]?.media_id ? `<img class="thumb" src="/api/media/${de.steps[k].media_id}" alt=""><input type="hidden" name="media${k}" value="${de.steps[k].media_id}"><label class="check"><input type="checkbox" name="nomedia${k}"> Foto entfernen</label>` : ''}
         ${photoField('sop-' + k, `Foto für Schritt ${k + 1}`)}
         ${de.steps[k]?.video_id ? `<video class="thumb" src="/api/media/${de.steps[k].video_id}" controls preload="metadata"></video><input type="hidden" name="video${k}" value="${de.steps[k].video_id}"><label class="check"><input type="checkbox" name="novideo${k}"> Video entfernen</label>` : ''}
-        ${videoField('sopvid-' + k, `Video für Schritt ${k + 1} (optional)`)}</div>`).join('')}
+        ${videoField('sopvid-' + k, `Video für Schritt ${k + 1} (optional)`)}</div>
+        <details class="ex-edit" ${de.steps[k]?.good_id || de.steps[k]?.bad_id || de.steps[k]?.good_note || de.steps[k]?.bad_note ? 'open' : ''}><summary>${icon('eye')} Richtig/Falsch-Beispiel zu Schritt ${k + 1}</summary><div class="grid2">
+          ${['good', 'bad'].map((g) => `<div class="ex-col ${g}"><b>${g === 'good' ? '✓ Richtig' : '✗ Falsch'}</b>
+            <label>Beschriftung<input name="${g}note${k}" maxlength="200" value="${esc(de.steps[k]?.[g + '_note'] || '')}"></label>
+            ${de.steps[k]?.[g + '_id'] ? `<img class="thumb" src="/api/media/${de.steps[k][g + '_id']}" alt=""><input type="hidden" name="${g}${k}" value="${de.steps[k][g + '_id']}"><label class="check"><input type="checkbox" name="no${g}${k}"> Foto entfernen</label>` : ''}
+            ${photoField('sop' + g + '-' + k, g === 'good' ? 'Foto „richtig“' : 'Foto „falsch“')}</div>`).join('')}</div></details>`).join('')}
       <button class="primary">Neue Version speichern</button></form>
       <form data-submit="sop-applies" data-id="${s.id}" class="form card"><h2>${icon('fryer')} Gilt für Gerät</h2>
         <p class="note">Nur setzen, wenn die Anleitung genau zu diesem Gerätetyp gehört. Druckfritteusen (Henny Penny) und offene Fritteusen (Frymaster/GGM) nie mischen.</p>
@@ -2519,7 +2533,8 @@ document.addEventListener('submit', async (ev) => {
       case 'sop-save': {
         const steps = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((k) => ({ text: fd['step' + k], icon: fd['icon' + k],
           media_id: S.photos['sop-' + k]?.id || (fd['nomedia' + k] ? undefined : fd['media' + k] ? Number(fd['media' + k]) : undefined),
-          video_id: S.photos['sopvid-' + k]?.id || (fd['novideo' + k] ? undefined : fd['video' + k] ? Number(fd['video' + k]) : undefined) })).filter((s) => s.text && s.text.trim());
+          video_id: S.photos['sopvid-' + k]?.id || (fd['novideo' + k] ? undefined : fd['video' + k] ? Number(fd['video' + k]) : undefined),
+          ...Object.fromEntries(['good', 'bad'].flatMap((g) => [[g + '_id', S.photos['sop' + g + '-' + k]?.id || (fd['no' + g + k] ? undefined : fd[g + k] ? Number(fd[g + k]) : undefined)], [g + '_note', fd[g + 'note' + k] || undefined]])) })).filter((s) => s.text && s.text.trim());
         S.photos = {};
         const sops = await get('/api/admin/sops');
         const prev = sops.find((x) => x.id === Number(form.dataset.id)).versions[0].content;
