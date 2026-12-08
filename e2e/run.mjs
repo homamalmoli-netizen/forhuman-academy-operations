@@ -564,7 +564,7 @@ try {
   await step('Akademie „Ware prüfen“: Geruch, Farbe, Oberfläche mit Quelle', async () => {
     await p.locator('.area', { hasText: 'Ware prüfen' }).locator('.level-pill').first().click();
     await p.getByText('schmierig', { exact: false }).first().waitFor();
-    await p.locator('button[data-action=train-start]').waitFor();
+    await p.locator('button[data-action=train-learned]').waitFor();
     await shotFull(p, '94-akademie-ware-pruefen');
     await nav(p, '#/train');
     await p.locator('.area').first().waitFor();
@@ -572,8 +572,10 @@ try {
 
   await step('Schulung: Lernschritte, Prüfung mit gemischten Fragen, Ergebnis mit Erklärungen', async () => {
     await p.locator('.area').first().locator('.level-pill').first().click();
-    await p.locator('button[data-action=train-start]').waitFor();
+    await p.locator('button[data-action=train-learned]').waitFor();
     await shotFull(p, '52-schulung-stufe');
+    await p.click('button[data-action=train-learned]');
+    await p.locator('button[data-action=train-start]').waitFor();
     await p.click('button[data-action=train-start]');
     await p.locator('form[data-submit=train-exam] fieldset').first().waitFor();
     const n = await p.locator('form[data-submit=train-exam] fieldset').count();
@@ -989,6 +991,40 @@ try {
     await e.locator('a.task-row', { hasText: 'Arbeitsflächen vor Arbeitsbeginn' }).first().click();
     await e.locator('.mat-box', { hasText: 'Mikrofasertuch blau' }).waitFor();
     await shotFull(e, '106-aufgabe-material');
+  });
+
+  await step('Abschlussprüfung erst bei 100 %; Betreiber gibt Inhalte frei; Stationsprüfung schaltbar', async () => {
+    const e = await newPage();
+    await e.goto(D + '/');
+    await e.click('[data-persona=employee_halle]');
+    await e.locator('.period-tiles').waitFor();
+    await nav(e, '#/final');
+    await e.locator('.final-card').waitFor();
+    await e.locator('.mod-list li').first().waitFor();
+    assert.equal(await e.locator('button[data-action=final-start]').count(), 0, 'gesperrt unter 100 %');
+    await shotFull(e, '107-abschlusspruefung-gesperrt');
+    const ad = await newPage();
+    await ad.goto(D + '/');
+    await ad.click('[data-persona=admin]');
+    await ad.locator('header.top').waitFor();
+    const mod = await ad.evaluate(async () => (await fetch('/api/train?branch=1&lang=de', { headers: { 'x-fh-request': '1' } }).then((r) => r.json()))[1].levels[0].id);
+    await nav(ad, `#/manage/academy/${mod}`);
+    await ad.locator('button[data-action=train-approval]').waitFor();
+    await ad.click('button[data-action=train-approval]');
+    await ad.locator('.flash.ok').waitFor();
+    await ad.locator('button[data-action=train-approval][data-val="1"]').waitFor();
+    await ad.locator('#editor').scrollIntoViewIfNeeded();
+    await shot(ad, '108-inhalt-freigabe');
+    await nav(e, `#/train/${mod}`);
+    await e.locator('.banner', { hasText: 'nicht vom Betreiber freigegeben' }).waitFor();
+    await ad.click('button[data-action=train-approval][data-val="1"]');
+    await ad.locator('button[data-action=train-approval][data-val="0"]').waitFor();
+    const mg = await newPage();
+    await mg.goto(D + '/');
+    await mg.click('[data-persona=manager_halle]');
+    await mg.locator('header.top').waitFor();
+    await nav(mg, '#/manage/readiness');
+    await mg.locator('input[name=station_exam_required]').waitFor();
   });
 
   await step('Design 2.0: Start, Lernfortschritt, Kursseite in DE und AR bei 360/390/768/1024/1440 px – keine Überlagerung, AR-Seitenleiste rechts', async () => {

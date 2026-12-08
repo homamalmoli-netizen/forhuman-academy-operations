@@ -28,6 +28,16 @@ function timerState(t, now = Date.now()) {
 }
 
 /** Darf die Person an dieser Station arbeiten? Freigegeben, laut heutigem Plan eingeteilt (auch Einarbeitung) oder Leitung. */
+/** Stationsprüfung: alle Akademie-Bereiche, die mit der Station verknüpft sind, Stufe 1 zertifiziert und Inhalt freigegeben.
+ *  Abschaltbar je Filiale (branch_settings station_exam_required = '0'), Standard: an. */
+export function stationExam(db, userId, station, branchId) {
+  const required = (db.prepare("SELECT value FROM branch_settings WHERE branch_id = ? AND key = 'station_exam_required'").get(branchId)?.value ?? '1') === '1';
+  const areas = db.prepare("SELECT a.id, a.title FROM train_areas a WHERE a.active = 1 AND (',' || COALESCE(a.stations, '') || ',') LIKE ?").all(`%,${station.code},%`);
+  const missing = areas.filter((a) => !db.prepare(`SELECT 1 FROM train_certificates c JOIN train_modules m ON m.id = c.module_id
+    WHERE c.user_id = ? AND c.branch_id = ? AND m.area_id = ? AND m.level = 1 AND m.content_status = 'approved'`).get(userId, branchId, a.id)).map((a) => JSON.parse(a.title).de);
+  return { required, ok: missing.length === 0, missing, areas: areas.map((a) => JSON.parse(a.title).de) };
+}
+
 export function stationAccess(db, user, stationId, branchId) {
   if (!stationId || can(user, branchId, 'manager', 'shift_lead', 'admin')) return true;
   if (isCertified(db, user.id, stationId)) return true;
@@ -99,6 +109,8 @@ export function registerStations({ route, db, needUser, needBranch, lang, HttpEr
     if (!people(branchId).some((p) => p.id === userId)) throw forbidden();
     // Beobachter muss die Station selbst beherrschen (Ausnahme: Betreiber/Admin für den Start)
     if (!u.is_admin && !isCertified(db, u.id, s.id)) throw new HttpError(403, 'observer_not_certified', 'Du bist für diese Station selbst noch nicht freigegeben');
+    const se = stationExam(db, userId, s, branchId);
+    if (se.required && !se.ok) throw new HttpError(409, 'station_exam_missing', `Erst die Stationsprüfung bestehen: ${se.missing.join(', ')}`);
     if (s.course_id && !qualification(db, userId, s.course_id, branchId).exam) throw new HttpError(409, 'course_missing', 'Erst die Schulung zur Station bestehen');
     const items = db.prepare('SELECT id, critical FROM observation_items WHERE station_id = ? AND active = 1').all(s.id);
     const given = new Map((Array.isArray(ctx.body.results) ? ctx.body.results : []).map((r) => [Number(r.item_id), !!r.ok]));

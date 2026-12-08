@@ -611,6 +611,11 @@ export function seedDemo(db) {
   const demoAdmin = db.prepare("SELECT id FROM users WHERE username = 'demo.admin'").get().id;
   for (const m of db.prepare("SELECT DISTINCT user_id, branch_id FROM memberships WHERE role IN ('employee','shift_lead')").all())
     db.prepare("INSERT OR IGNORE INTO work_releases (user_id, branch_id, released_by, note) VALUES (?,?,?, 'DEMO')").run(m.user_id, m.branch_id, demoAdmin);
-  for (const b of db.prepare('SELECT id FROM branches').all())
+  for (const b of db.prepare('SELECT id FROM branches').all()) {
     db.prepare("INSERT OR REPLACE INTO branch_settings (branch_id, key, value) VALUES (?, 'gate_hygiene', '0')").run(b.id);
+    // Demo: Stationsprüfung als Voraussetzung für den Stationscheck aus (im Echtbetrieb an, unter Leitung schaltbar)
+    db.prepare("INSERT OR REPLACE INTO branch_settings (branch_id, key, value) VALUES (?, 'station_exam_required', '0')").run(b.id);
+  }
+  // Demo: Akademie-Inhalte gelten als vom Demo-Betreiber freigegeben (im Echtbetrieb Entwurf, bis der Betreiber freigibt)
+  db.prepare("UPDATE train_modules SET content_status = 'approved', content_approved_by = ?, content_approved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')").run(demoAdmin);
 }

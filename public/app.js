@@ -77,7 +77,7 @@ function shell(content, { tabs = true } = {}) {
   const sync = S.me && dr ? `<a class="sync-banner ${S.drafts.rejected ? 'bad' : ''}" href="#/drafts" role="status">${icon('cloud')} ${esc(tr('drafts_unsent'))}: ${dr}${S.drafts.rejected ? ` · ${esc(tr('drafts_rejected'))}: ${S.drafts.rejected}` : ''}</a>` : '';
   const r = location.hash;
   // Zwei Bereiche in einer App: Aufgaben und Akademie (dazu „Mehr“ und für Leitung „Leitung“)
-  const ACADEMY_ROUTES = ['#/academy', '#/train', '#/texam', '#/learn', '#/exam', '#/help', '#/handbook', '#/welcome', '#/allergens', '#/chem', '#/sop'];
+  const ACADEMY_ROUTES = ['#/academy', '#/train', '#/final', '#/texam', '#/learn', '#/exam', '#/help', '#/handbook', '#/welcome', '#/allergens', '#/chem', '#/sop'];
   const TASK_ROUTES = ['#/shift', '#/tasks', '#/task', '#/cleaning', '#/timer', '#/control', '#/drive', '#/taskhelp', '#/problem', '#/pest', '#/drafts', '#/report', '#/hold', '#/waste', '#/quality', '#/devices', '#/myproblems'];
   const active = (href) => (href === '#/academy' ? ACADEMY_ROUTES : href === '#/shift' ? TASK_ROUTES : [href]).some((x) => r.startsWith(x)) || (href === '#/shift' && (r === '' || r === '#/'));
   const tab = (href, ic, label) => `<a href="${href}" class="tab ${active(href) ? 'on' : ''}">${icon(ic)}<span>${esc(label)}</span></a>`;
@@ -434,7 +434,7 @@ async function viewHome() {
       ${tile('#/tasks/daily', 'clip', tr('tab_tasks'), daily ? `${daily.length - tOpen} ${tr('tasks_done_of')} ${daily.length}` : tr('academy_first'), '', tOpen)}
       ${tile('#/train', 'shield', tr('exams'), `${ready} ${tr('exams_ready')}`)}
       ${tile('#/train/certs', 'award', tr('certificates'), certs[0] ? certs[0].title : tr('tile_certs_sub'), 'gold')}
-      ${tile('#/train', 'report', tr('learning_progress'), `${pct} %`, 'gold')}
+      ${tile('#/final', 'award', tr('final_exam'), pct === 100 ? tr('final_ready') : `${pct} % · ${tr('final_need_100')}`, 'gold')}
       ${tile('#/more', 'apps', tr('tab_more'), tr('tile_more_sub'))}
     </div>
     <h2 class="sec-title">${icon('report')} ${esc(tr('learning_progress'))}</h2>
@@ -461,7 +461,7 @@ async function viewAcademy() {
     : `<section class="card academy-ok">${icon('check', 'big ok')} <b>${esc(tr('academy_released'))}</b><a class="secondary" href="#/shift">${esc(tr('go_tasks'))}</a></section>`;
   const tile = (href, ic, label) => `<a class="big-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
   render(__seq, `<h1 class="page-title">${icon('school')} ${esc(tr('tab_academy'))}</h1>${first}
-    <div class="persona-grid more-grid">${tile('#/train', 'school', tr('train_areas'))}${tile('#/learn', 'star', tr('courses'))}${tile('#/handbook', 'book', tr('handbook'))}
+    <div class="persona-grid more-grid">${tile('#/train', 'school', tr('train_areas'))}${tile('#/final', 'award', tr('final_exam'))}${tile('#/learn', 'star', tr('courses'))}${tile('#/handbook', 'book', tr('handbook'))}
       ${tile('#/help', 'help', tr('help_title'))}${tile('#/allergens', 'book', tr('allergens_title'))}${tile('#/chem', 'spray', tr('cleaning_agents'))}${tile('#/welcome', 'user', tr('welcome'))}</div>`);
 }
 
@@ -901,7 +901,8 @@ async function viewTrainModule(id) {
   let m, areas = [];
   try { [m, areas] = await Promise.all([get(`/api/train/modules/${id}?${qs({ branch: S.branch, lang: S.lang })}`), get(`/api/train?${qs({ branch: S.branch, lang: S.lang })}`).catch(() => [])]); }
   catch (e) { return render(__seq, errorBox(e)); }
-  const canStart = m.unlocked && m.exam_ready && m.state !== 'certified';
+  const canStart = m.unlocked && m.exam_ready && m.state !== 'certified' && m.learned;
+  const needLearn = m.unlocked && m.exam_ready && m.state !== 'certified' && !m.learned;
   const area = areas.find((a) => a.code === m.area_code);
   const p = area ? areaProgress(area) : null;
   const stIco = (l) => (l.state === 'certified' ? icon('check') : l.id === m.id ? icon('play') : l.state === 'locked' ? icon('lock') : icon('chev', 'rtl-flip'));
@@ -911,9 +912,12 @@ async function viewTrainModule(id) {
       ${m.video_url ? `<a class="media-panel" href="${esc(m.video_url)}" target="_blank" rel="noopener noreferrer">${icon('play', 'mp-play')}<span>${esc(tr('watch_video'))}</span></a>`
         : `<div class="media-panel empty">${icon('play', 'mp-play')}<span>${esc(tr('no_video'))}</span></div>`}
       ${!m.translation_reviewed ? `<div class="banner">${esc(tr('translation_unreviewed'))}</div>` : ''}
+      ${!m.content_approved ? `<div class="banner">${icon('warn')} ${esc(tr('content_unapproved'))}</div>` : ''}
       <h2 class="sec-title">${icon('list')} ${esc(tr('step_by_step'))}</h2>
       <ol class="step-cards">${m.steps.map((s, k) => `<li><span class="sc-num">${k + 1}</span><p>${esc(s)}</p></li>`).join('')}</ol>
       ${canSpeak() ? `<div class="actions"><button class="act" data-action="speak" data-text="${esc(m.steps.join('. '))}">${icon('speak')}<span>${esc(tr('btn_speak'))}</span></button></div>` : ''}
+      ${needLearn ? `<div class="learn-done card"><p>${icon('list')} ${esc(tr('learn_first_text'))}</p><button class="primary block" data-action="train-learned" data-id="${m.id}" data-n="${m.steps_de_count}">${icon('check')} ${esc(tr('learned_all'))}</button></div>`
+        : m.learned && m.state !== 'certified' ? `<p class="badge ok">${icon('check')} ${esc(tr('learned_done'))}</p>` : ''}
       ${m.open_points.length ? `<div class="banner">${icon('warn')} <b>${esc(tr('open_points'))}:</b><ul>${m.open_points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
       ${m.state === 'needs_practical' ? `<div class="banner">${icon('shield')} ${esc(tr('practical_hint'))}</div>` : ''}
     </div>
@@ -921,14 +925,48 @@ async function viewTrainModule(id) {
       ${p ? `<section class="side-card"><div class="pc-head"><h3>${esc(tr('course_progress'))}</h3><b class="gold-num">${p.pct} %</b></div>
         <span class="bar gold"><i data-w="${p.pct}"></i></span><small>${p.done} ${esc(tr('of'))} ${p.total} ${esc(tr('levels_done'))}</small></section>
       <section class="side-card"><h3>${esc(tr('course_modules'))}</h3><ol class="mod-list">${area.levels.map((l) => `<li class="${l.state} ${l.id === m.id ? 'cur' : ''}"><a href="#/train/${l.id}"><span class="mi">${stIco(l)}</span><span>${l.level}. ${esc(l.label)}</span></a></li>`).join('')}</ol></section>` : ''}
-      <section class="side-card exam-card"><h3>${icon('clip')} ${esc(tr('final_exam'))}</h3>
+      <section class="side-card exam-card"><h3>${icon('clip')} ${esc(tr('stage_exam'))}</h3>
         <p class="note">${m.pool} ${esc(tr('questions_pool'))} · ${esc(tr('pass_mark'))}: ${m.pass_percent} %</p>
         <span class="badge ${TST[m.state]}">${esc(tr('st_' + m.state))}</span>
         ${m.last_attempt ? `<p class="note">${m.last_attempt.score}/${m.last_attempt.total} · ${esc(m.last_attempt.passed ? tr('passed') : tr('failed'))}</p>` : ''}
+        ${needLearn ? `<p class="note">${icon('lock')} ${esc(tr('learn_first_short'))}</p>` : ''}
         ${canStart ? `<button class="primary block" data-action="train-start" data-id="${m.id}">${icon('play')} ${esc(m.last_attempt && !m.last_attempt.passed ? tr('repeat') : tr('start_test'))}</button>` : ''}</section>
       <section class="side-card cert-status">${icon('award', 'cs-ico')}<div><h3>${esc(tr('cert_status'))}</h3>
         ${m.certificate ? `<span class="badge ok">${icon('check')} ${esc(tr('st_certified'))}</span><small><code>${esc(m.certificate.code)}</code></small>` : `<span class="badge">${icon('check')} ${esc(tr('cert_after_exam'))}</span>`}</div></section>
     </aside></div>`);
+}
+
+// --- Kumulative Abschlussprüfung: erst bei 100 % der Pflichtbereiche, Gesamtzertifikat ------------------------------
+async function viewFinal() {
+  const __seq = renderSeq;
+  let f;
+  try { f = await get(`/api/train/final?${qs({ branch: S.branch, lang: S.lang })}`); } catch (e) { return render(__seq, errorBox(e)); }
+  render(__seq, `<nav class="crumbs"><a href="#/academy">${icon('home')}</a>${icon('chev', 'rtl-flip')}<b>${esc(tr('final_exam'))}</b></nav>
+    <div class="course-head"><span class="ch-ico">${icon('award')}</span><div><h1>${esc(tr('final_exam'))}</h1><p>${esc(tr('final_sub'))}</p></div></div>
+    <section class="prog-card final-card"><div class="pc-head"><h2>${esc(tr('your_progress'))}</h2><b>${f.percent} %</b></div><span class="bar thick ${f.unlocked ? 'gold' : ''}"><i data-w="${f.percent}"></i></span>
+      <p class="note">${f.done} ${esc(tr('of'))} ${f.total} ${esc(tr('final_areas_done'))} · ${f.per_area} ${esc(tr('final_per_area'))} · ${esc(tr('pass_mark'))}: ${f.pass_percent} %</p></section>
+    ${f.certificate ? `<section class="side-card cert-status">${icon('award', 'cs-ico')}<div><h3>${esc(tr('final_cert'))}</h3><span class="badge ok">${icon('check')} ${esc(tr('st_certified'))}</span><small><code>${esc(f.certificate.code)}</code> · ${new Date(f.certificate.issued_at).toLocaleDateString('de-DE')}</small></div></section>` : ''}
+    ${f.last_attempt && !f.certificate ? `<p class="note">${f.last_attempt.score}/${f.last_attempt.total} · ${esc(f.last_attempt.passed ? tr('passed') : tr('failed'))}</p>` : ''}
+    ${f.unlocked ? (!f.certificate ? `<button class="primary block big" data-action="final-start">${icon('play')} ${esc(tr('start_test'))}</button>` : '')
+      : `<section class="side-card"><h3>${icon('lock')} ${esc(tr('final_open'))}</h3><ul class="mod-list">${f.open.map((x) => `<li><a href="#/train/${x.id}"><span class="mi">${icon(x.state === 'unapproved' ? 'warn' : 'chev', x.state === 'unapproved' ? '' : 'rtl-flip')}</span><span>${esc(x.title)}${x.state === 'unapproved' ? ` · <small>${esc(tr('content_unapproved_short'))}</small>` : ''}</span></a></li>`).join('')}</ul></section>`}`);
+}
+async function viewFinalExam(id) {
+  const __seq = renderSeq;
+  let e;
+  try { e = await get(`/api/train/final/attempts/${id}?lang=${S.lang}`); } catch (err) { return render(__seq, errorBox(err) + `<a class="secondary" href="#/final">${esc(tr('back'))}</a>`); }
+  render(__seq, `<section class="card exam"><h1>${icon('award')} ${esc(tr('final_exam'))}</h1><p class="note">${e.questions.length} · ${esc(tr('pass_mark'))}: ${e.pass_percent} %</p>
+    <form data-submit="final-exam" data-id="${e.id}">
+    ${e.questions.map((q) => `<fieldset><legend>${q.index + 1}. ${esc(q.q)} ${q.safety ? `<span class="badge warn">${icon('shield')} ${esc(tr('safety_q'))}</span>` : ''}</legend>
+      ${q.options.map((o, k) => `<label class="option"><input type="radio" name="q${q.index}" value="${k}" required><span>${esc(o)}</span></label>`).join('')}</fieldset>`).join('')}
+    <button class="primary block">${esc(tr('submit_exam'))}</button></form></section>`);
+}
+function viewFinalResult(r) {
+  shell(`<section class="card exam-result ${r.passed ? 'ok' : 'fail'}">${icon(r.passed ? 'award' : 'warn', 'huge')}<h1>${esc(r.passed ? tr('passed') : tr('failed'))}</h1>
+    <p class="score">${r.score} / ${r.total} (${r.percent} %)</p>
+    ${!r.safety_ok ? `<div class="banner">${icon('shield')} ${esc(tr('safety_failed'))}</div>` : ''}
+    ${r.certificate ? `<p class="badge ok">${icon('award')} ${esc(tr('final_cert'))} · ${esc(r.certificate)}</p>` : ''}
+    <ol class="plain results">${r.results.filter((x) => !x.correct).map((x) => `<li class="bad">${icon('warn')} ${esc(x.q)}<br><small>${esc(tr('your_answer'))}: ${esc(x.given)}</small><br><small>✓ ${esc(tr('right_answer'))}: <b>${esc(x.right)}</b></small>${x.explain ? `<p class="note">${esc(x.explain)}</p>` : ''}</li>`).join('')}</ol>
+    <div class="row">${!r.passed ? `<button class="primary" data-action="final-start">${esc(tr('repeat'))}</button>` : ''}<a class="secondary" href="#/final">${esc(tr('final_exam'))}</a></div></section>`);
 }
 
 async function viewTrainExam(id) {
@@ -1471,6 +1509,7 @@ async function mReadiness() {
     <p class="note">Reguläre Aufgaben und Kontrolllisten erst nach Freigabe. Lernen, Handbuch und Nachweise bleiben offen. Belehrung nach §43 IfSG vor erster Tätigkeit (höchstens 3 Monate alt), Arbeitgeberbelehrung bei Aufnahme und alle 2 Jahre. Kein Rechtsrat – Fristen bitte mit Fachberatung bestätigen.</p>
     <form data-submit="readiness-settings" class="form card inline"><label class="check"><input type="checkbox" name="gate_release" ${d.gate_release ? 'checked' : ''}> Sperre bis Freigabe</label>
       <label class="check"><input type="checkbox" name="gate_hygiene" ${d.gate_hygiene ? 'checked' : ''}> Hygiene-Check vor jeder Schicht</label>
+      <label class="check"><input type="checkbox" name="station_exam_required" ${d.station_exam_required ? 'checked' : ''}> Stationscheck erst nach Stationsprüfung (Akademie)</label>
       <label>Antworten löschen nach (Tagen)<input name="retention_days" type="number" min="1" max="365" value="${d.retention_days}"></label><button class="primary">Speichern</button></form>
     <h2>Hygiene-Check: Rückfragen (${d.pending.length})</h2>
     ${d.pending.map((p) => `<form data-submit="hygiene-review" data-id="${p.id}" class="card form"><b>${esc(p.name)}</b> · ${esc(p.work_date)} · ${esc(p.shift)}
@@ -1533,6 +1572,9 @@ async function academyEditor(id) {
       <button class="primary">Speichern</button></form></details>`;
   };
   return `<h2 id="editor">${icon('edit')} ${esc(m.title)} bearbeiten <small>(Version ${m.version})</small></h2>
+    <section class="card ${m.content_status === 'approved' ? 'ok-card' : 'banner-card'}"><b>${icon(m.content_status === 'approved' ? 'check' : 'warn')} Inhalt ${m.content_status === 'approved' ? `freigegeben (${fmtTime(m.content_approved_at)})` : 'nicht freigegeben – Zertifikate zählen erst nach Freigabe'}</b>
+      <p class="note">Freigabe nur mit Lernschritten, mindestens 5 aktiven Prüfungsfragen und ohne offene Punkte. Jede Inhaltsänderung setzt die Freigabe zurück.</p>
+      <button class="${m.content_status === 'approved' ? 'secondary' : 'primary'}" data-action="train-approval" data-id="${m.id}" data-val="${m.content_status === 'approved' ? 0 : 1}">${m.content_status === 'approved' ? 'Freigabe zurücknehmen' : 'Inhalt freigeben'}</button></section>
     <form data-submit="train-module" data-id="${m.id}" class="form card">
       <label>Lernschritte DE (eine Zeile je Schritt)<textarea name="steps_de" rows="5" required>${esc(st('de'))}</textarea></label>
       <label>Lernschritte EN<textarea name="steps_en" rows="4">${esc(st('en'))}</textarea></label>
@@ -2232,6 +2274,7 @@ async function route() {
     case 'chem': return viewChem();
     case 'train': return b === 'certs' ? viewTrain(true) : b ? viewTrainModule(b) : viewTrain();
     case 'texam': return viewTrainExam(b);
+    case 'final': return b === 'exam' ? viewFinalExam(c) : viewFinal();
     case 'help': return viewHelp();
     case 'drive': return b ? viewDriveCheck(b, c) : viewDrive();
     case 'drafts': return viewDrafts();
@@ -2287,6 +2330,9 @@ document.addEventListener('click', async (ev) => {
     if (A === 'alert-ack') { await post(`/api/stock/alerts/${el.dataset.id}/ack`); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (A === 'order-cancel') { await post(`/api/stock/orders/${el.dataset.id}/cancel`); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (A === 'note-read') { await post(`/api/notifications/${el.dataset.id}/read`); return route(); }
+    if (A === 'train-approval') { await post(`/api/admin/train/modules/${el.dataset.id}/approval`, { approve: el.dataset.val === '1' }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
+    if (A === 'train-learned') { await post(`/api/train/modules/${el.dataset.id}/learned`, { branch: S.branch, steps_seen: Number(el.dataset.n) }); S.flash = { type: 'ok', text: tr('learned_ok') }; return route(); }
+    if (A === 'final-start') { const r = await post('/api/train/final/start', { branch: S.branch, lang: S.lang }); location.hash = `#/final/exam/${r.attempt_id}`; return; }
     if (A === 'train-start') { const r = await post(`/api/train/modules/${el.dataset.id}/start`, { branch: S.branch, lang: S.lang }); location.hash = `#/texam/${r.attempt_id}`; return; }
     if (A === 'staff-reset') { const r = await post(`/api/staff/${el.dataset.id}/reset`); S.lastInvite = { name: el.dataset.name, ...r }; S.flash = { type: 'ok', text: 'Neuer Code erstellt – altes Passwort ist ungültig.' }; return route(); }
     if (A === 'staff-active') { await post(`/api/staff/${el.dataset.id}/active`, { active: el.dataset.val === '1' }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
@@ -2463,7 +2509,7 @@ document.addEventListener('submit', async (ev) => {
       case 'driver-settings': await api('PUT', '/api/drivers/settings', { branch: S.branch, licence_check_months: fd.licence_check_months }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'release': await post(`/api/readiness/${form.dataset.user}/release`, { branch: S.branch, prior_activity: !!fd.prior_activity, note: fd.note }); S.flash = { type: 'ok', text: 'Freigegeben.' }; break;
       case 'revoke': await post(`/api/readiness/${form.dataset.user}/revoke`, { branch: S.branch, note: fd.note }); S.flash = { type: 'ok', text: 'Freigabe entzogen.' }; break;
-      case 'readiness-settings': await api('PUT', '/api/readiness/settings', { branch: S.branch, gate_release: !!fd.gate_release, gate_hygiene: !!fd.gate_hygiene, retention_days: fd.retention_days }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'readiness-settings': await api('PUT', '/api/readiness/settings', { branch: S.branch, gate_release: !!fd.gate_release, gate_hygiene: !!fd.gate_hygiene, station_exam_required: !!fd.station_exam_required, retention_days: fd.retention_days }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'hygiene-review': await post(`/api/hygiene/${form.dataset.id}/review`, { decision: submitter?.value }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'chem-edit': await api('PUT', `/api/cleaning-products/${form.dataset.id}`, { ...fd, ...(S.photos['sopchem-' + form.dataset.id]?.id ? { image_media_id: S.photos['sopchem-' + form.dataset.id].id } : {}) }); delete S.photos['sopchem-' + form.dataset.id]; S.flash = { type: 'ok', text: 'Gespeichert – Eintrag ist wieder Entwurf, bitte freigeben.' }; break;
       case 'chem-new': await post('/api/cleaning-products', { name: fd.name, manufacturer: fd.manufacturer }); S.flash = { type: 'ok', text: tr('saved') }; break;
@@ -2479,6 +2525,11 @@ document.addEventListener('submit', async (ev) => {
         const answers = [...Array(n)].map((_, i) => Number(fd['q' + i]));
         const r = await post(`/api/train/attempts/${form.dataset.id}/submit`, { answers, lang: S.lang });
         return viewTrainResult(form.dataset.module, r);
+      }
+      case 'final-exam': {
+        const n = form.querySelectorAll('fieldset').length;
+        const r = await post(`/api/train/final/attempts/${form.dataset.id}/submit`, { answers: [...Array(n)].map((_, i) => Number(fd['q' + i])), lang: S.lang });
+        return viewFinalResult(r);
       }
       case 'help': S.helpQ = fd.q; return route();
       case 'train-signoff': await post(`/api/train/modules/${form.dataset.module}/signoff`, { branch: S.branch, user_id: Number(form.dataset.user), note: fd.note }); S.flash = { type: 'ok', text: 'Praktisch freigegeben – Zertifikat erstellt.' }; break;

@@ -230,3 +230,11 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Produktfotos (Material und Mittel) erscheinen erst nach Freigabe in der Medienverwaltung
 - Keine Dosierungen beim Material – nur beim freigegebenen Reinigungsmittel
 - Migration 27; Tests: test/materials.test.js, calendar.test angepasst; E2E Screenshots 105/106
+
+## Teil 4 (08.12.2026): 100 % Lernpflicht, Inhaltsfreigabe, Stationsprüfung, Abschlussprüfung
+- 100 % Lernpflicht: Prüfung einer Stufe erst nach „Alle Schritte gelernt“ (Server prüft Schrittzahl und Inhaltsversion; neue Version → erneut lernen)
+- Inhaltsfreigabe je Stufe durch den Betreiber (Lernschritte, ≥5 aktive Fragen, keine offenen Punkte); jede Inhaltsänderung setzt zurück. Zertifikate zählen für die Freigabe zur Arbeit erst mit freigegebenem Inhalt („Inhalt nicht freigegeben“). Lernen und Üben bleiben möglich.
+- Stationsprüfung: Stationscheck (Trainer) erst, wenn alle mit der Station verknüpften Akademie-Bereiche Stufe 1 bestanden und freigegeben sind; je Filiale schaltbar (Leitung → Einarbeitung & Hygiene), Standard an
+- Kumulative Abschlussprüfung (#/final): erst bei 100 % der Pflichtbereiche; 2 Fragen je Bereich (mit Sicherheitsfrage, falls vorhanden), gemischt; 80 % und alle Sicherheitsfragen richtig → Gesamtzertifikat (FH-G-…)
+- Demo: Inhalte vom Demo-Betreiber freigegeben, Stationsprüfung aus (im Echtbetrieb: Entwurf bzw. an)
+- Migration 28; Tests: test/final-exam.test.js; E2E Screenshots 52 (Lernpflicht), 107, 108

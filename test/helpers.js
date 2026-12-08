@@ -36,7 +36,13 @@ export class Client {
   }
   get(p) { return this.req('GET', p); }
   // Pflicht-Checkliste: ältere Tests haken automatisch alle Schritte ab (eigener Test prüft die Sperre mit checked explizit)
-  post(p, b = {}) { if (/^\/api\/tasks\/\d+\/complete$/.test(p) && b && b.checked === undefined) b = { ...b, checked: Array.from({ length: 30 }, (_, i) => i) }; return this.req('POST', p, b); }
+  // 100 % Lernpflicht: ältere Tests bestätigen die Lernschritte automatisch vor dem Prüfungsstart (eigener Test prüft die Sperre mit req())
+  async post(p, b = {}) {
+    if (/^\/api\/tasks\/\d+\/complete$/.test(p) && b && b.checked === undefined) b = { ...b, checked: Array.from({ length: 30 }, (_, i) => i) };
+    const st = /^\/api\/train\/modules\/(\d+)\/start$/.exec(p);
+    if (st) { const m = await this.get(`/api/train/modules/${st[1]}?branch=${b.branch}`); if (m.status === 200 && m.data.unlocked) await this.req('POST', `/api/train/modules/${st[1]}/learned`, { branch: b.branch, steps_seen: m.data.steps_de_count }); }
+    return this.req('POST', p, b);
+  }
   patch(p, b = {}) { return this.req('PATCH', p, b); }
   async as(persona) { const r = await this.post('/api/demo/session', { persona }); if (r.status !== 200) throw new Error('login ' + r.status); return this; }
   async photo(branch, purpose = 'evidence') {
