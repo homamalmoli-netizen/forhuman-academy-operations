@@ -918,6 +918,45 @@ try {
     await e.locator('.course-layout').waitFor();
   });
 
+  await step('Richtig/Falsch: Beispielfotos mit grünem Haken und rotem X, Platzhalter ohne Foto', async () => {
+    const ad = await newPage();
+    await ad.goto(D + '/');
+    await ad.click('[data-persona=admin]');
+    await ad.locator('header.top').waitFor();
+    const sopId = await ad.evaluate(async () => {
+      const H = { 'x-fh-request': '1' };
+      const J = { ...H, 'content-type': 'application/json' };
+      const png = (r, g, b) => { const c = document.createElement('canvas'); c.width = 320; c.height = 240; const x = c.getContext('2d'); x.fillStyle = `rgb(${r},${g},${b})`; x.fillRect(0, 0, 320, 240); x.fillStyle = '#fff'; x.fillRect(110, 70, 100, 100); return new Promise((res) => c.toBlob(res, 'image/jpeg')); };
+      const up = async (blob, t) => (await fetch(`/api/media?branch=1&purpose=sop&title=${t}`, { method: 'POST', headers: { ...H, 'content-type': 'image/jpeg' }, body: blob }).then((r) => r.json())).id;
+      const g = await up(await png(60, 140, 90), 'richtig'), b = await up(await png(170, 60, 60), 'falsch');
+      for (const id of [g, b]) {
+        await fetch(`/api/admin/media/${id}`, { method: 'PATCH', headers: J, body: JSON.stringify({ source: 'Testbild (fiktiv, keine Personen)' }) });
+        await fetch(`/api/admin/media/${id}/review`, { method: 'POST', headers: J, body: JSON.stringify({ approve: true, no_people: true }) });
+      }
+      const sops = await fetch('/api/admin/sops', { headers: H }).then((r) => r.json());
+      const s = sops.find((x) => x.code === 'hb-spuelbecken');
+      const c = s.versions[0].content;
+      c.de.steps[0] = { ...c.de.steps[0], good_id: g, good_note: 'Becken leer und vorgereinigt', bad_id: b, bad_note: 'Geschirr noch im Becken' };
+      c.de.steps[1] = { ...c.de.steps[1], good_note: 'Mittel laut Etikett', bad_note: 'Nach Gefühl dosiert' };
+      const v = await fetch(`/api/admin/sops/${s.id}/versions`, { method: 'POST', headers: J, body: JSON.stringify({ content: c, reviewed_langs: ['de'] }) }).then((r) => r.json());
+      await fetch(`/api/admin/sops/${s.id}/publish`, { method: 'POST', headers: J, body: JSON.stringify({ version_no: v.version_no }) });
+      return s.id;
+    });
+    await nav(ad, `#/manage/sops/${sopId}`);
+    await ad.locator('details.ex-edit[open]').first().waitFor();
+    await ad.locator('details.ex-edit[open]').first().scrollIntoViewIfNeeded();
+    await shot(ad, '103-richtig-falsch-editor');
+    const e = await newPage();
+    await e.goto(D + '/');
+    await e.click('[data-persona=employee_halle]');
+    await e.locator('.period-tiles').waitFor();
+    await nav(e, `#/sop/${sopId}`);
+    await e.locator('.ex-good img').first().waitFor();
+    await e.locator('.ex-bad .ex-mark').first().waitFor();
+    await e.locator('.ex-ph').first().waitFor();
+    await shotFull(e, '104-richtig-falsch-anleitung');
+  });
+
   await step('Design 2.0: Start, Lernfortschritt, Kursseite in DE und AR bei 360/390/768/1024/1440 px – keine Überlagerung, AR-Seitenleiste rechts', async () => {
     const d2 = await newPage();
     await d2.goto(D + '/');

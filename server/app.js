@@ -1128,9 +1128,22 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
             if (!m) throw bad('video', 'Video für Anleitung ungültig');
             step.video_id = m.id;
           }
+          // Richtig/Falsch-Beispiel: je ein Foto (optional) und eine kurze Beschriftung; fehlendes Foto blockiert nicht (Platzhalter)
+          for (const k of ['good', 'bad']) {
+            const id = s[k + '_id'];
+            if (id != null && id !== '') {
+              const m = db.prepare("SELECT id FROM media WHERE id = ? AND purpose = 'sop' AND purged_at IS NULL AND mime NOT LIKE 'video/%'").get(Number(id));
+              if (!m) throw bad(k + '_id', 'Beispielfoto ungültig (nur Anleitungsfotos)');
+              step[k + '_id'] = m.id;
+            }
+            const note = String(s[k + '_note'] || '').trim().slice(0, 200);
+            if (note) step[k + '_note'] = note;
+          }
           return step;
         }) };
     }
+    // Übersetzungen zeigen dieselben Fotos/Videos/Beispiele wie Deutsch (gleiche Schrittnummer)
+    for (const l of Object.keys(clean)) if (l !== 'de') clean[l].steps.forEach((st, i) => { const d = clean.de?.steps[i]; if (d) for (const k of ['media_id', 'video_id', 'good_id', 'bad_id']) if (d[k] && !st[k]) st[k] = d[k]; });
     const reviewed = (Array.isArray(ctx.body.reviewed_langs) ? ctx.body.reviewed_langs : ['de']).filter((l) => clean[l]);
     const no = (db.prepare('SELECT MAX(version_no) m FROM sop_versions WHERE sop_id = ?').get(sop.id).m || 0) + 1;
     db.prepare("INSERT INTO sop_versions (sop_id, version_no, status, content, reviewed_langs, created_by) VALUES (?,?,'draft',?,?,?)").run(sop.id, no, JSON.stringify(clean), reviewed.join(',') || 'de', a.id);

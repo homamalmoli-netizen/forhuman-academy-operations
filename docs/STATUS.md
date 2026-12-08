@@ -214,3 +214,11 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Neue Aufgabe öffnet direkt die Bearbeitung
 - Jede Aufgabe zeigt „Anleitung“ und – wenn verknüpft – „Schulung“ (direkt zur Akademie-Stufe)
 - Migration 26: task_templates.train_module_id; Tests: test/templates-edit.test.js, E2E Screenshots 101/102
+
+## Teil 2 (08.12.2026): Richtig/Falsch-Beispiele
+- Je Anleitungsschritt ein Beispiel „richtig“ (grüner Rahmen, ✓) und „falsch“ (roter Rahmen, ✗) mit Foto und kurzer Beschriftung
+- Ohne Foto: Platzhalter „Foto folgt“ – blockiert die Entwicklung nicht
+- Freigabe der Anleitung erst, wenn alle Beispielfotos in der Medienverwaltung freigegeben sind (keine Personen, Quelle Pflicht)
+- Übersetzungen (AR) zeigen dieselben Fotos wie Deutsch; Beschriftung je Sprache
+- Sichtbar bei der Anleitung, bei „Anleitung“ zur Aufgabe und in der Pflicht-Checkliste
+- Tests: test/examples.test.js, E2E Screenshots 103/104
