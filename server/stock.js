@@ -156,7 +156,8 @@ export function registerStock({ route, db, needUser, needBranch, HttpError, bad,
     for (const r of list) (groups[r.supplier || 'Lieferant offen'] ||= []).push(r);
     const orders = db.prepare(`SELECT o.*, i.name, u.display_name ordered_name FROM stock_orders o JOIN control_items i ON i.id = o.item_id
       JOIN users u ON u.id = o.ordered_by WHERE o.branch_id = ? AND o.status IN ('ordered','partial') ORDER BY o.ordered_on DESC, o.id DESC`).all(branchId);
-    return { groups, orders };
+    const purchasing = (db.prepare("SELECT value FROM branch_settings WHERE branch_id = ? AND key = 'module_purchasing'").get(branchId)?.value ?? '1') === '1';
+    return { groups, orders, purchasing };
   });
 
   // Offene Bestellungen für den Wareneingang (alle Mitarbeiter der Filiale)

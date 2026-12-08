@@ -613,9 +613,14 @@ export function seedDemo(db) {
     db.prepare("INSERT OR IGNORE INTO work_releases (user_id, branch_id, released_by, note) VALUES (?,?,?, 'DEMO')").run(m.user_id, m.branch_id, demoAdmin);
   for (const b of db.prepare('SELECT id FROM branches').all()) {
     db.prepare("INSERT OR REPLACE INTO branch_settings (branch_id, key, value) VALUES (?, 'gate_hygiene', '0')").run(b.id);
-    // Demo: Stationsprüfung als Voraussetzung für den Stationscheck aus (im Echtbetrieb an, unter Leitung schaltbar)
-    db.prepare("INSERT OR REPLACE INTO branch_settings (branch_id, key, value) VALUES (?, 'station_exam_required', '0')").run(b.id);
   }
   // Demo: Akademie-Inhalte gelten als vom Demo-Betreiber freigegeben (im Echtbetrieb Entwurf, bis der Betreiber freigibt)
   db.prepare("UPDATE train_modules SET content_status = 'approved', content_approved_by = ?, content_approved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')").run(demoAdmin);
+  // Demo: Mitarbeiter A hat die Stationsprüfung „Burger & Wraps“ (Akademie Stufe 1) schon bestanden – damit der Stationscheck vorführbar ist
+  const empA = db.prepare("SELECT id FROM users WHERE username = 'demo.mitarbeiter.halle'").get()?.id;
+  const halle = db.prepare("SELECT id FROM branches WHERE name = 'Halle'").get()?.id;
+  for (const m of empA && halle ? db.prepare("SELECT m.id, m.version FROM train_modules m JOIN train_areas a ON a.id = m.area_id WHERE a.code = 'burger' AND m.level = 1").all() : []) {
+    const att = db.prepare("INSERT INTO train_attempts (user_id, module_id, module_version, branch_id, lang, plan, submitted_at, score, total, safety_ok, passed) VALUES (?,?,?,?,'de','[]',strftime('%Y-%m-%dT%H:%M:%fZ','now'),20,20,1,1)").run(empA, m.id, m.version, halle).lastInsertRowid;
+    db.prepare("INSERT OR IGNORE INTO train_certificates (user_id, module_id, module_version, branch_id, attempt_id, code) VALUES (?,?,?,?,?, 'DEMO-BURGER-A')").run(empA, m.id, m.version, halle, att);
+  }
 }

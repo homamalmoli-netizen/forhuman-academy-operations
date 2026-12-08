@@ -40,7 +40,7 @@ export class Client {
   async post(p, b = {}) {
     if (/^\/api\/tasks\/\d+\/complete$/.test(p) && b && b.checked === undefined) b = { ...b, checked: Array.from({ length: 30 }, (_, i) => i) };
     const st = /^\/api\/train\/modules\/(\d+)\/start$/.exec(p);
-    if (st) { const m = await this.get(`/api/train/modules/${st[1]}?branch=${b.branch}`); if (m.status === 200 && m.data.unlocked) await this.req('POST', `/api/train/modules/${st[1]}/learned`, { branch: b.branch, steps_seen: m.data.steps_de_count }); }
+    if (st) { const m = await this.get(`/api/train/modules/${st[1]}?branch=${b.branch}`); if (m.status === 200 && m.data.unlocked) for (let i = 0; i < m.data.steps_total; i++) await this.req('POST', `/api/train/modules/${st[1]}/steps/${i}/done`, { branch: b.branch }); }
     return this.req('POST', p, b);
   }
   patch(p, b = {}) { return this.req('PATCH', p, b); }
@@ -54,3 +54,11 @@ export class Client {
 }
 
 export const HALLE = 1, LEUNA = 2;
+
+/** Testhilfe: Akademie-Stufe 1 aller mit der Station verknüpften Bereiche als bestanden eintragen (Stationsprüfung). */
+export function passStationExam(db, userId, branchId, stationCode) {
+  for (const m of db.prepare("SELECT m.id, m.version FROM train_modules m JOIN train_areas a ON a.id = m.area_id WHERE (',' || COALESCE(a.stations, '') || ',') LIKE ? AND m.level = 1").all(`%,${stationCode},%`)) {
+    const att = Number(db.prepare("INSERT INTO train_attempts (user_id, module_id, module_version, branch_id, lang, plan, submitted_at, score, total, safety_ok, passed) VALUES (?,?,?,?,'de','[]',strftime('%Y-%m-%dT%H:%M:%fZ','now'),20,20,1,1)").run(userId, m.id, m.version, branchId).lastInsertRowid);
+    db.prepare('INSERT OR IGNORE INTO train_certificates (user_id, module_id, module_version, branch_id, attempt_id, code) VALUES (?,?,?,?,?,?)').run(userId, m.id, m.version, branchId, att, `T-${userId}-${m.id}-${branchId}`);
+  }
+}

@@ -683,3 +683,8 @@ fieldset.days label { font-weight: 600; }
 .qty-in { width: 96px; min-height: 44px; }
 .import-card { background: #faf8f4; }
 @media print { .order-text { border: 0; background: #fff; font-size: 12pt; } }
+
+.step-cards li.done { border-color: var(--ok); }
+.step-cards li.done .sc-num { background: var(--ok); }
+.step-btn { margin-top: 10px; min-height: 48px; }
+.hidden { display: none !important; }
