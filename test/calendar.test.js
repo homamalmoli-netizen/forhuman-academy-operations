@@ -66,6 +66,11 @@ describe('Operationskalender Reinigung: früh/laufend/spät/wöchentlich/monatli
     await adm.req('PUT', `/api/cleaning-products/${p.id}`, { image_media_id: img, application: 'DEMO laut Etikett', dosage: 'DEMO laut Etikett', contact_time: 'DEMO laut SDB', ppe: 'DEMO laut SDB', sds_url: 'https://example.com/demo-sdb.pdf' });
     assert.equal((await adm.post(`/api/cleaning-products/${p.id}/approve`, {})).status, 200);
     t = (await emp.get(`/api/tasks/${occ}`)).data;
-    assert.equal(t.product.approved, true); assert.equal(t.product.dosage, 'DEMO laut Etikett'); assert.equal(t.product.image_media_id, img);
+    assert.equal(t.product.approved, true); assert.equal(t.product.dosage, 'DEMO laut Etikett');
+    assert.equal(t.product.image_media_id, null, 'Produktfoto erst nach Freigabe in der Medienverwaltung');
+    await adm.req('PATCH', `/api/admin/media/${img}`, { title: 'Produktfoto', source: 'Herstellerfoto (fiktiv)' });
+    await adm.post(`/api/admin/media/${img}/review`, { approve: true, no_people: true });
+    t = (await emp.get(`/api/tasks/${occ}`)).data;
+    assert.equal(t.product.image_media_id, img);
   });
 });

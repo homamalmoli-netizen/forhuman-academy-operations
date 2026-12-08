@@ -496,6 +496,7 @@ const T = {
   ex_right: ['Richtig', 'Correct', 'صحيح', 'Doğru'],
   ex_wrong: ['Falsch', 'Wrong', 'خطأ', 'Yanlış'],
   photo_follows: ['Foto folgt', 'Photo to follow', 'الصورة لاحقًا', 'Fotoğraf eklenecek'],
+  materials: ['Material', 'Materials', 'الأدوات', 'Malzemeler'],
   welcome_name: ['Willkommen', 'Welcome', 'أهلًا', 'Hoş geldin'],
   your_progress: ['Dein Lernfortschritt', 'Your learning progress', 'تقدّمك في التعلم', 'Öğrenme ilerlemen'],
   start_lesson: ['Lektion starten', 'Start lesson', 'ابدأ الدرس', 'Derse başla'],

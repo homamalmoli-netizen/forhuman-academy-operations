@@ -957,6 +957,40 @@ try {
     await shotFull(e, '104-richtig-falsch-anleitung');
   });
 
+  await step('Material: Betreiber legt Tuch (METRO) an, ordnet es der Aufgabe zu, Mitarbeiter sieht es bei der Aufgabe', async () => {
+    const ad = await newPage();
+    await ad.goto(D + '/');
+    await ad.click('[data-persona=admin]');
+    await ad.locator('header.top').waitFor();
+    await nav(ad, '#/manage/materials');
+    const f = ad.locator('form[data-submit=material-save]').last();
+    await f.locator('input[name=name_de]').fill('Mikrofasertuch blau (Demo)');
+    await f.locator('input[name=name_ar]').fill('قطعة قماش زرقاء');
+    await f.locator('select[name=kind]').selectOption('cloth');
+    await f.locator('select[name=color]').selectOption('blue');
+    await f.locator('select[name=zone]').selectOption('food_contact');
+    await f.locator('input[name=supplier]').fill('METRO');
+    await f.locator('input[name=note_de]').fill('Nur für Flächen mit Lebensmittelkontakt');
+    await f.locator('button.primary').click();
+    await ad.locator('.flash.ok').waitFor();
+    await ad.locator('details summary', { hasText: 'Mikrofasertuch blau' }).waitFor();
+    await shotFull(ad, '105-material-verwaltung');
+    await nav(ad, '#/manage/templates');
+    await ad.locator('.tpl-list li', { hasText: 'Arbeitsflächen vor Arbeitsbeginn' }).first().locator('a[href^="#/manage/tpl/"]').click();
+    await ad.locator('form[data-submit=tpl-edit]').waitFor();
+    await ad.locator('form[data-submit=tpl-edit] label.check', { hasText: 'Mikrofasertuch blau' }).locator('input').check();
+    await ad.click('form[data-submit=tpl-edit] button.primary');
+    await ad.locator('.flash.ok').waitFor();
+    const e = await newPage();
+    await e.goto(D + '/');
+    await e.click('[data-persona=employee_halle]');
+    await e.locator('.period-tiles').waitFor();
+    await nav(e, '#/tasks/daily');
+    await e.locator('a.task-row', { hasText: 'Arbeitsflächen vor Arbeitsbeginn' }).first().click();
+    await e.locator('.mat-box', { hasText: 'Mikrofasertuch blau' }).waitFor();
+    await shotFull(e, '106-aufgabe-material');
+  });
+
   await step('Design 2.0: Start, Lernfortschritt, Kursseite in DE und AR bei 360/390/768/1024/1440 px – keine Überlagerung, AR-Seitenleiste rechts', async () => {
     const d2 = await newPage();
     await d2.goto(D + '/');

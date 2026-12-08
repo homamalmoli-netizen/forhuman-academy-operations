@@ -1,6 +1,6 @@
 # End-to-End-Ergebnis
 
-Ausgeführt: 2026-12-08T00:15:44.917Z · Chrome · Handy-Ansicht 390×844
+Ausgeführt: 2026-12-08T00:21:55.670Z · Chrome · Handy-Ansicht 390×844
 
 - ✅ Startseite: Sprache wählen und Demo ohne Login
 - ✅ Öffnung: eine Aufgabe pro Bildschirm, Erledigt
@@ -65,6 +65,7 @@ Ausgeführt: 2026-12-08T00:15:44.917Z · Chrome · Handy-Ansicht 390×844
 - ✅ Spülbecken: Pflichtfoto, Zone Lebensmittelkontakt, Anleitung DE/AR erst nach Freigabe
 - ✅ Admin: Aufgabe vollständig bearbeiten (DE/AR, Anleitung, Schulung) – Mitarbeiter sieht Anleitung und Schulung direkt
 - ✅ Richtig/Falsch: Beispielfotos mit grünem Haken und rotem X, Platzhalter ohne Foto
+- ✅ Material: Betreiber legt Tuch (METRO) an, ordnet es der Aufgabe zu, Mitarbeiter sieht es bei der Aufgabe
 - ✅ Design 2.0: Start, Lernfortschritt, Kursseite in DE und AR bei 360/390/768/1024/1440 px – keine Überlagerung, AR-Seitenleiste rechts
 - ✅ Pflichtschritte: ohne Abhaken kein Abschluss (Serversperre), mit Abhaken erledigt
 - ✅ Betreiber: Medien hochladen und freigeben, fehlende Unterlagen, Fritteuse gerätegenau
@@ -74,4 +75,4 @@ Ausgeführt: 2026-12-08T00:15:44.917Z · Chrome · Handy-Ansicht 390×844
 - ✅ Produktion: nur Anmeldung, keine Demo-Buttons, keine Standardkonten
 - ✅ Offline: keine falsche Erfolgsmeldung
 
-**71 von 71 bestanden.** Screenshots: `docs/screenshots/`
+**72 von 72 bestanden.** Screenshots: `docs/screenshots/`
