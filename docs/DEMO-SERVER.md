@@ -2,8 +2,10 @@
 
 Ein Befehl installiert oder aktualisiert die Demo. Sie läuft getrennt von allem anderen:
 
-- eigener Ordner `/opt/forhuman-academy-demo` mit genau dem Stand von GitHub `main`
-- eigener Dienst `forhuman-academy-demo`, eigener Systembenutzer `fhdemo`, Port 3001
+- eigener, markierter Ordner `/opt/forhuman-academy-demo` (Marker `.forhuman-demo`, Quelle nur GitHub `main`)
+- das Skript verändert nichts außerhalb dieses Ordners: fremde Ordner, Symlinks, fremde Quellen oder Ordner anderer Dienste lehnt es ab, bevor es irgendetwas tut
+- jeder Stand kommt in einen eigenen Release-Ordner, wird dort getestet und erst danach umgeschaltet; schlägt der Schnelltest fehl, schaltet es automatisch auf den vorigen Stand zurück
+- eigener Dienst `forhuman-academy-demo`, eigener Systembenutzer `fhdemo`, Port 3001 – standardmäßig **nur intern** (127.0.0.1)
 - `DEMO_MODE=1`: Datenbank nur im Arbeitsspeicher, nur erfundene Daten, Neustart setzt alles zurück
 - **keine** Produktionsdatenbank, **kein** anderer Dienst, **kein** Kassensystem (POS) wird angefasst
 
@@ -26,23 +28,29 @@ sudo bash demo-update.sh --tests
 
 Das Skript
 
-1. prüft Node.js (mindestens 22.13), git und curl,
-2. zeigt vorhandene ForHuman-Dienste an (nur zur Info),
-3. holt den aktuellen Stand von GitHub `main`,
-4. führt alle automatischen Tests aus (`--tests`, eigene Test-Datenbanken),
-5. richtet den Demo-Dienst ein und startet ihn neu,
-6. testet Anmeldung, Aufgaben, Akademie DE/AR, Abschlussprüfung, Nachbestellliste, Lagerbestand, Material und Medien,
-7. zeigt am Ende die **Demo-Adresse** (z. B. `http://203.0.113.10:3001`).
+1. prüft den Zielordner (nur eigener markierter Demo-Ordner) – vorher wird nichts verändert,
+2. prüft Node.js (mindestens 22.13), git, curl und tar,
+3. zeigt vorhandene ForHuman-Dienste an (nur zur Info),
+4. holt den aktuellen Stand von GitHub `main` und packt ihn in `releases/<commit>` aus,
+5. führt dort alle automatischen Tests aus (`--tests`) – bei Fehler bleibt die laufende Demo unverändert,
+6. schaltet um und startet den Demo-Dienst neu,
+7. testet Anmeldung, Aufgaben, Akademie DE/AR, Abschlussprüfung, Nachbestellliste, Lagerbestand, Material und Medien – bei Fehler automatisch zurück auf den vorigen Stand.
+
+Nur prüfen, ohne etwas zu ändern: `bash demo-update.sh --check-path`
 
 Später aktualisieren: dieselben zwei Zeilen noch einmal.
 
 ## 3. Öffnen
 
-Adresse auf dem Handy und am Computer öffnen, eine Rolle antippen (Betreiber, Leitung, Trainer, Mitarbeiter, Fahrer). Kein Passwort – es gibt nur erfundene Daten.
+Die Demo läuft zunächst nur intern. Drei Wege:
 
-Öffnet die Adresse nicht: Port 3001 freigeben (`sudo ufw allow 3001/tcp` und ggf. in der Firewall des Hosters).
+- **Empfohlen (Handy + Computer):** eigene Adresse mit https und Passwort – Schritt 4.
+- **Schnell nur am Computer:** `ssh -L 3001:127.0.0.1:3001 BENUTZER@SERVER-ADRESSE`, dann im Browser `http://localhost:3001`.
+- **Ausdrücklich öffentlich ohne Passwort** (nur erfundene Daten): `sudo bash demo-update.sh --public`, Port 3001 freigeben (`sudo ufw allow 3001/tcp`). Das Skript zeigt dann die Adresse.
 
-## 4. Optional: eigene Adresse mit https
+In der Demo eine Rolle antippen (Betreiber, Leitung, Trainer, Mitarbeiter, Fahrer).
+
+## 4. Eigene Adresse mit https und Passwort (empfohlen)
 
 DNS: Eintrag `demo` → IP des Servers. Dann z. B. mit nginx:
 
@@ -58,7 +66,21 @@ server {
 sudo certbot --nginx -d demo.forhumanfriedchicken.org
 ```
 
-Soll die Demo nicht für alle sichtbar sein: in nginx zusätzlich `auth_basic` setzen (Passwort nur persönlich weitergeben).
+Passwort davor (empfohlen):
+
+```
+sudo apt install -y apache2-utils
+sudo htpasswd -c /etc/nginx/.forhuman-demo betreiber
+```
+
+und im `location /`-Block ergänzen:
+
+```nginx
+auth_basic "ForHuman Demo";
+auth_basic_user_file /etc/nginx/.forhuman-demo;
+```
+
+`sudo nginx -t && sudo systemctl reload nginx`. Passwort nur persönlich weitergeben, nie in GitHub oder einen Chat.
 
 ## Hilfe
 
