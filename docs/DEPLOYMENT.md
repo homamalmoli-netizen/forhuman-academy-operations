@@ -74,6 +74,8 @@ server {
 
 ## Öffentliche Demo getrennt betreiben (optional)
 
+Am einfachsten mit dem Skript: siehe [DEMO-SERVER.md](DEMO-SERVER.md) (`sudo bash scripts/demo-update.sh --tests`).
+
 Eigener Dienst, eigene Subdomain (z. B. `demo.forhumanfriedchicken.org`), eigener Port:
 
 ```ini
