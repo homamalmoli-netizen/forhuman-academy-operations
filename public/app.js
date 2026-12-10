@@ -256,7 +256,8 @@ async function viewShift() {
   const tool = (href, ic, label) => `<a class="tool-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
   const tools = `<div class="tool-row">${tool('#/cleaning', 'spray', tr('tab_cleaning'))}${tool('#/controls', 'box', tr('control_lists'))}${tool('#/timer', 'history', tr('tab_timer'))}${drv.driver ? tool('#/drive', 'car', tr('drive_title')) : ''}${tool('#/report', 'warn', tr('report_hub'))}</div>`;
   const myProb = myp.length ? `<a class="banner warn-banner" href="#/myproblems">${icon('warn')} ${esc(tr('my_problems'))}: <b>${myp.length}</b></a>` : '';
-  render(__seq, `<div class="segs">${shiftBtns}</div>${myProb}${body}${periods}${controls}${tools}${presence}${trainings}${progress}${blocked}`);
+  const topProg = d.total ? `<div class="shift-prog"><span class="sp-txt"><b>${d.done}</b> ${esc(tr('of'))} ${d.total} ${esc(tr('done_short'))}</span><span class="bar"><i data-w="${pct}"></i></span><span class="sp-pct">${pct}%</span></div>` : '';
+  render(__seq, `<div class="segs">${shiftBtns}</div>${topProg}${myProb}${body}${periods}${controls}${tools}${presence}${trainings}${progress}${blocked}`);
 }
 
 // --- Ware sperren, Kontrollstellen, Produktqualität (Mitarbeiter) ----------------------------------
@@ -1389,7 +1390,23 @@ function manageNav(active) {
   if (S.me.is_admin) items.push(['standards', 'star', 'Sollvorgaben Produkte'], ['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['media', 'camera', 'Medien (Fotos & Videos)'], ['materials', 'clean', 'Material'], ['missing', 'warn', 'Fehlende Unterlagen'], ['users', 'user', 'Benutzer & Filialen']);
   const allowed = { dashboard: true, staffing: isShiftLead(), week: isShiftLead(), daily: isShiftLead(), onboarding: isTrainer(), positions: isShiftLead(), observe: isTrainer(), stations: isShiftLead() || isTrainer(), training: isTrainer() || isManager() };
   const visible = items.filter(([k]) => isManager() || allowed[k]);
-  return `<nav class="subnav">${visible.map(([k, ic, l]) => `<a href="#/manage/${k}" class="${active === k ? 'on' : ''}">${icon(ic)} ${l}</a>`).join('')}</nav>`;
+  const GROUPS = [
+    ['Überblick', 'dash', ['ops', 'dashboard', 'dayreport', 'report', 'week', 'problems', 'audit']],
+    ['Team & Schulung', 'user', ['staff', 'staffing', 'positions', 'observe', 'stations', 'onboarding', 'readiness', 'training', 'retrain', 'academy', 'certs', 'drivers']],
+    ['Aufgaben & Inhalte', 'list', ['templates', 'sops', 'media', 'materials', 'standards', 'recipes', 'products', 'missing']],
+    ['Ware & Bestellung', 'box', ['daily', 'controls', 'reorder', 'lager', 'stock', 'prices', 'waste']],
+    ['Hygiene & Geräte', 'shield', ['haccp', 'pestctl', 'inspect', 'chem', 'devices', 'oil']],
+    ['Einstellungen', 'settings', ['users']],
+  ];
+  const byKey = Object.fromEntries(visible.map((x) => [x[0], x]));
+  const used = new Set(GROUPS.flatMap((g) => g[2]));
+  const rest = visible.filter(([k]) => !used.has(k)).map(([k]) => k);
+  const groups = [...GROUPS, ['Weitere', 'apps', rest]].map(([title, gi, keys]) => [title, gi, keys.filter((k) => byKey[k])]).filter((g) => g[2].length);
+  const cur = byKey[active];
+  const open = !cur || (active === 'dashboard' && window.matchMedia('(min-width: 900px)').matches);
+  return `<details class="mgr-menu" ${open ? 'open' : ''}><summary>${icon('apps')}<span><small>Leitung</small><b>${cur ? esc(cur[2]) : 'Bereiche'}</b></span><span class="mm-hint">Alle Bereiche</span></summary>
+    <div class="mm-groups">${groups.map(([title, gi, keys]) => `<section class="mm-group"><h3>${icon(gi)} ${title}</h3><div class="mm-links">${keys.map((k) => { const [, ic, l] = byKey[k];
+      return `<a href="#/manage/${k}" class="${active === k ? 'on' : ''}">${icon(ic)}<span>${l}</span></a>`; }).join('')}</div></section>`).join('')}</div></details>`;
 }
 
 async function viewManage(sub = 'dashboard', arg) {

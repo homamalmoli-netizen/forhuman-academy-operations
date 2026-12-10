@@ -62,8 +62,19 @@ const done = async (page) => {
 };
 const shotFull = (page, name) => page.screenshot({ path: join(shots, name + '.png'), fullPage: true });
 
+// Leitung: Bereich über das gruppierte Menü öffnen (klappt es bei Bedarf auf)
+async function mgo(page, key) {
+  const menu = page.locator('details.mgr-menu');
+  await menu.waitFor();
+  if (!(await menu.evaluate((d) => d.open))) await menu.locator('summary').click();
+  const link = menu.locator(`a[href="#/manage/${key}"]`);
+  await link.evaluate((el) => el.scrollIntoView({ block: 'center' })); // nicht unter der festen Leiste unten
+  await link.click();
+}
+
 try {
   const p = await newPage();
+
   await step('Startseite: Sprache wählen und Demo ohne Login', async () => {
     await p.goto(D + '/');
     await p.getByText('Demo ausprobieren als').waitFor();
@@ -204,7 +215,7 @@ try {
   await step('Trainer: praktische Freigabe nach bestandener Prüfung', async () => {
     await tr.goto(D + '/');
     await tr.click('[data-persona=trainer]');
-    await tr.click('a[href="#/manage/training"]');
+    await mgo(tr, 'training');
     await tr.locator('button[data-action=signoff]').first().waitFor();
     await shot(tr, '16-trainer-freigabe');
     await tr.click('button[data-action=signoff]');
@@ -222,7 +233,7 @@ try {
   });
 
   await step('Leitung: Problem mit Foto ansehen und Nacharbeit anfordern', async () => {
-    await m.click('a[href="#/manage/problems"]');
+    await mgo(m, 'problems');
     await m.locator('.problem img.evidence').first().waitFor();
     await m.fill('form[data-submit=problem-action] input[name=note]', 'Tür prüfen und neu schließen');
     await shot(m, '18-leitung-problem');
@@ -242,7 +253,7 @@ try {
   });
 
   await step('Leitung: Schichtbericht mit Fotos und Freigabe', async () => {
-    await m.click('a[href="#/manage/report"]');
+    await mgo(m, 'report');
     await m.locator('img.mini').first().waitFor();
     await shotFull(m, '20-schichtbericht');
     await m.fill('form[data-submit=approve-shift] input[name=note]', 'Restliche Aufgaben übernimmt die nächste Schicht');
@@ -251,7 +262,7 @@ try {
   });
 
   await step('Leitung: Vorlagen-Reihenfolge ändern', async () => {
-    await m.click('a[href="#/manage/templates"]');
+    await mgo(m, 'templates');
     const firstRun = m.locator('h2:has-text("Betrieb") + ul li').nth(1);
     const title = await firstRun.locator('b').innerText();
     await firstRun.locator('button[data-dir=up]').click();
@@ -260,7 +271,7 @@ try {
   });
 
   await step('Leitung: unbekannten Code zuordnen, Nachbestellliste', async () => {
-    await m.click('a[href="#/manage/stock"]');
+    await mgo(m, 'stock');
     await m.selectOption('form[data-submit=assign-code] select', { index: 2 });
     await m.click('form[data-submit=assign-code] button');
     await m.locator('.flash.ok', { hasText: 'zugeordnet' }).waitFor();
@@ -268,7 +279,7 @@ try {
   });
 
   await step('Zugänge: Leitung legt Konto an, Einladungscode, Mitarbeiter setzt eigenes Passwort', async () => {
-    await m.click('a[href="#/manage/staff"]');
+    await mgo(m, 'staff');
     await m.fill('form[data-submit=staff-new] input[name=display_name]', 'Neuer Mitarbeiter (fiktiv)');
     await m.fill('form[data-submit=staff-new] input[name=username]', 'neu.e2e');
     await m.click('form[data-submit=staff-new] button');
@@ -293,7 +304,7 @@ try {
   });
 
   await step('Nachweise: Leitung prüft und bestätigt §43-Belehrung', async () => {
-    await m.click('a[href="#/manage/certs"]');
+    await mgo(m, 'certs');
     const f = m.locator('form[data-submit=cert-review]', { hasText: 'Neuer Mitarbeiter' });
     await f.waitFor();
     await shotFull(m, '50-nachweise-pruefen');
@@ -308,7 +319,7 @@ try {
     await l.click('[data-persona=manager_leuna]');
     await l.locator('h1', { hasText: 'Leuna' }).waitFor();
     assert.equal(await l.locator('h1', { hasText: 'Halle' }).count(), 0);
-    await l.click('a[href="#/manage/problems"]');
+    await mgo(l, 'problems');
     await l.locator('text=Keine Einträge.').waitFor();
   });
 
@@ -318,7 +329,7 @@ try {
   await step('Schichtführer: Positionsplan nur mit freigegebenen Personen', async () => {
     await sl.goto(D + '/');
     await sl.click('[data-persona=shift_lead_halle]');
-    await sl.click('a[href="#/manage/positions"]');
+    await mgo(sl, 'positions');
     await sl.locator('.plan-station').first().waitFor();
     const theke = sl.locator('.plan-station', { hasText: 'Kasse & Theke' });
     await theke.locator('select[name=user_id]').selectOption({ label: '✓ Demo Mitarbeiter A (fiktiv)' });
@@ -354,7 +365,7 @@ try {
   await step('Trainer: Stationscheck – kritischer Punkt nicht erfüllt, dann bestanden', async () => {
     await tr2.goto(D + '/');
     await tr2.click('[data-persona=trainer]');
-    await tr2.click('a[href="#/manage/observe"]');
+    await mgo(tr2, 'observe');
     await tr2.selectOption('select[data-change=observe-station]', { label: 'Burger & Wraps' });
     await tr2.locator('form[data-submit=observe]').waitFor();
     const fill = async (failCritical) => {
@@ -374,7 +385,7 @@ try {
     await fill(false);
     await tr2.click('form[data-submit=observe] button.primary');
     await tr2.locator('.flash.ok', { hasText: 'Bestanden' }).waitFor();
-    await tr2.click('a[href="#/manage/stations"]');
+    await mgo(tr2, 'stations');
     await tr2.locator('.matrix').waitFor();
     await shotFull(tr2, '29-stationen-stufen');
   });
@@ -401,7 +412,7 @@ try {
   });
 
   await step('Leitung: Haltezeiten nur mit Quelle', async () => {
-    await m.click('a[href="#/manage/products"]');
+    await mgo(m, 'products');
     const f = m.locator('form[data-submit=product]').first();
     await f.locator('input[name=value_source]').fill('');
     await f.locator('button').click();
@@ -410,7 +421,7 @@ try {
   });
 
   await step('Wöchentliche Inventur: Erinnerung, unvollständig abgelehnt, vollständig abgeschlossen', async () => {
-    await sl.click('a[href="#/manage/dashboard"]');
+    await mgo(sl, 'dashboard');
     await sl.locator('.stat', { hasText: 'Inventur 20' }).waitFor();
     // Die automatische Erinnerung prüft test/inventory.test.js. Hier nicht, weil die Liste nur die 12 neuesten Meldungen zeigt
     // und je nach Uhrzeit andere Erinnerungen davor stehen.
@@ -468,7 +479,7 @@ try {
   });
 
   await step('Handbuch: Trainer trägt Einweisung ein, Mitarbeiter bestätigt', async () => {
-    await tr2.click('a[href="#/manage/onboarding"]');
+    await mgo(tr2, 'onboarding');
     const f = tr2.locator('form[data-submit=onboarding-trainer]', { hasText: 'Demo Mitarbeiter A' });
     for (const a of ['Persönliche Hygiene', 'HACCP', 'Fleischinventur', 'Reinigung']) await f.locator(`input[value="${a}"]`).check();
     await f.locator('button').click();
@@ -482,7 +493,7 @@ try {
   });
 
   await step('Leitung: Tagesinventur-Übersicht – wer hat rechtzeitig abgegeben', async () => {
-    await m.click('a[href="#/manage/daily"]');
+    await mgo(m, 'daily');
     await m.locator('td', { hasText: 'Demo Mitarbeiter A' }).first().waitFor();
     await shotFull(m, '39-tagesinventur-leitung');
   });
@@ -514,7 +525,7 @@ try {
 
   await step('Persönliche Aufgaben: Schichtführer teilt ein, Mitarbeiter sieht nur seine Aufgaben', async () => {
     await sl.click('a.tab[href="#/manage"]');
-    await sl.click('a[href="#/manage/staffing"]');
+    await mgo(sl, 'staffing');
     await sl.locator('a.seg[href="#/manage/staffing/close"]').click();
     const row = sl.locator('tr', { hasText: 'Demo Mitarbeiter A' });
     await row.locator('button[data-status=present]').click();
@@ -548,7 +559,7 @@ try {
   });
 
   await step('Wochenbericht je Filiale', async () => {
-    await sl.click('a[href="#/manage/week"]');
+    await mgo(sl, 'week');
     await sl.locator('h1', { hasText: 'Wochenbericht' }).waitFor();
     await shotFull(sl, '47-wochenbericht');
   });
@@ -645,10 +656,10 @@ try {
   await step('Admin: Anleitung (SOP) mit Prüfstatus und Versionen', async () => {
     await a.goto(D + '/');
     await a.click('[data-persona=admin]');
-    await a.click('a[href="#/manage/sops"]');
+    await mgo(a, 'sops');
     await a.locator('select[data-change=sop-review]').first().waitFor();
     await shotFull(a, '23-admin-sop');
-    await a.click('a[href="#/manage/recipes"]');
+    await mgo(a, 'recipes');
     await a.locator('h2', { hasText: 'DEMO Marinade' }).waitFor();
     await a.click('a[href="#/manage/recipes/neu"]');
     await a.locator('form[data-submit=recipe]').waitFor();
@@ -704,13 +715,13 @@ try {
   });
 
   await step('Leitung: Kontrolllisten – Tagesübersicht, Unterbestand, Mindestwerte, Intervalle', async () => {
-    await a.click('a[href="#/manage/controls"]');
+    await mgo(a, 'controls');
     await a.locator('h2', { hasText: 'Unter Mindestbestand' }).waitFor();
     await shotFull(a, '60-leitung-kontrolllisten');
   });
 
   await step('Betreiber: Schulungsbereiche – Übersicht, Fragenpool, Inhalte und Fragen bearbeiten', async () => {
-    await a.click('a[href="#/manage/academy"]');
+    await mgo(a, 'academy');
     await a.locator('h2', { hasText: 'Fragenpool' }).waitFor();
     await a.locator('a[href^="#/manage/academy/"]').nth(1).click();
     await a.locator('form[data-submit=train-module]').waitFor();
@@ -881,7 +892,7 @@ try {
     const ad = await newPage();
     await ad.goto(D + '/');
     await ad.click('[data-persona=admin]');
-    await ad.click('a[href="#/manage/sops"]');
+    await mgo(ad, 'sops');
     await ad.locator('select[data-change=sop-review]').first().waitFor();
     await ad.locator('section.card', { hasText: 'hb-spuelbecken' }).locator('button[data-action=sop-publish]').click();
     await ad.locator('section.card', { hasText: 'hb-spuelbecken' }).getByText('Freigegeben: Version 1').waitFor();
@@ -1128,10 +1139,10 @@ try {
     const ad = await newPage();
     await ad.goto(D + '/');
     await ad.click('[data-persona=admin]');
-    await ad.click('a[href="#/manage/missing"]');
+    await mgo(ad, 'missing');
     await ad.locator('details[open] .miss-list li', { hasText: 'Henny-Penny-Herstellerhandbuch' }).first().waitFor();
     await shotFull(ad, '98-fehlende-unterlagen');
-    await ad.click('a[href="#/manage/media"]');
+    await mgo(ad, 'media');
     const jpeg = join(mkdtempSync(join(tmpdir(), 'fh-up-')), 'testbild.jpg');
     writeFileSync(jpeg, Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64'));
     await ad.setInputFiles('form[data-submit=media-upload] input[name=file]', jpeg);
