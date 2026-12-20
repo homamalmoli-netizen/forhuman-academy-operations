@@ -3,6 +3,7 @@ import { icon, ICONS } from './icons.js';
 import { t, LANG_NAMES, SPEECH, RTL } from './i18n.js';
 import { classifyCode } from '/shared/codes.js';
 import * as Drafts from './drafts.js';
+import {openPhotoCamera,capturePhoto,stopPhotoCamera} from './photo-controls.js';
 
 const $app = document.getElementById('app');
 const S = {
@@ -78,7 +79,7 @@ function shell(content, { tabs = true } = {}) {
   const r = location.hash;
   // Zwei Bereiche in einer App: Aufgaben und Akademie (dazu „Mehr“ und für Leitung „Leitung“)
   const ACADEMY_ROUTES = ['#/academy', '#/train', '#/final', '#/texam', '#/learn', '#/exam', '#/help', '#/handbook', '#/welcome', '#/allergens', '#/chem', '#/sop'];
-  const TASK_ROUTES = ['#/shift', '#/tasks', '#/task', '#/cleaning', '#/timer', '#/control', '#/drive', '#/taskhelp', '#/problem', '#/pest', '#/drafts', '#/report', '#/hold', '#/waste', '#/quality', '#/devices', '#/myproblems'];
+  const TASK_ROUTES = ['#/photocontrols','#/shift', '#/tasks', '#/task', '#/cleaning', '#/timer', '#/control', '#/drive', '#/taskhelp', '#/problem', '#/pest', '#/drafts', '#/report', '#/hold', '#/waste', '#/quality', '#/devices', '#/myproblems'];
   const active = (href) => (href === '#/academy' ? ACADEMY_ROUTES : href === '#/shift' ? TASK_ROUTES : [href]).some((x) => r.startsWith(x)) || (href === '#/shift' && (r === '' || r === '#/'));
   const tab = (href, ic, label) => `<a href="${href}" class="tab ${active(href) ? 'on' : ''}">${icon(ic)}<span>${esc(label)}</span></a>`;
   // Zusätzliche Links nur in der Seitenleiste (Computer/Tablet); unten auf dem Handy bleiben 4–5 Punkte
@@ -101,6 +102,7 @@ function shell(content, { tabs = true } = {}) {
         <button class="icon-btn" data-action="logout" title="${esc(tr('logout'))}" aria-label="${esc(tr('logout'))}">${icon('logout')}</button>
       </div></header>` : '';
   document.body.classList.toggle('with-side', !!nav);
+  stopPhotoCamera();
   $app.innerHTML = `${demo}${off}${head}${sync}<main id="main" tabindex="-1">${flash}${content}</main>${nav}`;
   // Balken und Fortschrittsring per Skript setzen (die Sicherheitsrichtlinie erlaubt keine style-Attribute im HTML)
   $app.querySelectorAll('[data-w]').forEach((el) => { el.style.width = Math.max(0, Math.min(100, Number(el.dataset.w) || 0)) + '%'; });
@@ -206,7 +208,7 @@ function taskCard(n) {
         ${materialBox(n)}
         ${checklistBox(n)}
         ${n.measure_unit ? `<label class="value-input">${esc(tr('enter_value'))}<span><input id="value" inputmode="decimal" type="number" step="0.1" aria-label="${esc(tr('enter_value'))}"> ${esc(n.measure_unit)}</span></label>` : ''}
-        ${n.photo_pair ? `${photoField('before', tr('photo_before'))}${photoField('evidence', tr('photo_after'))}` : n.requires_photo ? photoField('evidence', tr('photo_required')) : ''}
+        ${n.photo_control ? `<section class="card"><b>${esc(tr('pc_required'))}</b><p>${esc(tr('pc_'+n.photo_control.status))} · ${n.photo_control.slots.length} ${icon('camera')}</p><button class="primary block" data-action="pc-start" data-id="${n.id}">${icon('camera')} ${esc(tr('pc_title'))}</button></section>` : n.photo_pair ? `${photoField('before', tr('photo_before'))}${photoField('evidence', tr('photo_after'))}` : n.requires_photo ? photoField('evidence', tr('photo_required')) : ''}
         <div class="actions">
           ${canSpeak() ? `<button class="act" data-action="speak" data-text="${esc(sayText)}">${icon('speak')}<span>${esc(tr('btn_speak'))}</span></button>` : ''}
           <a class="act" href="#/taskhelp/${n.id}">${icon('book')}<span>${esc(tr('btn_guide_task'))}</span></a>
@@ -219,7 +221,7 @@ function taskCard(n) {
           ${n.link === 'oil_check' || n.link === 'oil_change' ? `<a class="act" href="#/oil">${icon('oil')}<span>${esc(tr('tab_oil'))}</span></a>` : ''}
           <a class="act warn" href="#/problem/${n.id}">${icon('warn')}<span>${esc(tr('btn_problem'))}</span></a>
         </div>
-        <button class="done-btn ${n.checklist && (S.checked?.[n.id] || []).length < n.checklist.steps.length ? 'waiting' : ''}" data-action="complete" data-id="${n.id}">${icon('check')}<span>${esc(tr('btn_done'))}</span></button>
+        <button class="done-btn ${n.checklist && (S.checked?.[n.id] || []).length < n.checklist.steps.length ? 'waiting' : ''}" data-action="complete" data-id="${n.id}" ${n.photo_control && n.photo_control.status !== 'approved' ? 'disabled' : ''}>${icon('check')}<span>${esc(tr('btn_done'))}</span></button>
       </article>`;
 }
 
@@ -243,7 +245,7 @@ async function viewShift() {
   let body;
   const n = d.next;
   if (!n) {
-    body = `<section class="card center done-card">${icon('check', 'huge ok')}<h2>${esc(tr('all_done'))}</h2>${d.problems ? `<p>${esc(tr('problem_open_wait'))}</p>` : ''}</section>`;
+    body = d.photo_pending ? '' : `<section class="card center done-card">${icon('check', 'huge ok')}<h2>${esc(tr('all_done'))}</h2>${d.problems ? `<p>${esc(tr('problem_open_wait'))}</p>` : ''}</section>`;
   } else {
     S.current = n;
     body = `${taskCard(n)}
@@ -266,7 +268,7 @@ async function viewShift() {
   const tools = `<div class="tool-row">${tool('#/cleaning', 'spray', tr('tab_cleaning'))}${tool('#/controls', 'box', tr('control_lists'))}${tool('#/timer', 'history', tr('tab_timer'))}${drv.driver ? tool('#/drive', 'car', tr('drive_title')) : ''}${tool('#/report', 'warn', tr('report_hub'))}</div>`;
   const myProb = myp.length ? `<a class="banner warn-banner" href="#/myproblems">${icon('warn')} ${esc(tr('my_problems'))}: <b>${myp.length}</b></a>` : '';
   const topProg = d.total ? `<div class="shift-prog"><span class="sp-txt"><b>${d.done}</b> ${esc(tr('of'))} ${d.total} ${esc(tr('done_short'))}</span><span class="bar"><i data-w="${pct}"></i></span><span class="sp-pct">${pct}%</span></div>` : '';
-  render(__seq, `<div class="segs">${shiftBtns}</div>${topProg}${myProb}${body}${periods}${controls}${tools}${presence}${trainings}${progress}${blocked}`);
+  render(__seq, `<div class="segs">${shiftBtns}</div>${topProg}${myProb}${d.photo_pending ? `<a class="banner" href="#/photocontrols">${esc(tr('pc_wait'))} (${d.photo_pending})</a>` : ''}${body}${periods}${controls}${tools}${presence}${trainings}${progress}${blocked}`);
 }
 
 // --- Ware sperren, Kontrollstellen, Produktqualität (Mitarbeiter) ----------------------------------
@@ -274,7 +276,7 @@ function viewReportHub() {
   const b = (href, ic, label) => `<a class="big-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
   shell(`<a class="back-link" href="#/shift">${icon('back')} ${esc(tr('tab_tasks'))}</a><h1 class="page-title">${icon('warn')} ${esc(tr('report_hub'))}</h1>
     <div class="persona-grid more-grid">${b('#/problem/', 'warn', tr('btn_problem'))}${b('#/devices', 'settings', tr('device_defect'))}${b('#/hold', 'lock', tr('hold_title'))}
-      ${b('#/waste', 'trash', tr('waste_title'))}${b('#/quality', 'star', tr('quality_title'))}${b('#/pestpoints', 'bug', tr('pest_points'))}</div>`);
+      ${b('#/waste', 'trash', tr('waste_title'))}${b('#/quality', 'star', tr('quality_title'))}${b('#/pestpoints', 'bug', tr('pest_points'))}${b('#/photocontrols', 'camera', tr('pc_title'))}</div>`);
 }
 async function viewHold() {
   const __seq = renderSeq;
@@ -292,12 +294,12 @@ async function viewHold() {
 async function viewPestPoints() {
   const __seq = renderSeq;
   let pts;
-  try { pts = await get(`/api/pest/points?branch=${S.branch}`); } catch (e) { return render(__seq, errorBox(e)); }
+  let cfg; try { [pts,cfg] = await Promise.all([get(`/api/pest/points?branch=${S.branch}`),get(`/api/photo-controls/config?branch=${S.branch}`)]); } catch (e) { return render(__seq, errorBox(e)); }
   render(__seq, `<a class="back-link" href="#/shift">${icon('back')} ${esc(tr('tab_tasks'))}</a><h1 class="page-title">${icon('bug')} ${esc(tr('pest_points'))}</h1>
     <p class="note">${esc(tr('pest_points_intro'))}</p>
     ${pts.map((p) => `<form data-submit="pest-point" data-id="${p.id}" class="card form"><b>${esc(p.code)} · ${esc(p.location)}</b><small>${p.last_at ? `${esc(tr('last'))}: ${fmtTime(p.last_at)} · ${esc(tr('pr_' + p.last_result))}` : ''}</small>
       <div class="yn-opts">${['ok', 'activity', 'damaged', 'missing'].map((r) => `<label class="option"><input type="radio" name="result" value="${r}" ${r === 'ok' ? 'checked' : ''}><span>${esc(tr('pr_' + r))}</span></label>`).join('')}</div>
-      ${photoField('problem', tr('take_photo'))}<input name="note" maxlength="300" placeholder="${esc(tr('note'))}"><button class="primary">${esc(tr('save'))}</button></form>`).join('') || `<p class="note">${esc(tr('pest_points_none'))}</p>`}`);
+      ${cfg.enabled ? `<button type="button" class="secondary" data-action="pc-point" data-id="${p.id}">${icon('camera')} ${esc(tr('pc_required'))}</button>` : ''}${photoField('problem', tr('take_photo'))}<input name="note" maxlength="300" placeholder="${esc(tr('note'))}"><button class="primary">${esc(tr('save'))}</button></form>`).join('') || `<p class="note">${esc(tr('pest_points_none'))}</p>`}`);
 }
 async function viewQuality() {
   const __seq = renderSeq;
@@ -1187,6 +1189,50 @@ async function viewDaily(shift) {
     <a class="secondary block" href="#/problem/">${icon('warn')} ${esc(tr('btn_problem'))}</a>`);
 }
 
+// --- Strict camera evidence -------------------------------------------------------------
+const pcText=o=>o?.[S.lang]||o?.en||o?.de||'';
+async function photoControlList(){
+ const [cfg,runs]=await Promise.all([get(`/api/photo-controls/config?branch=${S.branch}`),get(`/api/photo-controls?branch=${S.branch}`)]);
+ return `<h1 class="page-title">${icon('camera')} ${esc(tr('pc_title'))}</h1>
+   <p class="note">${esc(tr('pc_ai'))}</p>
+   ${S.me.is_admin?`<form data-submit="pc-config" class="card form"><p>${esc(tr('pc_activation_note'))}</p>
+     <label>${esc(tr('pc_views'))}<input type="number" min="2" max="4" name="views" value="${cfg.views}" required></label>
+     <button class="primary">${esc(tr('pc_activate'))}</button></form>`:''}
+   ${!cfg.enabled?`<p class="banner">${esc(tr('pc_disabled'))}</p>`:''}
+   <ul class="plain task-list">${runs.map(r=>`<li><a class="task-row" href="#/photocontrols/${r.id}">${icon('camera','big')}<div><b>${esc(pcText(r.title))}</b><small>${esc(r.owner)} · ${r.work_date} · ${r.evidence.length}/${r.slots.length}</small></div><span class="badge ${r.status==='approved'?'ok':'warn'}">${esc(tr('pc_'+r.status))}</span></a></li>`).join('')||'<li>–</li>'}</ul>`;
+}
+async function viewPhotoControls(){
+ const seq=renderSeq;try{render(seq,await photoControlList());}catch(e){render(seq,errorBox(e));}
+}
+async function viewPhotoControl(id){
+ const seq=renderSeq;let r;try{r=await get('/api/photo-controls/'+id);}catch(e){return render(seq,errorBox(e));}
+ const mine=Number(S.me.id)===r.owner_id,edit=mine&&['open','rework'].includes(r.status);
+ const next=r.slots.findIndex((s,i)=>!r.evidence.some(e=>e.slot===i));
+ const camera=edit&&next>=0?`<section class="card form"><h2>${esc(tr('pc_'+r.slots[next].phase))} · ${esc(pcText(r.slots[next].text))}</h2>
+   <label><input id="pc-privacy" type="checkbox"> ${esc(tr('pc_privacy'))}</label><button class="secondary" data-action="pc-open-camera">${icon('camera')} ${esc(tr('pc_camera'))}</button>
+   <video id="pc-video" hidden class="step-video" autoplay muted playsinline></video>
+   <button id="pc-take" class="primary" data-action="pc-take" data-id="${r.id}" data-slot="${next}" disabled>${esc(tr('pc_capture'))}</button></section>`:'';
+ const photos=r.slots.map((s,i)=>{const e=r.evidence.find(x=>x.slot===i);return `<div class="card"><b>${esc(tr('pc_'+s.phase))} · ${esc(pcText(s.text))}</b>
+   ${e&&!e.purged_at?`<img class="step-photo" src="/api/media/${e.media_id}" alt="${esc(pcText(s.text))}" loading="lazy"><small>${fmtTime(e.created_at)}</small>${e.ai_result?`<p class="badge warn">${esc(tr('pc_ai_'+e.ai_result))}</p>`:''}
+   ${isManager()&&!mine&&r.status==='pending'&&r.ai_status==='local_available'?`<form data-submit="pc-ai" data-id="${r.id}" data-slot="${i}" class="form"><label><input type="checkbox" name="no_people" required> ${esc(tr('pc_review_privacy'))}</label><button class="secondary">${esc(tr('pc_ai_run'))}</button></form>`:''}`:`<span class="badge warn">${esc(tr('pc_open'))}</span>`}</div>`;}).join('');
+ const submit=edit&&next<0?`<form data-submit="pc-submit" data-id="${r.id}" class="card form">
+   <label><input type="radio" name="result" value="clear" required> ${esc(tr('pc_clear'))}</label>
+   <label><input type="radio" name="result" value="suspect" required> ${esc(tr('pc_suspect'))}</label>
+   <label>${esc(tr('note'))}<textarea name="note" maxlength="500"></textarea></label>
+   <button class="primary">${esc(tr('pc_submit'))}</button></form>`:'';
+ const review=isManager()&&!mine&&r.status==='pending'?`<form data-submit="pc-review" data-id="${r.id}" class="card form">
+   <label>${esc(tr('note'))}<textarea name="note" maxlength="500"></textarea></label>
+   <label><input type="checkbox" name="no_people"> ${esc(tr('pc_review_privacy'))}</label>
+   <button class="primary" value="approved" ${r.finding?'disabled':''}>${esc(tr('pc_approve'))}</button><button class="secondary" value="rework">${esc(tr('pc_reject'))}</button></form>`:'';
+ render(seq,`<a class="back-link" href="#/photocontrols">${esc(tr('pc_title'))}</a><h1>${esc(pcText(r.title))}</h1><p>${esc(r.owner)} · ${r.work_date} · ${r.evidence.length}/${r.slots.length}</p>
+   <p class="badge warn">${esc(tr('pc_'+r.status))}</p><p class="note">${esc(tr(r.ai_status==='local_available'?'pc_ai_ready':'pc_ai'))}</p>${r.review_note?`<p class="banner">${esc(r.review_note)}</p>`:''}
+   ${r.finding?`<p class="banner danger">${esc(tr('pc_suspect'))}: ${esc(r.finding)}</p>`:''}
+   <a class="secondary block" href="#/problem/">${esc(tr('btn_problem'))}</a>
+   ${camera}<div class="grid2">${photos}</div>${submit}${review}
+   ${isManager()&&r.status!=='approved'?`<details class="card"><summary>${esc(tr('pc_reset'))}</summary><form data-submit="pc-reset" data-id="${r.id}" class="form"><label>${esc(tr('note'))}<input name="note" required maxlength="500"></label><label>${esc(tr('assigned_to'))} (ID)<input name="owner_id" inputmode="numeric" type="number" min="1" value="${r.owner_id}" required></label><button class="secondary">${esc(tr('pc_reset'))}</button></form></details>`:''}
+   ${mine&&r.status==='approved'?`<a class="primary block" href="${r.occurrence_id?'#/task/'+r.occurrence_id:'#/pestpoints'}">${esc(tr('pc_task_back'))}</a>`:''}`);
+}
+
 // --- Schädlingskontrolle ------------------------------------------------------------------
 async function viewPest() {
   const __seq = renderSeq;
@@ -1252,7 +1298,7 @@ function viewMore() {
   const b = (href, ic, label) => `<a class="big-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
   render(__seq, `<h1 class="page-title">${icon('dash')} ${esc(tr('tab_more'))}</h1><div class="persona-grid more-grid">
     ${b('#/goods', 'scan', tr('tab_goods'))}${b('#/daily/early', 'sun', tr('daily_inventory') + ' ' + tr('early_shift'))}${b('#/daily/late', 'moon', tr('daily_inventory') + ' ' + tr('late_shift'))}
-    ${b('#/inventory', 'box', tr('inventory'))}${b('#/oil', 'oil', tr('tab_oil'))}${b('#/marinade', 'prep', tr('marinade'))}${b('#/pest', 'bug', tr('pest_check'))}
+    ${b('#/inventory', 'box', tr('inventory'))}${b('#/oil', 'oil', tr('tab_oil'))}${b('#/marinade', 'prep', tr('marinade'))}${b('#/pest', 'bug', tr('pest_check'))}${b('#/photocontrols', 'camera', tr('pc_title'))}
     ${b('#/controls', 'box', tr('control_lists'))}${b('#/problem/', 'warn', tr('btn_problem'))}${b('#/drive', 'car', tr('drive_title'))}${b('#/drafts', 'cloud', tr('drafts_title'))}</div>`);
 }
 
@@ -1403,7 +1449,7 @@ async function viewOil() {
 // --- Leitung ----------------------------------------------------------------------------
 function manageNav(active) {
   const items = [['ops', 'dash', 'Betreiber-Übersicht'], ['dayreport', 'report', 'Tagesbericht'], ['dashboard', 'dash', 'Übersicht'], ['positions', 'store', 'Positionsplan'], ['observe', 'eye', 'Stationscheck'], ['stations', 'star', 'Stationen & Stufen'],
-    ['staff', 'lock', 'Mitarbeiter & Zugänge' + (S.me.registration_pending ? ' (' + S.me.registration_pending + ')' : '')], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Störungen'], ['haccp', 'thermo', 'HACCP & Sperren'], ['inspect', 'shield', 'Inspektion'], ['pestctl', 'bug', 'Schädlingskontrolle'], ['devices', 'settings', 'Wartung & Geräte'], ['waste', 'trash', 'Warenverlust'], ['prices', 'box', 'Einkaufspreise'], ['retrain', 'school', 'Nachschulung'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
+    ['staff', 'lock', 'Mitarbeiter & Zugänge' + (S.me.registration_pending ? ' (' + S.me.registration_pending + ')' : '')], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Störungen'], ['haccp', 'thermo', 'HACCP & Sperren'], ['inspect', 'shield', 'Inspektion'], ['pestctl', 'bug', 'Schädlingskontrolle'], ['photocontrols','camera',tr('pc_title')], ['devices', 'settings', 'Wartung & Geräte'], ['waste', 'trash', 'Warenverlust'], ['prices', 'box', 'Einkaufspreise'], ['retrain', 'school', 'Nachschulung'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
     ['readiness', 'shield', 'Einarbeitung & Hygiene'], ['chem', 'spray', 'Reinigungsmittel'], ['controls', 'box', 'Kontrolllisten'], ['reorder', 'box', 'Nachbestellliste'], ['lager', 'report', 'Lagerbestand & Reichweite'], ['academy', 'school', 'Schulungsbereiche'], ['drivers', 'car', 'Fahrer & Fahrzeuge'], ['training', 'school', 'Schulung & Freigaben'], ['stock', 'box', 'Bestand & Codes'], ['oil', 'oil', 'Öl-Grenzwerte'], ['audit', 'history', 'Protokoll']];
   if (S.me.is_admin) items.push(['standards', 'star', 'Sollvorgaben Produkte'], ['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['media', 'camera', 'Medien (Fotos & Videos)'], ['materials', 'clean', 'Material'], ['missing', 'warn', 'Fehlende Unterlagen'], ['users', 'user', 'Benutzer & Filialen']);
   const allowed = { dashboard: true, staffing: isShiftLead(), week: isShiftLead(), daily: isShiftLead(), onboarding: isTrainer(), positions: isShiftLead(), observe: isTrainer(), stations: isShiftLead() || isTrainer(), training: isTrainer() || isManager() };
@@ -1413,7 +1459,7 @@ function manageNav(active) {
     ['Team & Schulung', 'user', ['staff', 'staffing', 'positions', 'observe', 'stations', 'onboarding', 'readiness', 'training', 'retrain', 'academy', 'certs', 'drivers']],
     ['Aufgaben & Inhalte', 'list', ['templates', 'sops', 'media', 'materials', 'standards', 'recipes', 'products', 'missing']],
     ['Ware & Bestellung', 'box', ['daily', 'controls', 'reorder', 'lager', 'stock', 'prices', 'waste']],
-    ['Hygiene & Geräte', 'shield', ['haccp', 'pestctl', 'inspect', 'chem', 'devices', 'oil']],
+    ['Hygiene & Geräte', 'shield', ['haccp', 'pestctl', 'photocontrols', 'inspect', 'chem', 'devices', 'oil']],
     ['Einstellungen', 'settings', ['users']],
   ];
   const byKey = Object.fromEntries(visible.map((x) => [x[0], x]));
@@ -1430,7 +1476,7 @@ function manageNav(active) {
 async function viewManage(sub = 'dashboard', arg) {
   const __seq = renderSeq;
   try {
-    const fn = { haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, lager: mLager, order: mOrder, tpl: mTpl, materials: mMaterials, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers }[sub] || mDashboard;
+    const fn = { photocontrols: photoControlList, haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, lager: mLager, order: mOrder, tpl: mTpl, materials: mMaterials, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers }[sub] || mDashboard;
     const html = await fn(arg);
     render(__seq, `${manageNav(sub)}<div class="manage">${html}</div>`);
   } catch (e) { render(__seq, `${manageNav(sub)}${errorBox(e)}`); }
@@ -2377,6 +2423,7 @@ async function route() {
     case 'waste': return viewWaste();
     case 'report': return viewReportHub();
     case 'hold': return viewHold();
+    case 'photocontrols': return b ? viewPhotoControl(b) : viewPhotoControls();
     case 'pestpoints': return viewPestPoints();
     case 'quality': return b ? viewQualityCheck(b) : viewQuality();
     case 'devices': return b ? viewDeviceDefect(b) : viewDevices();
@@ -2440,6 +2487,21 @@ document.addEventListener('click', async (ev) => {
     if (A === 'set-shift') { S.shift = el.dataset.shift; localStorage.setItem('fh_shift', S.shift); S.photo = null; return route(); }
     if (A === 'speak') return speak(el.dataset.text);
     if (A === 'back') return history.back();
+    if (A==='pc-start'||A==='pc-point') {
+      const r=await post(`/api/photo-controls/${A==='pc-start'?'task':'point'}/${el.dataset.id}`);
+      location.hash='#/photocontrols/'+r.id;return;
+    }
+    if(A==='pc-open-camera'){
+      if(!document.getElementById('pc-privacy')?.checked)throw Error(tr('pc_privacy'));
+      const video=document.getElementById('pc-video');
+      try{await openPhotoCamera(video);if(video.isConnected){video.hidden=false;document.getElementById('pc-take').disabled=false;}}catch{throw Error(tr('pc_camera_error'));}return;
+    }
+    if(A==='pc-take'){
+      if(!document.getElementById('pc-privacy')?.checked)throw Error(tr('pc_privacy'));
+      el.disabled=true;
+      try{const photo=await capturePhoto(document.getElementById('pc-video'));stopPhotoCamera();await api('POST',`/api/photo-controls/${el.dataset.id}/capture?slot=${el.dataset.slot}&privacy=1`,photo,'image/png');return route();}
+      catch(e){stopPhotoCamera();showError(e);return;}
+    }
     if (A === 'complete') { el.disabled = true; return completeTask(el.dataset.id); }
     if (A === 'learn-step') { await post(`/api/courses/${el.dataset.id}/progress`, { lang: el.dataset.lang, step: Number(el.dataset.step) }); return route(); }
     if (A === 'camera-scan') return startCameraScan();
@@ -2733,6 +2795,11 @@ document.addEventListener('submit', async (ev) => {
       }
       case 'count': { const r = await post('/api/stock/count', { branch: S.branch, item_id: Number(form.dataset.item), counted: fd.counted }); S.flash = { type: 'ok', text: `Inventur gebucht (Differenz ${r.diff})` }; break; }
       case 'hold': await post('/api/holds', { branch: S.branch, item_id: fd.item_id || null, item_name: fd.item_name, qty: fd.qty, source: fd.source, reason: fd.reason, media_id: S.photo?.purpose === 'evidence' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: 'warn', text: tr('hold_done') }; return route();
+      case 'pc-reset': await post(`/api/photo-controls/${form.dataset.id}/reset`,{owner_id:Number(fd.owner_id),note:fd.note});S.flash={type:'ok',text:tr('saved')};break;
+      case 'pc-ai': await post(`/api/photo-controls/${form.dataset.id}/analyze`,{slot:Number(form.dataset.slot),no_people:!!fd.no_people});S.flash={type:'ok',text:tr('saved')};break;
+      case 'pc-config': await api('PUT','/api/photo-controls/config',{branch:S.branch,enabled:true,views:Number(fd.views)});S.flash={type:'ok',text:tr('saved')};break;
+      case 'pc-submit': await post(`/api/photo-controls/${form.dataset.id}/submit`,{result:fd.result,note:fd.note});S.flash={type:'ok',text:tr('pc_pending')};break;
+      case 'pc-review': await post(`/api/photo-controls/${form.dataset.id}/review`,{decision:submitter.value,note:fd.note,no_people:!!fd.no_people});S.flash={type:'ok',text:tr('saved')};break;
       case 'pest-point': await post(`/api/pest/points/${form.dataset.id}/check`, { result: fd.result, note: fd.note, media_id: S.photo?.purpose === 'problem' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: fd.result === 'ok' ? 'ok' : 'error', text: fd.result === 'ok' ? tr('saved') : tr('problem_sent') }; return route();
       case 'quality-check': await post('/api/quality/checks', { branch: S.branch, standard_id: Number(form.dataset.id), result: fd.result, deviation: fd.deviation, correction: fd.correction, media_id: S.photo?.purpose === 'evidence' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: 'ok', text: tr('saved') }; location.hash = '#/quality'; return;
       case 'hold-decide': await post(`/api/holds/${form.dataset.id}/decide`, { decision: submitter?.value, correction: fd.correction }); S.flash = { type: 'ok', text: tr('saved') }; break;

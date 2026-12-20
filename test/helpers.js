@@ -9,11 +9,11 @@ import { seedBase, seedDemo } from '../server/seed.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-export async function startServer({ demo = true, registrationMail = null } = {}) {
+export async function startServer({ demo = true, registrationMail = null, photoVision = null } = {}) {
   const db = openDb(':memory:');
   if (demo) seedDemo(db); else seedBase(db);
   const uploadDir = mkdtempSync(join(tmpdir(), 'fh-test-'));
-  const app = createApp({ db, demo, registrationMail, uploadDir, publicDir: join(root, 'public'), sharedDir: join(root, 'shared'), log: () => {} });
+  const app = createApp({ db, demo, registrationMail, photoVision, uploadDir, publicDir: join(root, 'public'), sharedDir: join(root, 'shared'), log: () => {} });
   const server = createServer(app);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
