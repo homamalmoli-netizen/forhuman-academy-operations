@@ -443,7 +443,7 @@ async function viewHome() {
       <span class="nc-btn">${esc(tr('start_lesson'))} ${icon('chev', 'rtl-flip')}</span></span></a>
     <div class="tile-grid">
       ${tile('#/train', 'school', tr('tab_academy'), tr('tile_academy_sub'))}
-      ${tile('#/welcome', 'shield', tr('metro_course'), metro?.assignment ? tr('metro_' + metro.assignment.state) : tr('metro_resources'), '', metro?.assignment && metro.assignment.state !== 'complete' ? 1 : 0)}
+      ${tile('#/welcome', 'shield', tr('health_title'), metro?.assignment ? tr('metro_' + metro.assignment.state) : tr('metro_resources'), '', metro?.assignment && metro.assignment.state !== 'complete' ? 1 : 0)}
       ${tile('#/tasks/daily', 'clip', tr('tab_tasks'), daily ? `${daily.length - tOpen} ${tr('tasks_done_of')} ${daily.length}` : tr('academy_first'), '', tOpen)}
       ${tile('#/train', 'shield', tr('exams'), `${ready} ${tr('exams_ready')}`)}
       ${tile('#/train/certs', 'award', tr('certificates'), certs[0] ? certs[0].title : tr('tile_certs_sub'), 'gold')}
@@ -475,7 +475,7 @@ async function viewAcademy() {
   const tile = (href, ic, label) => `<a class="big-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
   render(__seq, `<h1 class="page-title">${icon('school')} ${esc(tr('tab_academy'))}</h1>${first}
     <div class="persona-grid more-grid">${tile('#/train', 'school', tr('train_areas'))}${tile('#/final', 'award', tr('final_exam'))}${tile('#/learn', 'star', tr('courses'))}${tile('#/handbook', 'book', tr('handbook'))}
-      ${tile('#/help', 'help', tr('help_title'))}${tile('#/allergens', 'book', tr('allergens_title'))}${tile('#/chem', 'spray', tr('cleaning_agents'))}${tile('#/welcome', 'user', tr('welcome'))}</div>`);
+      ${tile('#/help', 'help', tr('help_title'))}${tile('#/allergens', 'book', tr('allergens_title'))}${tile('#/chem', 'spray', tr('cleaning_agents'))}${tile('#/welcome', 'shield', tr('health_title'))}</div>`);
 }
 
 // --- Sperre: Einarbeitung / Hygiene-Check ---------------------------------------------------
@@ -831,7 +831,7 @@ async function viewLearn() {
       <p><b>${esc(levelLabel(st.level.level))}</b> · ${st.level.certified}/${st.level.total} ${esc(tr('my_stations'))}</p></section>
     <a class="primary block" href="#/train">${icon('school')} ${esc(tr('train_areas'))}</a>
     <a class="secondary block" href="#/help">${icon('book')} ${esc(tr('help_title'))}</a>
-    <a class="secondary block" href="#/welcome">${icon('user')} ${esc(tr('welcome'))} & Nachweise</a>
+    <a class="secondary block" href="#/welcome">${icon('shield')} ${esc(tr('health_title'))}</a>
     <a class="secondary block" href="#/handbook">${icon('book')} ${esc(tr('handbook'))}</a>
     <h2>${icon('store')} ${esc(tr('my_stations'))}</h2>
     <div class="course-list">${st.stations.map((x) => `<div class="course">${icon(x.icon, 'big')}<div><b>${esc(x.name)}</b>${x.sop_id ? `<small><a href="#/sop/${x.sop_id}">${esc(tr('btn_guide'))} →</a></small>` : ''}</div>
@@ -1268,23 +1268,45 @@ function viewPassword() {
 // --- Willkommen & Nachweise --------------------------------------------------------------
 async function viewWelcome() {
   const __seq = renderSeq;
-  let w, metro;
-  try { [w, metro] = await Promise.all([get(`/api/welcome?branch=${S.branch}`),get(`/api/metro?branch=${S.branch}`)]); } catch (e) { return render(__seq, errorBox(e)); }
-  const stBadge = (st) => `<span class="badge ${st.state === 'approved' ? 'ok' : st.state === 'pending' ? 'warn' : 'change'}">${esc(tr('st_' + st.state))}</span>`;
-  const item = (label, st, link) => `<li class="welcome-item ${st.state}"><div><b>${esc(label)}</b> ${stBadge(st)}${st.review_note ? `<br><small class="bad-text">${esc(st.review_note)}</small>` : ''}
-    ${st.state !== 'approved' && link ? `<p class="note">${esc(link.text)}${link.url ? ` <a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(tr('official_link'))} →</a>` : ''}</p>` : ''}</div></li>`;
-  render(__seq, `<h1 class="page-title">${icon('user')} ${esc(tr('welcome'))}, ${esc(w.name)}</h1>
-    <section class="card"><h2>${esc(tr('welcome_steps'))}</h2><ul class="plain welcome-list">
-      ${item(tr('cert_ifsg43'), w.ifsg43, w.links.ifsg43)}${item(tr('cert_metro'), w.metro_hygiene, w.links.metro_hygiene)}
-      <li class="welcome-item"><div><b>${esc(tr('handbook'))}</b> <span class="badge ${w.handbook_confirmed ? 'ok' : 'warn'}">${esc(w.handbook_confirmed ? tr('st_approved') : tr('st_missing'))}</span> <a href="#/handbook">→</a></div></li>
-      <li class="welcome-item"><div><b>${esc(tr('open_trainings'))}</b> <span class="badge ${w.open_trainings ? 'warn' : 'ok'}">${w.open_trainings}</span> <a href="#/learn">→</a></div></li></ul>
-      <p class="note">METRO-Hygieneschulung ersetzt die Belehrung nach §43 IfSG nicht.</p></section>
+  let w, metro, r;
+  try { [w, metro, r] = await Promise.all([get(`/api/welcome?branch=${S.branch}`),get(`/api/metro?branch=${S.branch}`),get(`/api/readiness/me?branch=${S.branch}`)]); } catch (e) { return render(__seq, errorBox(e)); }
+  const stBadge = (state) => `<span class="badge ${state === 'approved' ? 'ok' : state === 'pending' ? 'warn' : 'change'}">${esc(tr('st_' + state))}</span>`;
+  const required = r.items.filter(i => i.blocking);
+  const completed = required.filter(i => i.ok).length;
+  const actions = { academy: '#/train', onboarding: '#/handbook', trainings: '#/learn' };
+  const labels = { academy: 'health_academy', ifsg43: 'health_pass', employer_instruction: 'ready_employer_instruction', onboarding: 'ready_onboarding', trainings: 'ready_trainings', annual_hygiene: 'health_annual' };
+  const healthLink = w.links.ifsg43;
+  render(__seq, `<h1 class="page-title">${icon('shield')} ${esc(tr('health_title'))}, ${esc(w.name)}</h1>
+    <section class="card"><h2>${esc(tr('health_pass'))}</h2>
+      <p>${stBadge(w.ifsg43.state)}${w.ifsg43.issued_on ? ' · ' + esc(tr('issued_on')) + ' ' + esc(w.ifsg43.issued_on) : ''}</p>
+      ${w.ifsg43.review_note ? `<p class="bad-text">${esc(w.ifsg43.review_note)}</p>` : ''}
+      <p>${esc(tr('health_existing'))}</p>
+      ${healthLink.url ? `<a class="secondary block" href="${esc(healthLink.url)}" target="_blank" rel="noopener noreferrer">${icon('link')} ${esc(tr('health_apply'))}${healthLink.authority ? ' · ' + esc(healthLink.authority) : ''}</a>` : `<p class="note">${esc(tr('health_no_link'))}</p>`}
+      <p class="note">${esc(tr('health_authority'))}</p>
+      ${healthLink.text ? `<p class="note">${esc(healthLink.text)}</p>` : ''}
+      <button class="primary block" type="button" data-action="health-upload" data-type="ifsg43">${icon('camera')} ${esc(tr('cert_upload'))} (Foto/PDF)</button>
+      <p class="note">${esc(tr('health_review'))}</p>
+      <a href="https://www.gesetze-im-internet.de/ifsg/__43.html" target="_blank" rel="noopener noreferrer">§43 IfSG</a></section>
+    <section class="card"><h2>${esc(tr('health_checklist'))}</h2>
+      <div class="progress"><span>${completed} / ${required.length} ${esc(tr('health_done'))}</span><progress max="${required.length || 1}" value="${completed}"></progress></div>
+      <ul class="plain welcome-list">${r.items.map(i => `<li class="welcome-item"><div><b>${esc(tr(labels[i.key]))}</b> ${stBadge(i.ok ? 'approved' : i.state === 'approved' ? 'expired' : i.state || 'missing')}
+        ${i.key === 'annual_hygiene' ? `<small> · ${esc(tr('health_internal'))}</small>` : ''}
+        ${i.key === 'academy' ? `<small> · ${i.academy.done}/${i.academy.total}</small>` : ''}
+        ${i.issued_on ? `<p class="note">${esc(tr('issued_on'))}: ${esc(i.issued_on)}</p>` : ''}
+        ${i.due_on ? `<p class="note">${esc(tr('health_next'))}: ${esc(i.due_on)}</p>` : ''}
+        ${i.key === 'employer_instruction' && !i.ok ? `<p class="note">${esc(tr('health_contact_lead'))}</p>` : ''}
+        ${actions[i.key] && !i.ok ? `<a class="secondary small" href="${actions[i.key]}">${esc(tr('health_open'))}</a>` : ''}
+        </div></li>`).join('')}</ul>
+      <p class="note">${esc(tr('health_followup'))}</p>
+      ${r.ready && !r.released ? `<p class="banner">${esc(tr('wait_release'))}</p>` : ''}
+      ${!r.ready && r.released ? `<p class="banner">${esc(tr('health_recheck'))}</p>` : ''}
+    </section>
     <section class="card"><h2>${esc(tr('metro_course'))}</h2>
       ${metro.assignment ? `<p><span class="badge ${metro.assignment.state==='complete'?'ok':'warn'}">${esc(tr('metro_' + metro.assignment.state))}</span> ${metro.assignment.overdue ? esc(tr('metro_overdue')) : ''}</p>
         <p>${esc(tr('metro_due'))}: ${esc(metro.assignment.due_on)}${metro.assignment.expires_on ? ' · '+esc(tr('metro_expiry'))+': '+esc(metro.assignment.expires_on):''}</p>` : `<p>${esc(tr('metro_unassigned'))}</p>`}
       <p class="note">${esc(tr('metro_proof_required'))}</p>
       <ul class="plain">${Object.entries(metro.resources).filter(([,url])=>url).map(([k,url])=>`<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(tr('metro_link_'+k))}</a></li>`).join('')}</ul></section>
-    <form data-submit="certificate" class="form card"><h2>${icon('camera')} ${esc(tr('cert_upload'))}</h2>
+    <form data-submit="certificate" id="health-upload" class="form card"><h2>${icon('camera')} ${esc(tr('cert_upload'))}</h2>
       <label>Art<select name="type" required><option value="ifsg43">${esc(tr('cert_ifsg43'))}</option><option value="metro_hygiene">${esc(tr('cert_metro'))}</option><option value="other">${esc(tr('cert_other'))}</option></select></label>
       <div class="grid2"><label>${esc(tr('issued_on'))}<input name="issued_on" type="date" required></label><label>${esc(tr('valid_until_opt'))}<input name="valid_until" type="date"></label></div>
       ${photoField('certificate', tr('cert_upload') + ' (Foto/PDF)')}
@@ -1594,8 +1616,8 @@ async function mChem() {
 async function mReadiness() {
   const d = await get(`/api/readiness?branch=${S.branch}`);
   const label = { clothes: 'Kleidung', shoes: 'Schuhe', hair: 'Haare', beard: 'Bart', nails: 'Nägel', no_polish: 'Nagellack/künstliche Nägel', jewelry: 'Schmuck', hands: 'Hände', wounds: 'Wunden', no_ban: 'mögliches Tätigkeitsverbot', private_items: 'private Gegenstände', rules: 'Regeln' };
-  const short = { ifsg43: '§43', employer_instruction: 'AG-Belehrung', onboarding: 'Einweisung', trainings: 'Schulungen', annual_hygiene: 'Hygiene 12 M.' };
-  return `<h1>${icon('shield')} Einarbeitung & Hygiene</h1>
+  const short = { academy: 'Akademie', ifsg43: '§43', employer_instruction: 'AG-Belehrung', onboarding: 'Einweisung', trainings: 'Schulungen', annual_hygiene: 'Hygiene 12 M.' };
+  return `<h1>${icon('shield')} Einarbeitung & Hygiene</h1><a class="secondary block" href="#/manage/certs">Gesundheitspässe und Folgebelehrungen prüfen</a>
     <p class="note">Reguläre Aufgaben und Kontrolllisten erst nach Freigabe. Lernen, Handbuch und Nachweise bleiben offen. Belehrung nach §43 IfSG vor erster Tätigkeit (höchstens 3 Monate alt), Arbeitgeberbelehrung bei Aufnahme und alle 2 Jahre. Kein Rechtsrat – Fristen bitte mit Fachberatung bestätigen.</p>
     <form data-submit="readiness-settings" class="form card inline"><label class="check"><input type="checkbox" name="gate_release" ${d.gate_release ? 'checked' : ''}> Sperre bis Freigabe</label>
       <label class="check"><input type="checkbox" name="gate_hygiene" ${d.gate_hygiene ? 'checked' : ''}> Hygiene-Check vor jeder Schicht</label>
@@ -1608,7 +1630,7 @@ async function mReadiness() {
       <div class="row">${p.can_clear ? '<button class="primary" value="cleared">Geklärt – darf arbeiten</button>' : ''}<button class="danger" value="blocked">Heute nicht mit Lebensmitteln</button></div></form>`).join('') || '<p class="note">Keine offenen Rückfragen.</p>'}
     <h2>Mitarbeiter</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Name</th>${Object.values(short).map((x) => `<th>${x}</th>`).join('')}<th>Freigabe</th></tr></thead><tbody>
     ${d.people.map((p) => `<tr><td>${esc(p.display_name)}</td>${p.items.map((i) => `<td class="${i.ok ? 'ok-cell' : ''}">${i.ok ? '✓' : i.blocking ? '✗' : '–'}</td>`).join('')}
-      <td>${p.released ? `✓ <small>${esc(p.release.released_name)}</small><form data-submit="revoke" data-user="${p.id}" class="inline"><input name="note" placeholder="Grund" aria-label="Grund"><button class="small">entziehen</button></form>`
+      <td>${p.released ? `${p.ready ? '✓' : '<span class="badge change">Nachprüfung nötig</span>'} <small>${esc(p.release.released_name)}</small><form data-submit="revoke" data-user="${p.id}" class="inline"><input name="note" placeholder="Grund" aria-label="Grund"><button class="small">entziehen</button></form>`
         : p.ready ? `<form data-submit="release" data-user="${p.id}" class="inline"><label class="check"><input type="checkbox" name="prior_activity"> früher rechtzeitig aufgenommen</label><input name="note" placeholder="Notiz" aria-label="Notiz"><button class="small primary">freigeben</button></form>` : '<small>noch nicht bereit</small>'}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -1770,10 +1792,13 @@ async function mStaff() {
 }
 
 async function mCerts() {
-  const [d, metro, assigned] = await Promise.all([get(`/api/certificates?branch=${S.branch}`),get(`/api/metro?branch=${S.branch}`),get(`/api/metro/assignments?branch=${S.branch}`)]);
+  const [d, metro, assigned, checklists] = await Promise.all([get(`/api/certificates?branch=${S.branch}`),get(`/api/metro?branch=${S.branch}`),get(`/api/metro/assignments?branch=${S.branch}`),get(`/api/readiness?branch=${S.branch}`)]);
+  const followup = (id) => checklists.people.find(p => p.id === id)?.items.find(i => i.key==='employer_instruction');
   const lbl = { approved: ['bestätigt', 'ok'], pending: ['in Prüfung', 'warn'], missing: ['fehlt', 'change'], rejected: ['abgelehnt', 'change'], expired: ['abgelaufen', 'change'] };
   const b = (st) => `<span class="badge ${lbl[st.state][1]}">${lbl[st.state][0]}</span>${st.valid_until ? `<br><small>bis ${new Date(st.valid_until).toLocaleDateString('de-DE')}</small>` : ''}`;
-  return `<h1>${icon('shield')} Nachweise: §43 IfSG & METRO-Hygieneschulung</h1>
+  return `<h1>${icon('shield')} Gesundheitspässe & Nachweise</h1>
+    <a class="secondary block" href="#/manage/readiness">Persönliche Checklisten der Mitarbeiter</a>
+    ${d.links.ifsg43.url ? `<a class="secondary block" href="${esc(d.links.ifsg43.url)}" target="_blank" rel="noopener noreferrer">Gesundheitszeugnis beantragen${d.links.ifsg43.authority ? ' · ' + esc(d.links.ifsg43.authority) : ''}</a>` : ''}
     <p class="note">Gesetzliche Tätigkeitsvoraussetzung: Belehrung nach §43 IfSG vor der ersten Tätigkeit mit Lebensmitteln. Die METRO-Schulung ersetzt sie nicht. Folgebelehrungen durch den Betrieb hier dokumentieren. Fristen bitte mit Ihrem Fachberater festlegen.</p>
     <section class="card"><h2>METRO-Schulung zuweisen</h2><form data-submit="metro-assign" class="form">
       <label>Mitarbeiter<select name="user_id" required><option value="">Bitte auswählen</option>${d.people.filter(p=>!assigned.some(a=>a.user_id===p.id)).map(p=>`<option value="${p.id}">${esc(p.display_name)}</option>`).join('')}</select></label>
@@ -1788,10 +1813,10 @@ async function mCerts() {
       <label>Notiz (Pflicht bei Ablehnung)<input name="note"></label>
       <div class="row"><button class="danger" name="act" value="rejected">Ablehnen</button><button class="primary" name="act" value="approved">Bestätigen</button></div></form>`).join('') || '<p class="note">Nichts zu prüfen.</p>'}
     <h2>Übersicht</h2><table class="tbl"><thead><tr><th>Mitarbeiter</th><th>§43 IfSG</th><th>METRO</th><th>Letzte Folgebelehrung</th></tr></thead><tbody>
-    ${d.people.map((p) => `<tr><td>${esc(p.display_name)}</td><td>${b(p.ifsg43)}</td><td>${b(p.metro_hygiene)}</td>
-      <td>${p.last_followup ? new Date(p.last_followup).toLocaleDateString('de-DE') : '–'}<form data-submit="cert-followup" data-user="${p.id}" class="inline"><input name="issued_on" type="date" required aria-label="Datum"><button class="small">eintragen</button></form></td></tr>`).join('')}</tbody></table>
-    ${S.me.is_admin ? `<h2>Hinweise & offizielle Links (Betreiber)</h2><form data-submit="cert-links" class="form card">
-      <label>§43: Hinweistext<textarea name="ifsg_text" rows="2">${esc(d.links.ifsg43.text)}</textarea></label><label>§43: Link (https)<input name="ifsg_url" value="${esc(d.links.ifsg43.url)}"></label>
+    ${d.people.map((p) => `<tr><td>${esc(p.display_name)}</td><td>${b(p.ifsg43)}${p.ifsg43.media_id ? `<br><a href="/api/media/${p.ifsg43.media_id}" target="_blank" rel="noopener noreferrer">Nachweis ansehen</a>` : ''}</td><td>${b(p.metro_hygiene)}</td>
+      <td>${p.last_followup ? esc(p.last_followup) : '–'}${followup(p.id)?.due_on ? `<br><span class="badge ${followup(p.id).ok ? 'ok' : 'change'}">Fällig bis ${esc(followup(p.id).due_on)}</span>` : ''}<form data-submit="cert-followup" data-user="${p.id}" class="inline"><input name="issued_on" type="date" required aria-label="Datum"><button class="small">eintragen</button></form></td></tr>`).join('')}</tbody></table>
+    ${S.me.is_admin ? `<h2>Hinweise & offizielle Links (Betreiber, aktuelle Filiale; METRO global)</h2><form data-submit="cert-links" class="form card">
+      <label>§43: Hinweistext<textarea name="ifsg_text" rows="2">${esc(d.links.ifsg43.text)}</textarea></label><label>§43: Link für diese Filiale (https; leer = Standard)<input name="ifsg_url" value="${esc(d.links.ifsg43.url)}"></label>
       <label>METRO: Hinweistext<textarea name="metro_text" rows="2">${esc(d.links.metro_hygiene.text)}</textarea></label><label>METRO: Link (https)<input name="metro_url" value="${esc(d.links.metro_hygiene.url)}"></label>
       <button class="primary">Speichern</button></form>
       <form data-submit="metro-resources" class="form card"><h3>Weitere externe METRO-Ressourcen</h3>
@@ -2522,6 +2547,7 @@ document.addEventListener('click', async (ev) => {
     if (A === 'train-step') { const r = await post(`/api/train/modules/${el.dataset.id}/steps/${el.dataset.i}/done`, { branch: S.branch }); if (r.learned) S.flash = { type: 'ok', text: tr('learned_ok') }; return route(); }
     if (A === 'final-start') { const r = await post('/api/train/final/start', { branch: S.branch, lang: S.lang }); location.hash = `#/final/exam/${r.attempt_id}`; return; }
     if (A === 'train-start') { const r = await post(`/api/train/modules/${el.dataset.id}/start`, { branch: S.branch, lang: S.lang }); location.hash = `#/texam/${r.attempt_id}`; return; }
+    if (A === 'health-upload') { const f = document.getElementById('health-upload'); if (f) { f.elements.type.value = el.dataset.type; f.scrollIntoView({ behavior: 'smooth', block: 'start' }); f.elements.issued_on.focus({ preventScroll: true }); } return; }
     if (A === 'staff-reset') { const r = await post(`/api/staff/${el.dataset.id}/reset`); S.lastInvite = { name: el.dataset.name, ...r }; S.flash = { type: 'ok', text: 'Neuer Code erstellt – altes Passwort ist ungültig.' }; return route(); }
     if (A === 'staff-active') { await post(`/api/staff/${el.dataset.id}/active`, { active: el.dataset.val === '1' }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (A === 'presence') { await post('/api/presence', { branch: S.branch, shift: S.shift }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
@@ -2656,7 +2682,7 @@ document.addEventListener('submit', async (ev) => {
       case 'metro-resources': await api('PUT','/api/admin/metro-resources',fd); S.flash={type:'ok',text:tr('saved')}; break;
       case 'cert-review': await post(`/api/certificates/${form.dataset.id}/review`, { status: submitter?.value, note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'cert-followup': await post('/api/certificates/followup', { branch: S.branch, user_id: Number(form.dataset.user), issued_on: fd.issued_on }); S.flash = { type: 'ok', text: tr('saved') }; break;
-      case 'cert-links': await api('PUT', '/api/admin/cert-links', { ifsg43: { url: fd.ifsg_url, text: fd.ifsg_text }, metro_hygiene: { url: fd.metro_url, text: fd.metro_text } }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'cert-links': await api('PUT', '/api/admin/cert-links', { branch: S.branch, ifsg43: { url: fd.ifsg_url, text: fd.ifsg_text }, metro_hygiene: { url: fd.metro_url, text: fd.metro_text } }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'problem': {
         const body = { description: fd.description, category: fd.category, priority: fd.critical ? 'critical' : 'normal', media_id: S.photo?.purpose === 'problem' ? S.photo.id : undefined };
         if (form.dataset.task) await post(`/api/tasks/${form.dataset.task}/problem`, body); else await post('/api/problems', { ...body, branch: S.branch });

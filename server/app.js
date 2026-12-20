@@ -314,11 +314,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       let start = range[1] ? Number(range[1]) : Math.max(0, data.length - Number(range[2]));
       let end = range[1] && range[2] ? Math.min(Number(range[2]), data.length - 1) : data.length - 1;
       if (start >= data.length || start > end) { ctx.res.writeHead(416, { ...SEC_HEADERS, 'Content-Range': `bytes */${data.length}` }); ctx.res.end(); return undefined; }
-      ctx.res.writeHead(206, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${data.length}`, 'Content-Length': end - start + 1, 'Cache-Control': m.purpose === 'photo_control' ? 'no-store' : 'private, max-age=3600' });
+      ctx.res.writeHead(206, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${data.length}`, 'Content-Length': end - start + 1, 'Cache-Control': ['photo_control','certificate'].includes(m.purpose) ? 'no-store' : 'private, max-age=3600' });
       ctx.res.end(data.subarray(start, end + 1));
       return undefined;
     }
-    ctx.res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Length': data.length, 'Cache-Control': m.purpose === 'photo_control' ? 'no-store' : 'private, max-age=3600', 'Content-Disposition': 'inline' });
+    ctx.res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Length': data.length, 'Cache-Control': ['photo_control','certificate'].includes(m.purpose) ? 'no-store' : 'private, max-age=3600', 'Content-Disposition': 'inline' });
     ctx.res.end(data);
     return undefined;
   });
@@ -1325,7 +1325,10 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
 export function purgeExpiredMedia(db, uploadDir, now = new Date()) {
   const days = Number(db.prepare("SELECT value FROM settings WHERE key = 'photo_retention_days'").get()?.value || 365);
   const cutoff = new Date(now.getTime() - days * 86400e3).toISOString();
-  const rows = db.prepare('SELECT id, storage_key FROM media WHERE purged_at IS NULL AND created_at < ?').all(cutoff);
+  const rows = db.prepare(`SELECT id, storage_key FROM media WHERE purged_at IS NULL AND created_at < ?
+    AND NOT EXISTS (SELECT 1 FROM certificates c JOIN users u ON u.id=c.user_id
+      JOIN memberships m ON m.user_id=c.user_id AND m.branch_id=c.branch_id
+      WHERE c.media_id=media.id AND c.type='ifsg43' AND c.status IN ('approved','pending') AND u.active=1)`).all(cutoff);
   for (const r of rows) {
     try { unlinkSync(join(uploadDir, r.storage_key)); } catch { /* bereits entfernt */ }
     db.prepare('UPDATE media SET purged_at = ? WHERE id = ?').run(now.toISOString(), r.id);
