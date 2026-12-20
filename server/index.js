@@ -12,6 +12,7 @@ import { runDailyReports } from './reports.js';
 import { escalateProblems } from './incidents.js';
 import { remindMaintenance } from './maintenance.js';
 import { escalateLeaderControl } from './quality.js';
+import { registrationMailer, pruneRegistrations } from './registration.js';
 import { seedBase, seedDemo } from './seed.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,11 +40,14 @@ const handler = createApp({
   publicDir: join(root, 'public'), sharedDir: join(root, 'shared'),
   trustedHosts: (process.env.TRUSTED_QR_HOSTS || 'metro.de').split(',').map((s) => s.trim()).filter(Boolean),
   cookieSecure: process.env.COOKIE_SECURE === '1',
+  registrationMail: registrationMailer(process.env, demo),
   log: (lvl, e) => console.error(new Date().toISOString(), lvl, e),
 });
 
 if (!demo) {
   purgeExpiredMedia(db, uploadDir);
+  pruneRegistrations(db);
+  setInterval(() => pruneRegistrations(db), 24 * 3600e3).unref();
   setInterval(() => purgeExpiredMedia(db, uploadDir), 24 * 3600e3).unref();
 }
 

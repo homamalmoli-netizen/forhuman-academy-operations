@@ -149,15 +149,24 @@ function viewStart() {
         <label>${esc(tr('password'))}<input name="password" type="password" autocomplete="current-password" required></label>
         <button class="primary">${esc(tr('login'))}</button>
       </form></section>`;
-  const inviteForm = `<details class="card"><summary>${icon('lock')} ${esc(tr('invite_login'))}</summary>
-      <form data-submit="redeem" class="form"><label>${esc(tr('invite_code'))}<input name="code" autocomplete="one-time-code" required placeholder="XXXX-XXXX-XXXX"></label>
+  const activationCode = /^#\/activate\/([A-Z2-9-]{14})$/.exec(location.hash)?.[1] || '';
+  const verifyToken = /^#\/verify-registration\/([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1] || '';
+  const registration = S.config.registration_enabled ? `<details class="card"><summary>${icon('user')} ${esc(tr('registration_personal'))}</summary>
+    <form data-submit="self-registration" class="form"><p>${esc(tr('registration_intro'))}</p>
+      <label>${esc(tr('registration_name'))}<input name="name" autocomplete="name" maxlength="80" minlength="2" required></label>
+      <label>${esc(tr('registration_email'))}<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+      <button class="primary">${esc(tr('registration_send'))}</button></form></details>` : '';
+  const verification = verifyToken ? `<section class="card"><h2>${esc(tr('registration_verify'))}</h2><form data-submit="verify-registration" class="form">
+    <button class="primary">${esc(tr('registration_verify'))}</button></form></section>` : '';
+  const inviteForm = `<details class="card" ${activationCode ? 'open' : ''}><summary>${icon('lock')} ${esc(tr('invite_login'))}</summary>
+      <form data-submit="redeem" class="form"><label>${esc(tr('invite_code'))}<input name="code" autocomplete="one-time-code" required placeholder="XXXX-XXXX-XXXX" value="${esc(activationCode)}"></label>
         <label>${esc(tr('new_password'))}<input name="password" type="password" autocomplete="new-password" minlength="10" required></label>
         <label>${esc(tr('repeat_password'))}<input name="password2" type="password" autocomplete="new-password" minlength="10" required></label>
         <button class="primary">${esc(tr('set_password'))}</button></form></details>`;
   shell(`<div class="start">
       <div class="hero"><img src="/logo-192.png" alt="" width="84" height="84"><h1>ForHuman Fried Chicken</h1><p>${esc(tr('app_name'))}</p></div>
       <section class="card"><h2>${icon('lang')} ${esc(tr('choose_lang'))}</h2><div class="lang-grid">${langs}</div></section>
-      ${demo}${inviteForm}</div>`, { tabs: false });
+      ${verification}${demo}${registration}${inviteForm}</div>`, { tabs: false });
 }
 
 // --- Mitarbeiter: eine Aufgabe pro Bildschirm -----------------------------------------
@@ -1385,7 +1394,7 @@ async function viewOil() {
 // --- Leitung ----------------------------------------------------------------------------
 function manageNav(active) {
   const items = [['ops', 'dash', 'Betreiber-Übersicht'], ['dayreport', 'report', 'Tagesbericht'], ['dashboard', 'dash', 'Übersicht'], ['positions', 'store', 'Positionsplan'], ['observe', 'eye', 'Stationscheck'], ['stations', 'star', 'Stationen & Stufen'],
-    ['staff', 'lock', 'Mitarbeiter & Zugänge'], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Störungen'], ['haccp', 'thermo', 'HACCP & Sperren'], ['inspect', 'shield', 'Inspektion'], ['pestctl', 'bug', 'Schädlingskontrolle'], ['devices', 'settings', 'Wartung & Geräte'], ['waste', 'trash', 'Warenverlust'], ['prices', 'box', 'Einkaufspreise'], ['retrain', 'school', 'Nachschulung'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
+    ['staff', 'lock', 'Mitarbeiter & Zugänge' + (S.me.registration_pending ? ' (' + S.me.registration_pending + ')' : '')], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Störungen'], ['haccp', 'thermo', 'HACCP & Sperren'], ['inspect', 'shield', 'Inspektion'], ['pestctl', 'bug', 'Schädlingskontrolle'], ['devices', 'settings', 'Wartung & Geräte'], ['waste', 'trash', 'Warenverlust'], ['prices', 'box', 'Einkaufspreise'], ['retrain', 'school', 'Nachschulung'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
     ['readiness', 'shield', 'Einarbeitung & Hygiene'], ['chem', 'spray', 'Reinigungsmittel'], ['controls', 'box', 'Kontrolllisten'], ['reorder', 'box', 'Nachbestellliste'], ['lager', 'report', 'Lagerbestand & Reichweite'], ['academy', 'school', 'Schulungsbereiche'], ['drivers', 'car', 'Fahrer & Fahrzeuge'], ['training', 'school', 'Schulung & Freigaben'], ['stock', 'box', 'Bestand & Codes'], ['oil', 'oil', 'Öl-Grenzwerte'], ['audit', 'history', 'Protokoll']];
   if (S.me.is_admin) items.push(['standards', 'star', 'Sollvorgaben Produkte'], ['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['media', 'camera', 'Medien (Fotos & Videos)'], ['materials', 'clean', 'Material'], ['missing', 'warn', 'Fehlende Unterlagen'], ['users', 'user', 'Benutzer & Filialen']);
   const allowed = { dashboard: true, staffing: isShiftLead(), week: isShiftLead(), daily: isShiftLead(), onboarding: isTrainer(), positions: isShiftLead(), observe: isTrainer(), stations: isShiftLead() || isTrainer(), training: isTrainer() || isManager() };
@@ -1673,11 +1682,23 @@ async function academyEditor(id) {
 
 async function mStaff() {
   const list = await get(`/api/staff?branch=${S.branch}`);
+  const registrations = S.me.is_admin ? await get('/api/admin/registrations') : [];
+  const registrationPanel = S.me.is_admin ? `<section class="card"><h2>Selbstregistrierung (${registrations.length})</h2>
+    ${registrations.length ? registrations.map((r) => `<article class="card"><h3>${esc(r.display_name)}</h3><p>${esc(r.email)} · ${fmtTime(r.created_at)}</p>
+      <p>${r.verified_at ? 'E-Mail bestätigt' : 'E-Mail noch nicht bestätigt'} · ${esc({sent:'E-Mail an Versand übergeben',failed:'E-Mail-Versand fehlgeschlagen',sending:'Versand läuft'}[r.delivery_state] || '–')}</p>
+      ${r.status === 'approved' ? `<p>Mitarbeiternummer: <b>${esc(r.employee_no)}</b> · Passwort noch nicht gesetzt</p>
+        <form data-submit="registration-resend" data-id="${r.id}"><button class="secondary">Aktivierungslink erneut senden</button></form>` :
+        `<form data-submit="registration-approve" data-id="${r.id}" class="form"><label>Mitarbeiternummer<input name="employee_no" required pattern="[A-Za-z0-9._-]{3,40}" maxlength="40"></label>
+          <label>Filiale<select name="branch" required><option value="">Bitte auswählen</option>${S.me.branches.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>
+          <label>Rolle<select name="role"><option value="employee">Mitarbeiter</option><option value="shift_lead">Schichtführer</option><option value="trainer">Trainer</option><option value="manager">Filialleitung</option></select></label>
+          ${r.verified_at ? '<button class="primary">Freigeben & Aktivierungslink senden</button>' : '<p class="note">Freigabe erst nach E-Mail-Bestätigung.</p>'}</form>
+        <form data-submit="registration-reject" data-id="${r.id}"><button class="secondary">Antrag ablehnen</button></form>`}</article>`).join('') : '<p>Keine offenen Anträge.</p>'}</section>` : '';
   const inv = S.lastInvite; S.lastInvite = null;
   const roleBox = (p, r, label) => `<label class="check"><input type="checkbox" data-change="staff-role" value="${r}" ${p.roles.includes(r) ? 'checked' : ''} ${p.roles.includes('manager') && !S.me.is_admin ? 'disabled' : ''}> ${label}</label>`;
   const st = { approved: 'ok', pending: 'warn' };
   return `<h1>${icon('lock')} Mitarbeiter & Zugänge</h1>
     <p class="note">Jeder Mitarbeiter bekommt einen eigenen Zugang – keine Sammelkonten. Statt eines Passworts erhält die Person einen Einladungscode (7 Tage gültig) und legt ihr Passwort selbst fest.</p>
+    ${registrationPanel}
     ${inv ? `<section class="card invite-card"><h2>${icon('lock')} Einladungscode für ${esc(inv.name || inv.username || '')}</h2><p class="invite-code">${esc(inv.invite_code)}</p>
       <p class="note">Benutzer: <b>${esc(inv.username || '')}</b> · gültig bis ${fmtTime(inv.expires_at)}. Persönlich übergeben. Anmeldung: Startseite → „Mit Einladungscode anmelden“. Der Code wird nicht noch einmal angezeigt.</p></section>` : ''}
     <form data-submit="staff-new" class="form card"><h2>${icon('add')} Neuer Mitarbeiter</h2><div class="grid2">
@@ -2517,6 +2538,25 @@ document.addEventListener('submit', async (ev) => {
   const hashBefore = location.hash;
   try {
     switch (kind) {
+      case 'self-registration':
+        await post('/api/registration', { name: fd.name, email: fd.email, lang: S.lang });
+        S.flash = { type: 'ok', text: tr('registration_received') }; break;
+      case 'verify-registration': {
+        const token = location.hash.split('/')[2];
+        await post('/api/registration/verify', { token });
+        history.replaceState(null, '', location.pathname);
+        S.flash = { type: 'ok', text: tr('registration_verified') }; return route();
+      }
+      case 'registration-approve':
+      case 'registration-resend': {
+        const r = await post(`/api/admin/registrations/${form.dataset.id}/${kind === 'registration-approve' ? 'approve' : 'resend'}`, fd);
+        await loadMe();
+        S.flash = { type: r.mail_sent ? 'ok' : 'error', text: r.mail_sent ? 'Aktivierungslink an Versand übergeben.' : 'Konto freigegeben, Versand fehlgeschlagen. Bitte erneut senden.' }; break;
+      }
+      case 'registration-reject':
+        if (!confirm('Mitarbeiterantrag wirklich ablehnen?')) return;
+        await post(`/api/admin/registrations/${form.dataset.id}/reject`); await loadMe();
+        S.flash = { type: 'ok', text: 'Antrag abgelehnt.' }; break;
       case 'login': await post('/api/login', fd); await loadMe(); location.hash = '#/shift'; break;
       case 'redeem':
         if (fd.password !== fd.password2) throw new ApiError(400, { message: tr('passwords_differ') });

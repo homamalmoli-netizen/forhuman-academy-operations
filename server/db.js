@@ -1300,6 +1300,32 @@ const MIGRATIONS = [
     done_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     PRIMARY KEY (user_id, module_id, module_version, step_index)
   );`,
+  // 31: Self-service registration and one-time email verification.
+  `CREATE TABLE staff_registrations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    display_name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    lang TEXT NOT NULL CHECK (lang IN ('de','ar','en','tr')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    verify_hash TEXT UNIQUE,
+    verify_expires TEXT,
+    verified_at TEXT,
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT,
+    employee_no TEXT UNIQUE COLLATE NOCASE,
+    branch_id INTEGER REFERENCES branches(id),
+    role TEXT,
+    user_id INTEGER UNIQUE REFERENCES users(id),
+    delivery_state TEXT CHECK (delivery_state IN ('sending','sent','failed')),
+    delivery_version INTEGER NOT NULL DEFAULT 0,
+    delivered_at TEXT
+  );
+  CREATE TABLE registration_rate (
+    key TEXT PRIMARY KEY,
+    window_start TEXT NOT NULL,
+    count INTEGER NOT NULL
+  );`,
 ];
 
 export function openDb(file = ':memory:') {
