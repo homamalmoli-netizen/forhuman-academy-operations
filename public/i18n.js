@@ -4,6 +4,15 @@ export const SPEECH = { de: 'de-DE', ar: 'ar-SA', en: 'en-GB', tr: 'tr-TR' };
 export const RTL = new Set(['ar']);
 
 const T = {
+  registration_personal: ['Personal – selbst registrieren', 'Staff – register yourself', 'الموظفون – التسجيل الذاتي', 'Personel – kayıt ol'],
+  registration_intro: ['Name und E-Mail angeben. E-Mail bestätigen und auf die Freigabe durch den Betreiber warten. Vorher kein interner Zugang.', 'Enter your name and email. Verify your email and wait for owner approval. No internal access before approval.', 'أدخل اسمك وبريدك الإلكتروني. أكّد البريد وانتظر موافقة المالك. لا يوجد دخول داخلي قبل الموافقة.', 'Adınızı ve e-postanızı girin. E-postayı doğrulayın ve işletmeci onayını bekleyin. Onaydan önce iç erişim yoktur.'],
+  registration_name: ['Vor- und Nachname', 'Full name', 'الاسم الكامل', 'Ad ve soyad'],
+  registration_email: ['E-Mail-Adresse', 'Email address', 'البريد الإلكتروني', 'E-posta adresi'],
+  registration_send: ['Registrierung absenden', 'Submit registration', 'إرسال التسجيل', 'Kaydı gönder'],
+  registration_verify: ['E-Mail-Adresse bestätigen', 'Verify email address', 'تأكيد البريد الإلكتروني', 'E-postayı doğrula'],
+  registration_received: ['Anfrage angenommen. Bitte E-Mail und Spam-Ordner prüfen. Falls keine Nachricht ankommt, später erneut versuchen oder den Betreiber kontaktieren.', 'Request accepted. Check your email and spam folder. If no message arrives, try later or contact the owner.', 'تم استلام الطلب. تحقق من البريد ومجلد الرسائل غير المرغوب فيها. إذا لم تصل رسالة، حاول لاحقًا أو اتصل بالمالك.', 'Talep alındı. E-posta ve spam klasörünü kontrol edin. Mesaj gelmezse daha sonra tekrar deneyin veya işletmeciyle görüşün.'],
+  registration_verified: ['E-Mail bestätigt. Bitte auf die Freigabe des Betreibers warten.', 'Email verified. Wait for owner approval.', 'تم تأكيد البريد الإلكتروني. يرجى انتظار موافقة المالك.', 'E-posta doğrulandı. İşletmeci onayını bekleyin.'],
+
   app_name: ['Academy & Operations', 'Academy & Operations', 'الأكاديمية والتشغيل', 'Akademi ve Operasyon'],
   demo_banner: ['DEMO · nur erfundene Daten · wird beim Neustart gelöscht', 'DEMO · invented data only · reset on restart', 'تجربة · بيانات وهمية فقط · تُحذف عند إعادة التشغيل', 'DEMO · sadece hayali veriler · yeniden başlatınca silinir'],
   choose_lang: ['Sprache wählen', 'Choose language', 'اختر اللغة', 'Dil seç'],

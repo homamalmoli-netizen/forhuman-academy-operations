@@ -16,6 +16,7 @@ import { registerDaily, dailyStatus } from './daily.js';
 import { registerMarinades } from './marinades.js';
 import { registerOil, oilStatus, ensureOilTemplates, oilChangeDue } from './oil.js';
 import { registerAssign, autoAssign, shiftCandidates } from './assign.js';
+import { registerSelfRegistration } from './registration.js';
 import { registerAccounts, certStatus } from './accounts.js';
 import { registerTraining } from './training.js';
 import { registerControls, seedControls, berlinToUtc } from './controls.js';
@@ -189,7 +190,7 @@ const SEC_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
-export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, log = () => {} }) {
+export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, log = () => {} }) {
   mkdirSync(uploadDir, { recursive: true });
   const routes = [];
   const route = (method, path, handler, opts = {}) => {
@@ -222,9 +223,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     return m.id;
   };
 
+  const registration = registerSelfRegistration({ route, db, needAdmin, HttpError, bad, mailer: registrationMail });
+
   // --- Konfiguration, Anmeldung -------------------------------------------
   route('GET', '/api/config', (ctx) => ({
-    demo, langs: LANGS, trusted_hosts: trustedHosts,
+    demo, langs: LANGS, trusted_hosts: trustedHosts, registration_enabled: registration.enabled(),
     notification_channels: j(db.prepare("SELECT value FROM settings WHERE key = 'notification_channels'").get()?.value, []),
     has_admin: !!db.prepare('SELECT 1 FROM users WHERE is_admin = 1 AND active = 1').get(),
   }));
@@ -261,7 +264,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       const b = db.prepare('SELECT id, code, name FROM branches WHERE id = ?').get(id);
       return { ...b, roles: rolesIn(u, id) };
     });
-    return { id: u.id, username: u.username, display_name: u.display_name, is_admin: u.is_admin, lang: u.lang, must_change_password: u.must_change_password, branches };
+    return { id: u.id, username: u.username, display_name: u.display_name, is_admin: u.is_admin, lang: u.lang, must_change_password: u.must_change_password, branches, ...(u.is_admin ? { registration_pending: db.prepare("SELECT COUNT(*) AS n FROM staff_registrations WHERE status = 'pending'").get().n } : {}) };
   });
   route('PUT', '/api/me/lang', (ctx) => {
     const u = needUser(ctx);

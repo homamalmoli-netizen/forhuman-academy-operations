@@ -3,7 +3,7 @@
 // betriebliche Folgebelehrung; privat gespeichert, Prüfung durch die Leitung. METRO ersetzt §43 nicht.
 import { randomBytes, createHash } from 'node:crypto';
 import { tx, audit } from './db.js';
-import { hashPassword, verifyPassword, createSession, rolesIn, can } from './auth.js';
+import { hashPassword, verifyPassword, createSession, rolesIn, can, loginAllowed, loginFailed, loginSucceeded } from './auth.js';
 import { berlinDate } from './app.js';
 import { openTrainings } from './inventory.js';
 import { HANDBOOK_VERSION } from './handbook.js';
@@ -40,7 +40,7 @@ export function certStatus(db, userId, branchId, type, today = berlinDate()) {
   return { state: 'missing' };
 }
 
-function issueInvite(db, userId, purpose, by) {
+export function issueInvite(db, userId, purpose, by) {
   db.prepare('UPDATE invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(new Date().toISOString(), userId); // alte Codes ungültig
   const code = newCode();
   const expires = new Date(Date.now() + INVITE_DAYS * 86400e3).toISOString();
@@ -138,21 +138,29 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
 
   // Einladung/Reset einlösen: eigenes Passwort setzen und anmelden (öffentlich)
   route('POST', '/api/invite/redeem', (ctx) => {
+    const key = 'invite|' + ctx.ip;
+    if (!loginAllowed(key)) throw new HttpError(429, 'rate_limited', 'Zu viele Versuche. Bitte 15 Minuten warten.');
     const code = String(ctx.body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const pw = String(ctx.body.password || '');
-    if (code.length !== 12) throw bad('code', 'Code prüfen (12 Zeichen)');
-    if (pw.length < 10) throw bad('password', 'Passwort mindestens 10 Zeichen');
-    const inv = db.prepare('SELECT * FROM invites WHERE code_hash = ?').get(sha(code));
-    if (!inv || inv.used_at || inv.expires_at < new Date().toISOString()) throw new HttpError(400, 'invalid_code', 'Code ungültig oder abgelaufen – bitte die Leitung um einen neuen Code bitten');
-    const user = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(inv.user_id);
-    if (!user) throw new HttpError(400, 'invalid_code', 'Konto ist deaktiviert');
-    return tx(db, () => {
+    if (code.length !== 12) { loginFailed(key); throw bad('code', 'Code prüfen (12 Zeichen)'); }
+    if (pw.length < 10 || pw.length > 256) throw bad('password', 'Passwort 10–256 Zeichen');
+    const result = tx(db, () => {
+      const inv = db.prepare('SELECT * FROM invites WHERE code_hash = ?').get(sha(code));
+      if (!inv || inv.used_at || inv.expires_at <= new Date().toISOString()) {
+        loginFailed(key);
+        throw new HttpError(400, 'invalid_code', 'Code ungültig oder abgelaufen – bitte die Leitung um einen neuen Code bitten');
+      }
+      const user = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(inv.user_id);
+      if (!user) { loginFailed(key); throw new HttpError(400, 'invalid_code', 'Code ungültig oder abgelaufen'); }
       db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(hashPassword(pw), user.id);
       db.prepare('UPDATE invites SET used_at = ? WHERE id = ?').run(new Date().toISOString(), inv.id);
-      ctx.setCookie(createSession(db, user.id));
+      const session = createSession(db, user.id);
       audit(db, { actor: user.id, action: 'redeem_' + inv.purpose, entity: 'user', id: user.id });
-      return { ok: true, username: user.username };
+      return { session, username: user.username };
     });
+    loginSucceeded(key);
+    ctx.setCookie(result.session);
+    return { ok: true, username: result.username };
   });
 
   route('POST', '/api/password', (ctx) => {
