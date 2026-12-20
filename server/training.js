@@ -18,6 +18,7 @@ const LEVEL2_MORE = { ...LEVEL2_MORE_A, ...LEVEL2_MORE_B };
 import { LEVEL3_MORE_A } from './training-content-5a.js';
 import { LEVEL3_MORE_B } from './training-content-5b.js';
 const LEVEL3_MORE = { ...LEVEL3_MORE_A, ...LEVEL3_MORE_B };
+import { HACCP_BANK } from './training-haccp.js';
 import { HANDBOOK } from './handbook.js';
 import { academyStatus, academyRequired } from './readiness.js';
 export const FINAL_PER_AREA = 2;   // Abschlussprüfung: Fragen je Pflichtbereich (Stufe 1)
@@ -31,6 +32,9 @@ const LANGS = ['de', 'en', 'ar'];
 const j = (s, d = {}) => { try { return JSON.parse(s); } catch { return d; } };
 const pick = (obj, L) => obj?.[L] ?? obj?.de;
 
+function aCodeFor(db,m) { return db.prepare('SELECT code FROM train_areas WHERE id=?').get(m.area_id).code + ':' + m.level; }
+function isHaccp(q) { return typeof q.seed_key === 'string' && q.seed_key.startsWith('haccp:'); }
+function safetyQuestion(q) { return !!q.safety || isHaccp(q); }
 function shuffle(a) {
   const r = [...a];
   for (let i = r.length - 1; i > 0; i--) { const k = randomInt(i + 1); [r[i], r[k]] = [r[k], r[i]]; }
@@ -61,6 +65,10 @@ export function seedTraining(db) {
         const list = [...lv.questions, ...(level === 1 ? LEVEL1_MORE[a.code] || [] : MORE_QUESTIONS[a.code]?.[level] || []),
           ...(level === 2 ? LEVEL2_MORE[a.code] || [] : level === 3 ? LEVEL3_MORE[a.code] || [] : [])];
         list.forEach(([safety, langs], k) => insQ.run(mod.id, k + 1, safety, JSON.stringify(toContent(langs)), `${a.code}:${level}:${k}`));
+        // Eigene stabile Schlüssel; bestehende Fragen, Bearbeitungen und Archivierung nicht überschreiben.
+        for (const [k, q] of (HACCP_BANK[a.code + ':' + level] || []).entries()) {
+          insQ.run(mod.id, list.length + k + 1, 1, JSON.stringify(toContent(q.langs)), 'haccp:' + a.code + ':' + level + ':' + q.key);
+        }
       });
     }
   });
@@ -82,18 +90,21 @@ export function moduleState(db, userId, mod, branchId) {
   const passed = db.prepare('SELECT id, score, total, submitted_at FROM train_attempts WHERE user_id = ? AND module_id = ? AND branch_id = ? AND passed = 1 ORDER BY id DESC LIMIT 1').get(userId, mod.id, branchId);
   const last = db.prepare('SELECT score, total, passed, safety_ok, submitted_at FROM train_attempts WHERE user_id = ? AND module_id = ? AND submitted_at IS NOT NULL ORDER BY id DESC LIMIT 1').get(userId, mod.id);
   const pool = db.prepare("SELECT COUNT(*) n FROM train_questions WHERE module_id = ? AND status = 'active'").get(mod.id).n;
+  const haccpRequired = !!HACCP_BANK[aCodeFor(db,mod)];
+  const haccpActive = haccpRequired ? db.prepare("SELECT COUNT(*) n FROM train_questions WHERE module_id=? AND status='active' AND seed_key LIKE 'haccp:%'").get(mod.id).n : 0;
+  const examReady = pool >= EXAM_MIN && (!haccpRequired || haccpActive > 0);
   let unlocked = true;
   if (mod.level > 1) {
     const prev = db.prepare('SELECT id FROM train_modules WHERE area_id = ? AND level = ?').get(mod.area_id, mod.level - 1);
     unlocked = !!db.prepare('SELECT 1 FROM train_attempts WHERE user_id = ? AND module_id = ? AND branch_id = ? AND passed = 1').get(userId, prev.id, branchId);
   }
-  const state = cert ? 'certified' : passed ? 'needs_practical' : !unlocked ? 'locked' : pool < EXAM_MIN ? 'preparing' : 'open';
+  const state = cert ? 'certified' : passed ? 'needs_practical' : !unlocked ? 'locked' : !examReady ? 'preparing' : 'open';
   // 100 % Lernpflicht: alle Lernschritte der aktuellen Version durchgearbeitet, bevor die Prüfung startet
   // 100 % Lernpflicht: jeder Lernschritt der aktuellen Version einzeln als gelernt markiert
   const stepsTotal = (j(mod.content).de?.steps || []).length;
   const stepsDone = mod.version != null ? db.prepare('SELECT step_index FROM train_step_progress WHERE user_id = ? AND module_id = ? AND module_version = ? ORDER BY step_index').all(userId, mod.id, mod.version).map((r) => r.step_index) : [];
   const learned = stepsTotal > 0 && stepsDone.length >= stepsTotal;
-  return { state, unlocked, pool, pool_target: POOL_TARGET, exam_ready: pool >= EXAM_MIN, certificate: cert || null, last_attempt: last || null,
+  return { state, unlocked, pool, pool_target: POOL_TARGET, exam_ready: examReady, haccp_required: haccpRequired, haccp_active: haccpActive, certificate: cert || null, last_attempt: last || null,
     learned, steps_done: stepsDone, steps_total: stepsTotal, content_approved: mod.content_status === 'approved' };
 }
 
@@ -151,6 +162,7 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
     const content = j(m.content);
     const steps = content[L]?.steps?.length ? content[L].steps : content.de?.steps || [];
     return { id: m.id, area: pick(j(a.title), L), area_code: a.code, level: m.level, level_label: pick(LEVELS[m.level], L), title: modTitle(a, m, L),
+      haccp_notes: db.prepare("SELECT content FROM train_questions WHERE module_id=? AND status='active' AND seed_key LIKE 'haccp:%' ORDER BY position,id").all(m.id).map(q=>pick(j(q.content), L)?.explain).filter(Boolean),
       lang: L, translation_reviewed: m.reviewed_langs.split(',').includes(L), steps, video_url: m.video_url, open_points: j(m.open_points, []),
       practical_required: !!m.practical_required, pass_percent: PASS_PERCENT, steps_de_count: (content.de?.steps || []).length, ...moduleState(db, u.id, m, branchId) };
   });
@@ -162,10 +174,13 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
     const m = modFor(ctx.params.id);
     const st = moduleState(db, u.id, m, branchId);
     if (!st.unlocked) throw new HttpError(403, 'locked', 'Erst die vorherige Stufe bestehen');
+    if (st.haccp_required && !st.haccp_active) throw new HttpError(409, 'haccp_missing', 'HACCP-Fragen müssen freigegeben sein');
     if (!st.exam_ready) throw new HttpError(409, 'not_ready', 'Für diese Stufe sind noch nicht genug Fragen freigegeben');
     if (!st.learned) throw new HttpError(409, 'learn_first', 'Erst alle Lernschritte durcharbeiten (100 %), dann die Prüfung');
     const L = langOf(ctx, ctx.body.lang);
-    const qs = shuffle(db.prepare("SELECT * FROM train_questions WHERE module_id = ? AND status = 'active'").all(m.id)).slice(0, POOL_TARGET);
+    const pool = shuffle(db.prepare("SELECT * FROM train_questions WHERE module_id = ? AND status = 'active'").all(m.id));
+    const mandatory = pool.filter(isHaccp);
+    const qs = shuffle([...mandatory, ...pool.filter(q=>!isHaccp(q))].slice(0, POOL_TARGET));
     const plan = qs.map((q) => ({ q: q.id, order: shuffle(j(q.content).de.options.map((_, i) => i)) }));
     const id = Number(db.prepare('INSERT INTO train_attempts (user_id, module_id, module_version, branch_id, lang, plan) VALUES (?,?,?,?,?,?)')
       .run(u.id, m.id, m.version, branchId, L, JSON.stringify(plan)).lastInsertRowid);
@@ -187,7 +202,7 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
     const L = langOf(ctx);
     const plan = j(t.plan, []); const map = qMap(plan);
     return { id: t.id, module_id: m.id, title: modTitle(a, m, L), lang: L, pass_percent: PASS_PERCENT, translation_reviewed: m.reviewed_langs.split(',').includes(L),
-      questions: plan.map((p, i) => { const c = j(map.get(p.q).content); const lc = c[L] || c.de; return { index: i, safety: !!map.get(p.q).safety, q: lc.q, options: p.order.map((k) => lc.options[k]) }; }) };
+      questions: plan.map((p, i) => { const c = j(map.get(p.q).content); const lc = c[L] || c.de; return { index: i, safety: safetyQuestion(map.get(p.q)), q: lc.q, options: p.order.map((k) => lc.options[k]) }; }) };
   });
 
   route('POST', '/api/train/attempts/:id/submit', (ctx) => {
@@ -204,7 +219,7 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
       const given = answers[i];
       if (given < 0 || given >= p.order.length) throw bad('answers');
       const correct = p.order[given] === 0;
-      return { index: i, correct, safety: !!q.safety, q: lc.q, given: lc.options[p.order[given]], right: lc.options[0], explain: correct ? null : (lc.explain || null) };
+      return { index: i, correct, safety: safetyQuestion(q), q: lc.q, given: lc.options[p.order[given]], right: lc.options[0], explain: correct ? null : (lc.explain || null) };
     });
     const score = results.filter((r) => r.correct).length;
     const safetyOk = results.every((r) => !r.safety || r.correct);
@@ -300,8 +315,11 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
       const mod = db.prepare('SELECT id FROM train_modules WHERE area_id = ? AND level = 1').get(a.id);
       if (!mod) continue;
       const qs = shuffle(db.prepare("SELECT * FROM train_questions WHERE module_id = ? AND status = 'active'").all(mod.id));
-      const safety = qs.find((q) => q.safety);
-      const pickQ = [...(safety ? [safety] : []), ...qs.filter((q) => q !== safety)].slice(0, FINAL_PER_AREA);
+      const haccp = qs.find(isHaccp);
+      if (HACCP_BANK[a.code + ':1'] && !haccp) throw new HttpError(409,'haccp_missing','HACCP-Fragen müssen freigegeben sein');
+      const safety = qs.find((q) => q.safety && q !== haccp);
+      const prioritized = [haccp, safety].filter(Boolean);
+      const pickQ = [...prioritized, ...qs.filter((q) => !prioritized.includes(q))].slice(0, FINAL_PER_AREA);
       for (const q of pickQ) plan.push({ q: q.id, order: shuffle(j(q.content).de.options.map((_, i) => i)) });
     }
     const id = Number(db.prepare('INSERT INTO train_final_attempts (user_id, branch_id, lang, plan) VALUES (?,?,?,?)').run(u.id, branchId, L, JSON.stringify(shuffle(plan))).lastInsertRowid);
@@ -319,7 +337,7 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
     const L = langOf(ctx);
     const plan = j(t.plan, []); const map = qMap(plan);
     return { id: t.id, lang: L, pass_percent: PASS_PERCENT,
-      questions: plan.map((p, i) => { const q = map.get(p.q); const c = j(q.content); const lc = c[L] || c.de; return { index: i, safety: !!q.safety, q: lc.q, options: p.order.map((k) => lc.options[k]) }; }) };
+      questions: plan.map((p, i) => { const q = map.get(p.q); const c = j(q.content); const lc = c[L] || c.de; return { index: i, safety: safetyQuestion(q), q: lc.q, options: p.order.map((k) => lc.options[k]) }; }) };
   });
   route('POST', '/api/train/final/attempts/:id/submit', (ctx) => {
     const { u, t } = finalFor(ctx, ctx.params.id);
@@ -332,7 +350,7 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
       const q = map.get(p.q); const c = j(q.content); const lc = c[L] || c.de;
       if (answers[i] < 0 || answers[i] >= p.order.length) throw bad('answers');
       const correct = p.order[answers[i]] === 0;
-      return { index: i, correct, safety: !!q.safety, q: lc.q, given: lc.options[p.order[answers[i]]], right: lc.options[0], explain: correct ? null : (lc.explain || null) };
+      return { index: i, correct, safety: safetyQuestion(q), q: lc.q, given: lc.options[p.order[answers[i]]], right: lc.options[0], explain: correct ? null : (lc.explain || null) };
     });
     const score = results.filter((r) => r.correct).length;
     const safetyOk = results.every((r) => !r.safety || r.correct);

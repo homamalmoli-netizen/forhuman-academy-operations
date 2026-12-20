@@ -4,6 +4,9 @@ export const SPEECH = { de: 'de-DE', ar: 'ar-SA', en: 'en-GB', tr: 'tr-TR' };
 export const RTL = new Set(['ar']);
 
 const T = {
+  haccp_study: ['HACCP – prüfungsrelevante Grundlagen', 'HACCP – exam-relevant foundations', 'هاسب – أساسيات الاختبار', 'HACCP – sınav temelleri'],
+  haccp_questions_missing: ['HACCP-Fragen müssen durch den Betreiber bereitgestellt werden.', 'HACCP questions must be provided by the operator.', 'يجب أن يوفر المشغّل أسئلة هاسب.', 'HACCP soruları işletmeci tarafından hazırlanmalıdır.'],
+
   metro_course: ['METRO-Hygieneschulung', 'METRO hygiene training', 'تدريب مترو للنظافة', 'METRO hijyen eğitimi'],
   metro_resources: ['Externe Schulungslinks', 'External training links', 'روابط تدريب خارجية', 'Harici eğitim bağlantıları'],
   metro_open: ['Offen', 'Open', 'مطلوب', 'Açık'],

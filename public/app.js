@@ -931,6 +931,9 @@ async function viewTrainModule(id) {
         ${m.unlocked && m.state !== 'certified' && k < m.steps_total ? (done ? `<span class="badge ok">${icon('check')} ${esc(tr('step_learned'))}</span>`
           : `<button class="secondary block step-btn" data-action="train-step" data-id="${m.id}" data-i="${k}">${icon('check')} ${esc(tr('step_learn_btn'))}</button>`) : ''}</li>`; }).join('')}</ol>
       ${canSpeak() ? `<div class="actions"><button class="act" data-action="speak" data-text="${esc(m.steps.join('. '))}">${icon('speak')}<span>${esc(tr('btn_speak'))}</span></button></div>` : ''}
+      ${m.haccp_notes?.length ? `<section class="card"><h2>${esc(tr('haccp_study'))}</h2><ul class="plain">${m.haccp_notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul>
+        ${canSpeak() ? `<button class="secondary" data-action="speak" data-text="${esc(m.haccp_notes.join('. '))}">${icon('speak')} ${esc(tr('btn_speak'))}</button>` : ''}</section>` : ''}
+      ${m.haccp_required && !m.haccp_active ? `<div class="banner">${esc(tr('haccp_questions_missing'))}</div>` : ''}
       ${m.learned && m.state !== 'certified' ? `<p class="badge ok">${icon('check')} ${esc(tr('learned_done'))}</p>` : ''}
       ${m.open_points.length ? `<div class="banner">${icon('warn')} <b>${esc(tr('open_points'))}:</b><ul>${m.open_points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
       ${m.state === 'needs_practical' ? `<div class="banner">${icon('shield')} ${esc(tr('practical_hint'))}</div>` : ''}
