@@ -4,6 +4,24 @@ export const SPEECH = { de: 'de-DE', ar: 'ar-SA', en: 'en-GB', tr: 'tr-TR' };
 export const RTL = new Set(['ar']);
 
 const T = {
+  metro_course: ['METRO-Hygieneschulung', 'METRO hygiene training', 'تدريب مترو للنظافة', 'METRO hijyen eğitimi'],
+  metro_resources: ['Externe Schulungslinks', 'External training links', 'روابط تدريب خارجية', 'Harici eğitim bağlantıları'],
+  metro_open: ['Offen', 'Open', 'مطلوب', 'Açık'],
+  metro_complete: ['Nachweis bestätigt', 'Evidence approved', 'تم اعتماد الشهادة', 'Belge onaylı'],
+  metro_renewal_due: ['Wiederholung bald fällig', 'Renewal due soon', 'موعد التجديد قريب', 'Yenileme yaklaşıyor'],
+  metro_pending_review: ['Nachweis in Prüfung', 'Evidence under review', 'الشهادة قيد المراجعة', 'Belge inceleniyor'],
+  metro_rejected: ['Nachweis abgelehnt', 'Evidence rejected', 'تم رفض الشهادة', 'Belge reddedildi'],
+  metro_expired: ['Abgelaufen', 'Expired', 'منتهي الصلاحية', 'Süresi doldu'],
+  metro_overdue: ['Überfällig', 'Overdue', 'متأخر', 'Gecikmiş'],
+  metro_due: ['Frist', 'Deadline', 'الموعد النهائي', 'Son tarih'],
+  metro_expiry: ['Wiederholung bis', 'Renew by', 'التجديد قبل', 'Yenileme tarihi'],
+  metro_unassigned: ['Noch nicht persönlich zugewiesen.', 'Not assigned to you yet.', 'لم يتم تعيين التدريب لك بعد.', 'Henüz size atanmadı.'],
+  metro_proof_required: ['Externen Kurs bearbeiten, Teilnahmebescheinigung unten hochladen und auf die Prüfung der Leitung warten. Ein Linkklick gilt nicht als bestanden. Interne Pflichtschulungen bleiben bestehen.', 'Complete the external course, upload the certificate below and wait for manager review. Opening a link is not completion. Internal mandatory training remains required.', 'أكمل التدريب الخارجي وارفع شهادة المشاركة أدناه وانتظر مراجعة الإدارة. فتح الرابط لا يعني الاجتياز. يبقى التدريب الداخلي الإلزامي مطلوبًا.', 'Harici eğitimi tamamlayın, belgeyi yükleyin ve yönetici incelemesini bekleyin. Bağlantıyı açmak başarı sayılmaz. Zorunlu iç eğitim devam eder.'],
+  metro_link_course: ['HACCP-E-Training öffnen', 'Open HACCP e-training', 'فتح تدريب هاسب الإلكتروني', 'HACCP e-eğitimi aç'],
+  metro_link_checklist: ['HACCP-Checkliste', 'HACCP checklist', 'قائمة تحقق هاسب', 'HACCP kontrol listesi'],
+  metro_link_training: ['Hygienetrainings', 'Hygiene training', 'تدريبات النظافة', 'Hijyen eğitimleri'],
+  metro_link_cleaning: ['Reinigungsprodukte', 'Cleaning products', 'منتجات التنظيف', 'Temizlik ürünleri'],
+
   registration_personal: ['Personal – selbst registrieren', 'Staff – register yourself', 'الموظفون – التسجيل الذاتي', 'Personel – kayıt ol'],
   registration_intro: ['Name und E-Mail angeben. E-Mail bestätigen und auf die Freigabe durch den Betreiber warten. Vorher kein interner Zugang.', 'Enter your name and email. Verify your email and wait for owner approval. No internal access before approval.', 'أدخل اسمك وبريدك الإلكتروني. أكّد البريد وانتظر موافقة المالك. لا يوجد دخول داخلي قبل الموافقة.', 'Adınızı ve e-postanızı girin. E-postayı doğrulayın ve işletmeci onayını bekleyin. Onaydan önce iç erişim yoktur.'],
   registration_name: ['Vor- und Nachname', 'Full name', 'الاسم الكامل', 'Ad ve soyad'],

@@ -22,7 +22,7 @@ function newCode() {
 export const CERT_TYPES = { ifsg43: 'Belehrung nach §43 Infektionsschutzgesetz', metro_hygiene: 'METRO-Hygieneschulung', ifsg_followup: 'Betriebliche Folgebelehrung (§43)', other: 'Sonstiger Nachweis' };
 const DEFAULT_LINKS = {
   ifsg43: { text: 'Die Erstbelehrung nach §43 IfSG erfolgt beim zuständigen Gesundheitsamt bzw. einer beauftragten Stelle. Bescheinigung fotografieren und hier hochladen. Der Betreiber kann hier den offiziellen Link seines Gesundheitsamts hinterlegen.', url: '' },
-  metro_hygiene: { text: 'Teilnahmebescheinigung der METRO-Hygieneschulung hochladen. Hinweis: Die METRO-Schulung ersetzt die Belehrung nach §43 IfSG nicht.', url: '' },
+  metro_hygiene: { text: 'Teilnahmebescheinigung der METRO-Hygieneschulung hochladen. Hinweis: Die METRO-Schulung ersetzt die Belehrung nach §43 IfSG nicht.', url: 'https://www.metro.de/wissen/etraining/haccp' },
 };
 
 export function certLinks(db) {
@@ -196,9 +196,14 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     const b = ctx.body;
     const branchId = needBranch(ctx, b.branch);
     if (!['ifsg43', 'metro_hygiene', 'other'].includes(b.type)) throw bad('type', 'Art des Nachweises wählen');
-    const date = (v) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+    const date = (v) => {
+      if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+      const d = new Date(v + 'T12:00:00Z');
+      return Number.isFinite(d.getTime()) && d.toISOString().slice(0,10) === v ? v : null;
+    };
     if (!date(b.issued_on)) throw bad('issued_on', 'Ausstellungsdatum angeben');
     if (b.issued_on > berlinDate()) throw bad('issued_on', 'Datum liegt in der Zukunft');
+    if (b.valid_until && (!date(b.valid_until) || b.valid_until < b.issued_on)) throw bad('valid_until', 'Gültiges Ablaufdatum ab Ausstellungsdatum angeben');
     const m = db.prepare('SELECT * FROM media WHERE id = ?').get(Number(b.media_id));
     if (!m || m.uploaded_by !== u.id || m.purpose !== 'certificate' || m.branch_id !== branchId) throw bad('media', 'Bitte den Nachweis fotografieren oder als PDF hochladen');
     const id = Number(db.prepare('INSERT INTO certificates (user_id, branch_id, type, issued_on, valid_until, media_id, note, uploaded_by) VALUES (?,?,?,?,?,?,?,?)')
@@ -232,8 +237,10 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     if (!status) throw bad('status');
     const note = String(ctx.body.note || '').trim();
     if (status === 'rejected' && note.length < 2) throw bad('note', 'Grund für die Ablehnung angeben');
-    db.prepare('UPDATE certificates SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ?').run(status, u.id, new Date().toISOString(), note || null, c.id);
-    audit(db, { actor: u.id, branch: branchId, action: 'review_certificate', entity: 'certificate', id: c.id, payload: { status } });
+    tx(db, () => {
+      if (!db.prepare("UPDATE certificates SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ? AND status = 'pending'").run(status, u.id, new Date().toISOString(), note || null, c.id).changes) throw new HttpError(409,'reviewed','Bereits geprüft');
+      audit(db, { actor: u.id, branch: branchId, action: 'review_certificate', entity: 'certificate', id: c.id, payload: { status } });
+    });
     return { ok: true };
   });
 
@@ -256,7 +263,11 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     for (const k of ['ifsg43', 'metro_hygiene']) {
       const v = ctx.body[k] || {};
       const url = String(v.url || '').trim();
-      if (url && !/^https:\/\/[^\s]+$/.test(url)) throw bad('url', 'Nur https-Links');
+      if (url) {
+        let parsed;
+        try { parsed = new URL(url); } catch { throw bad('url', 'Nur gültige HTTPS-Links'); }
+        if (parsed.protocol !== 'https:' || parsed.username || parsed.password || /\s/.test(url) || url.length > 2000) throw bad('url', 'Nur HTTPS-Links ohne Zugangsdaten');
+      }
       clean[k] = { text: String(v.text || DEFAULT_LINKS[k].text).slice(0, 500), url };
     }
     db.prepare("INSERT INTO settings (key, value) VALUES ('cert_links', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(JSON.stringify(clean));

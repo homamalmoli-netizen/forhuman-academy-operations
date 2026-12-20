@@ -1,0 +1,36 @@
+import { createRequire } from 'node:module';
+import assert from 'node:assert/strict';
+import { startServer } from '../test/helpers.js';
+import { berlinDate } from '../server/app.js';
+const require=createRequire(process.env.PLAYWRIGHT_MODULE||'/opt/npm-tools/node_modules/');
+const {chromium}=require('playwright');
+const srv=await startServer();
+let browser;
+try{
+  browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',args:['--no-sandbox']});
+  const leader=await browser.newPage({viewport:{width:1280,height:900},serviceWorkers:'block'});
+  await leader.goto(srv.base);
+  await leader.locator('[data-persona=manager_halle]').click();
+  await leader.locator('header.top').waitFor();
+  await leader.goto(srv.base+'/#/manage/certs');
+  const form=leader.locator('form[data-submit=metro-assign]');
+  const id=srv.db.prepare("SELECT id FROM users WHERE username='demo.mitarbeiter.halle'").get().id;
+  await form.locator('[name=user_id]').selectOption(String(id));
+  await form.locator('[name=due_on]').fill(berlinDate());
+  await form.locator('[name=renewal_months]').fill('6');
+  await form.locator('button').click();
+  await leader.locator('form[data-submit=metro-cancel]').waitFor();
+  const employee=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
+  const errors=[];employee.on('pageerror',e=>errors.push(e.message));
+  await employee.goto(srv.base);
+  await employee.locator('[data-persona=employee_halle]').click();
+  await employee.locator('header.top').waitFor();
+  await employee.goto(srv.base+'/#/welcome');
+  await employee.getByText('HACCP-E-Training öffnen',{exact:true}).waitFor();
+  assert.equal(await employee.getByText('HACCP-E-Training öffnen',{exact:true}).getAttribute('href'),'https://www.metro.de/wissen/etraining/haccp');
+  const m=await employee.evaluate(async()=>await(await fetch('/api/metro?branch=1')).json());
+  assert.equal(m.assignment.state,'open');
+  assert.equal(m.assignment.renewal_months,6);
+  assert.deepEqual(errors,[]);
+  console.log('✅ METRO: Zuweisung in Leitung, mobiler Schulungslink und offener Nachweisstatus');
+}finally{if(browser)await browser.close();await srv.close();}

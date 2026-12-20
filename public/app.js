@@ -411,10 +411,10 @@ function nextLesson(areas) {
 }
 async function viewHome() {
   const __seq = renderSeq;
-  let areas = [], certs = [], tasks = null;
+  let areas = [], certs = [], tasks = null, metro = null;
   try {
-    [areas, certs, tasks] = await Promise.all([get(`/api/train?${qs({ branch: S.branch, lang: S.lang })}`), get(`/api/train/certificates?lang=${S.lang}`),
-      get(`/api/tasks/overview?${qs({ branch: S.branch, lang: S.lang })}`).catch(() => null)]);
+    [areas, certs, tasks, metro] = await Promise.all([get(`/api/train?${qs({ branch: S.branch, lang: S.lang })}`), get(`/api/train/certificates?lang=${S.lang}`),
+      get(`/api/tasks/overview?${qs({ branch: S.branch, lang: S.lang })}`).catch(() => null), get(`/api/metro?branch=${S.branch}`).catch(() => null)]);
   } catch (e) { return render(__seq, errorBox(e)); }
   const levels = areas.flatMap((a) => a.levels);
   const cert = levels.filter((l) => l.state === 'certified').length;
@@ -441,6 +441,7 @@ async function viewHome() {
       <span class="nc-btn">${esc(tr('start_lesson'))} ${icon('chev', 'rtl-flip')}</span></span></a>
     <div class="tile-grid">
       ${tile('#/train', 'school', tr('tab_academy'), tr('tile_academy_sub'))}
+      ${tile('#/welcome', 'shield', tr('metro_course'), metro?.assignment ? tr('metro_' + metro.assignment.state) : tr('metro_resources'), '', metro?.assignment && metro.assignment.state !== 'complete' ? 1 : 0)}
       ${tile('#/tasks/daily', 'clip', tr('tab_tasks'), daily ? `${daily.length - tOpen} ${tr('tasks_done_of')} ${daily.length}` : tr('academy_first'), '', tOpen)}
       ${tile('#/train', 'shield', tr('exams'), `${ready} ${tr('exams_ready')}`)}
       ${tile('#/train/certs', 'award', tr('certificates'), certs[0] ? certs[0].title : tr('tile_certs_sub'), 'gold')}
@@ -1218,8 +1219,8 @@ function viewPassword() {
 // --- Willkommen & Nachweise --------------------------------------------------------------
 async function viewWelcome() {
   const __seq = renderSeq;
-  let w;
-  try { w = await get(`/api/welcome?branch=${S.branch}`); } catch (e) { return render(__seq, errorBox(e)); }
+  let w, metro;
+  try { [w, metro] = await Promise.all([get(`/api/welcome?branch=${S.branch}`),get(`/api/metro?branch=${S.branch}`)]); } catch (e) { return render(__seq, errorBox(e)); }
   const stBadge = (st) => `<span class="badge ${st.state === 'approved' ? 'ok' : st.state === 'pending' ? 'warn' : 'change'}">${esc(tr('st_' + st.state))}</span>`;
   const item = (label, st, link) => `<li class="welcome-item ${st.state}"><div><b>${esc(label)}</b> ${stBadge(st)}${st.review_note ? `<br><small class="bad-text">${esc(st.review_note)}</small>` : ''}
     ${st.state !== 'approved' && link ? `<p class="note">${esc(link.text)}${link.url ? ` <a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(tr('official_link'))} →</a>` : ''}</p>` : ''}</div></li>`;
@@ -1229,6 +1230,11 @@ async function viewWelcome() {
       <li class="welcome-item"><div><b>${esc(tr('handbook'))}</b> <span class="badge ${w.handbook_confirmed ? 'ok' : 'warn'}">${esc(w.handbook_confirmed ? tr('st_approved') : tr('st_missing'))}</span> <a href="#/handbook">→</a></div></li>
       <li class="welcome-item"><div><b>${esc(tr('open_trainings'))}</b> <span class="badge ${w.open_trainings ? 'warn' : 'ok'}">${w.open_trainings}</span> <a href="#/learn">→</a></div></li></ul>
       <p class="note">METRO-Hygieneschulung ersetzt die Belehrung nach §43 IfSG nicht.</p></section>
+    <section class="card"><h2>${esc(tr('metro_course'))}</h2>
+      ${metro.assignment ? `<p><span class="badge ${metro.assignment.state==='complete'?'ok':'warn'}">${esc(tr('metro_' + metro.assignment.state))}</span> ${metro.assignment.overdue ? esc(tr('metro_overdue')) : ''}</p>
+        <p>${esc(tr('metro_due'))}: ${esc(metro.assignment.due_on)}${metro.assignment.expires_on ? ' · '+esc(tr('metro_expiry'))+': '+esc(metro.assignment.expires_on):''}</p>` : `<p>${esc(tr('metro_unassigned'))}</p>`}
+      <p class="note">${esc(tr('metro_proof_required'))}</p>
+      <ul class="plain">${Object.entries(metro.resources).filter(([,url])=>url).map(([k,url])=>`<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(tr('metro_link_'+k))}</a></li>`).join('')}</ul></section>
     <form data-submit="certificate" class="form card"><h2>${icon('camera')} ${esc(tr('cert_upload'))}</h2>
       <label>Art<select name="type" required><option value="ifsg43">${esc(tr('cert_ifsg43'))}</option><option value="metro_hygiene">${esc(tr('cert_metro'))}</option><option value="other">${esc(tr('cert_other'))}</option></select></label>
       <div class="grid2"><label>${esc(tr('issued_on'))}<input name="issued_on" type="date" required></label><label>${esc(tr('valid_until_opt'))}<input name="valid_until" type="date"></label></div>
@@ -1715,11 +1721,17 @@ async function mStaff() {
 }
 
 async function mCerts() {
-  const d = await get(`/api/certificates?branch=${S.branch}`);
+  const [d, metro, assigned] = await Promise.all([get(`/api/certificates?branch=${S.branch}`),get(`/api/metro?branch=${S.branch}`),get(`/api/metro/assignments?branch=${S.branch}`)]);
   const lbl = { approved: ['bestätigt', 'ok'], pending: ['in Prüfung', 'warn'], missing: ['fehlt', 'change'], rejected: ['abgelehnt', 'change'], expired: ['abgelaufen', 'change'] };
   const b = (st) => `<span class="badge ${lbl[st.state][1]}">${lbl[st.state][0]}</span>${st.valid_until ? `<br><small>bis ${new Date(st.valid_until).toLocaleDateString('de-DE')}</small>` : ''}`;
   return `<h1>${icon('shield')} Nachweise: §43 IfSG & METRO-Hygieneschulung</h1>
     <p class="note">Gesetzliche Tätigkeitsvoraussetzung: Belehrung nach §43 IfSG vor der ersten Tätigkeit mit Lebensmitteln. Die METRO-Schulung ersetzt sie nicht. Folgebelehrungen durch den Betrieb hier dokumentieren. Fristen bitte mit Ihrem Fachberater festlegen.</p>
+    <section class="card"><h2>METRO-Schulung zuweisen</h2><form data-submit="metro-assign" class="form">
+      <label>Mitarbeiter<select name="user_id" required><option value="">Bitte auswählen</option>${d.people.filter(p=>!assigned.some(a=>a.user_id===p.id)).map(p=>`<option value="${p.id}">${esc(p.display_name)}</option>`).join('')}</select></label>
+      <label>Frist<input type="date" name="due_on" required></label><label>Wiederholung (Monate)<input type="number" name="renewal_months" min="1" max="36" required></label>
+      <button class="primary">Persönlich zuweisen</button></form>
+      ${assigned.map(a=>`<article class="card"><b>${esc(a.display_name)}</b><p>${esc(tr('metro_'+a.state))} · Frist ${esc(a.due_on)} · ${a.renewal_months} Monate ${a.expires_on?' · Ablauf '+esc(a.expires_on):''} ${a.overdue?' · <strong>Überfällig</strong>':''}</p>
+        <form data-submit="metro-cancel" data-id="${a.id}"><button class="secondary">Zuweisung aufheben</button></form></article>`).join('') || '<p>Keine Zuweisungen</p>'}</section>
     <h2>Zur Prüfung (${d.pending.length})</h2>
     ${d.pending.map((c) => `<form data-submit="cert-review" data-id="${c.id}" class="card form"><h3>${esc(c.user)} · ${esc(c.type_label)}</h3>
       <p>Ausgestellt ${esc(c.issued_on || '–')}${c.valid_until ? ' · gültig bis ' + esc(c.valid_until) : ''} · hochgeladen ${fmtTime(c.uploaded_at)}</p>
@@ -1732,7 +1744,10 @@ async function mCerts() {
     ${S.me.is_admin ? `<h2>Hinweise & offizielle Links (Betreiber)</h2><form data-submit="cert-links" class="form card">
       <label>§43: Hinweistext<textarea name="ifsg_text" rows="2">${esc(d.links.ifsg43.text)}</textarea></label><label>§43: Link (https)<input name="ifsg_url" value="${esc(d.links.ifsg43.url)}"></label>
       <label>METRO: Hinweistext<textarea name="metro_text" rows="2">${esc(d.links.metro_hygiene.text)}</textarea></label><label>METRO: Link (https)<input name="metro_url" value="${esc(d.links.metro_hygiene.url)}"></label>
-      <button class="primary">Speichern</button></form>` : ''}`;
+      <button class="primary">Speichern</button></form>
+      <form data-submit="metro-resources" class="form card"><h3>Weitere externe METRO-Ressourcen</h3>
+      ${['checklist','training','cleaning'].map(k=>`<label>${esc(tr('metro_link_'+k))}<input name="${k}" type="url" value="${esc(metro.resources[k])}"></label>`).join('')}
+      <button class="primary">Links speichern</button></form>` : ''}`;
 }
 
 async function mStaffing(arg) {
@@ -2571,6 +2586,9 @@ document.addEventListener('submit', async (ev) => {
         const r = await post('/api/staff', { branch: S.branch, username: fd.username, display_name: fd.display_name, role: fd.role });
         S.lastInvite = { name: fd.display_name, ...r }; S.flash = { type: 'ok', text: 'Konto angelegt – Einladungscode weitergeben.' }; break;
       }
+      case 'metro-assign': await post('/api/metro/assignments',{branch:S.branch,user_id:Number(fd.user_id),due_on:fd.due_on,renewal_months:Number(fd.renewal_months)}); S.flash={type:'ok',text:tr('saved')}; break;
+      case 'metro-cancel': if(!confirm('METRO-Zuweisung aufheben?')) return; await post(`/api/metro/assignments/${form.dataset.id}/cancel`); S.flash={type:'ok',text:tr('saved')}; break;
+      case 'metro-resources': await api('PUT','/api/admin/metro-resources',fd); S.flash={type:'ok',text:tr('saved')}; break;
       case 'cert-review': await post(`/api/certificates/${form.dataset.id}/review`, { status: submitter?.value, note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'cert-followup': await post('/api/certificates/followup', { branch: S.branch, user_id: Number(form.dataset.user), issued_on: fd.issued_on }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'cert-links': await api('PUT', '/api/admin/cert-links', { ifsg43: { url: fd.ifsg_url, text: fd.ifsg_text }, metro_hygiene: { url: fd.metro_url, text: fd.metro_text } }); S.flash = { type: 'ok', text: tr('saved') }; break;

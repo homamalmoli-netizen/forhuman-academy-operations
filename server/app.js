@@ -17,6 +17,7 @@ import { registerMarinades } from './marinades.js';
 import { registerOil, oilStatus, ensureOilTemplates, oilChangeDue } from './oil.js';
 import { registerAssign, autoAssign, shiftCandidates } from './assign.js';
 import { registerSelfRegistration } from './registration.js';
+import { registerMetro } from './metro.js';
 import { registerAccounts, certStatus } from './accounts.js';
 import { registerTraining } from './training.js';
 import { registerControls, seedControls, berlinToUtc } from './controls.js';
@@ -1204,6 +1205,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerMarinades({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound, notify });
   registerOil({ route, db, needUser, needBranch, HttpError, bad, notFound, notify });
   registerAssign({ route, db, needUser, needBranch, HttpError, bad, notFound, notify });
+  registerMetro({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound });
   registerAccounts({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound, notify });
   registerTraining({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound });
   const { notify: ctlNotify } = registerControls({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch });
