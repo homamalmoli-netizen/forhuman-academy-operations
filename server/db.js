@@ -1326,6 +1326,20 @@ const MIGRATIONS = [
     window_start TEXT NOT NULL,
     count INTEGER NOT NULL
   );`,
+  // 32: Persönliche externe METRO-Schulungszuweisungen, isoliert von §43 und internen Prüfungen.
+  `CREATE TABLE metro_assignments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    assigned_by INTEGER NOT NULL REFERENCES users(id),
+    assigned_on TEXT NOT NULL,
+    due_on TEXT NOT NULL,
+    renewal_months INTEGER NOT NULL CHECK(renewal_months BETWEEN 1 AND 36),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    cancelled_at TEXT,
+    cancelled_by INTEGER REFERENCES users(id)
+  );
+  CREATE UNIQUE INDEX idx_metro_active ON metro_assignments(branch_id,user_id) WHERE cancelled_at IS NULL;`,
 ];
 
 export function openDb(file = ':memory:') {
