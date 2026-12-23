@@ -71,6 +71,8 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     if (actor.is_admin) return true;
     const t = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(targetId);
     if (!t || t.is_admin) return false;
+    // Gesellschafts-Admins (Franchisenehmer) verwaltet nur der Betreiber – sonst könnte eine Filialleitung deren Konto per Reset übernehmen
+    if (db.prepare('SELECT 1 FROM company_admins WHERE user_id = ?').get(targetId)) return false;
     const tb = db.prepare('SELECT branch_id, role FROM memberships WHERE user_id = ?').all(targetId);
     if (tb.some((m) => m.role === 'manager')) return false; // Filialleitungen verwaltet nur der Betreiber
     return tb.some((m) => can(actor, m.branch_id, 'manager'));

@@ -78,7 +78,8 @@ export function seedTraining(db) {
 export function areaVisible(db, u, branchId, audience = 'all') {
   if (audience === 'all' || u.is_admin) return true;
   if (audience === 'admin') return false;
-  const lead = !!db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND branch_id = ? AND role IN ('manager','shift_lead','trainer')").get(u.id, branchId);
+  const lead = !!db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND branch_id = ? AND role IN ('manager','shift_lead','trainer')").get(u.id, branchId)
+    || !!db.prepare('SELECT 1 FROM company_admins a JOIN branches b ON b.company_id = a.company_id JOIN companies c ON c.id = a.company_id WHERE a.user_id = ? AND b.id = ? AND c.active = 1').get(u.id, branchId);
   if (audience === 'lead') return lead;
   if (audience === 'driver') return lead || !!db.prepare('SELECT 1 FROM driver_profiles WHERE user_id = ? AND branch_id = ? AND active = 1').get(u.id, branchId);
   return false;

@@ -1381,6 +1381,48 @@ const MIGRATIONS = [
     note TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
   );`,
+  // Gesellschaften (Franchise-Trennung, Hauptauftrag #20 Abschnitt 2): Ebene über der Filiale.
+  // Jede Filiale gehört genau einer Gesellschaft. Ein Konto darf nur in Filialen EINER Gesellschaft Rollen haben
+  // (wer in zwei Gesellschaften arbeitet, bekommt zwei Konten – wie im POS). Der Betreiber (is_admin) steht darüber.
+  `CREATE TABLE companies (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    kind TEXT NOT NULL DEFAULT 'own' CHECK (kind IN ('own','franchise')),
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  INSERT INTO companies (id, name) VALUES (1, 'Gesellschaft 1');
+  ALTER TABLE branches ADD COLUMN company_id INTEGER NOT NULL DEFAULT 1 REFERENCES companies(id);
+  CREATE TABLE company_admins (
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (company_id, user_id)
+  );
+  CREATE TRIGGER memberships_one_company BEFORE INSERT ON memberships
+  WHEN EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id
+               WHERE m.user_id = NEW.user_id AND b.company_id <> (SELECT company_id FROM branches WHERE id = NEW.branch_id))
+    OR EXISTS (SELECT 1 FROM company_admins a WHERE a.user_id = NEW.user_id AND a.company_id <> (SELECT company_id FROM branches WHERE id = NEW.branch_id))
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;
+  CREATE TRIGGER company_admins_one_company BEFORE INSERT ON company_admins
+  WHEN EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = NEW.user_id AND b.company_id <> NEW.company_id)
+    OR EXISTS (SELECT 1 FROM company_admins a WHERE a.user_id = NEW.user_id AND a.company_id <> NEW.company_id)
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;
+  CREATE TRIGGER memberships_one_company_upd BEFORE UPDATE OF user_id, branch_id ON memberships
+  WHEN EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id
+               WHERE m.user_id = NEW.user_id AND m.rowid <> OLD.rowid AND b.company_id <> (SELECT company_id FROM branches WHERE id = NEW.branch_id))
+    OR EXISTS (SELECT 1 FROM company_admins a WHERE a.user_id = NEW.user_id AND a.company_id <> (SELECT company_id FROM branches WHERE id = NEW.branch_id))
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;
+  CREATE TRIGGER company_admins_one_company_upd BEFORE UPDATE OF user_id, company_id ON company_admins
+  WHEN EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = NEW.user_id AND b.company_id <> NEW.company_id)
+    OR EXISTS (SELECT 1 FROM company_admins a WHERE a.user_id = NEW.user_id AND a.rowid <> OLD.rowid AND a.company_id <> NEW.company_id)
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;
+  CREATE TRIGGER branches_company_move BEFORE UPDATE OF company_id ON branches
+  WHEN NEW.company_id <> OLD.company_id AND (
+    EXISTS (SELECT 1 FROM memberships m JOIN memberships o ON o.user_id = m.user_id AND o.branch_id <> m.branch_id JOIN branches ob ON ob.id = o.branch_id WHERE m.branch_id = OLD.id AND ob.company_id <> NEW.company_id)
+    OR EXISTS (SELECT 1 FROM memberships m JOIN company_admins a ON a.user_id = m.user_id WHERE m.branch_id = OLD.id AND a.company_id <> NEW.company_id))
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;`,
 ];
 
 export function openDb(file = ':memory:') {

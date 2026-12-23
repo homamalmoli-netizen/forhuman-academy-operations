@@ -1,0 +1,258 @@
+// Gesellschaften / Franchise-Trennung (Hauptauftrag #20, Abschnitt 2). Nur fiktive Daten.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, HALLE, LEUNA } from './helpers.js';
+import { createSession } from '../server/auth.js';
+
+// Fiktives Konto direkt anlegen und anmelden (ohne Passwortwechsel-Schritt)
+function loginAs(srv, username, display = 'Fiktiv') {
+  const id = Number(srv.db.prepare("INSERT INTO users (username, display_name, password_hash) VALUES (?,?,'x')").run(username, display).lastInsertRowid);
+  const c = srv.client();
+  c.cookie = 'fh_session=' + createSession(srv.db, id);
+  return { id, c };
+}
+const trainerOutOfLeuna = (db) => db.prepare("DELETE FROM memberships WHERE branch_id = ? AND user_id = (SELECT id FROM users WHERE username = 'demo.trainer')").run(LEUNA);
+
+test('Ausgangslage: eine Gesellschaft mit allen Filialen; nur Betreiber sieht und verwaltet Gesellschaften', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin'), mgr = await srv.client().as('manager_halle'), emp = await srv.client().as('employee_halle');
+    const all = await admin.get('/api/companies');
+    assert.equal(all.status, 200);
+    assert.equal(all.data.length, 1);
+    assert.deepEqual(all.data[0].branches.map((b) => b.id).sort(), [HALLE, LEUNA]);
+    assert.ok(all.data[0].staff > 0);
+    assert.deepEqual((await mgr.get('/api/companies')).data, []);
+    assert.deepEqual((await emp.get('/api/companies')).data, []);
+    for (const c of [mgr, emp]) {
+      assert.equal((await c.post('/api/companies', { name: 'Fremd Test GmbH (fiktiv)' })).status, 403);
+      assert.equal((await c.patch('/api/companies/1', { name: 'Übernommen' })).status, 403);
+      assert.equal((await c.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: 1 })).status, 403);
+      assert.equal((await c.req('PUT', '/api/companies/1/admins/1')).status, 403);
+    }
+    assert.equal((await srv.client().get('/api/companies')).status, 401);
+    const br = (await mgr.get('/api/branches')).data;
+    assert.equal(br[0].company_id, 1);
+    assert.ok(br[0].company_name);
+  } finally { await srv.close(); }
+});
+
+test('Betreiber legt Gesellschaft an; Filiale wechselt nur, wenn kein Konto in zwei Gesellschaften landet', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin');
+    const made = await admin.post('/api/companies', { name: 'Franchise Test GmbH (fiktiv)', kind: 'franchise' });
+    assert.equal(made.status, 200);
+    const cid = made.data.id;
+    assert.equal((await admin.post('/api/companies', { name: 'franchise test gmbh (FIKTIV)' })).status, 409);
+    assert.equal((await admin.post('/api/companies', { name: 'x' })).status, 400);
+    assert.equal((await admin.post('/api/companies', { name: 'Andere (fiktiv)', kind: 'konzern' })).status, 400);
+    // demo.trainer arbeitet in Halle UND Leuna → Wechsel wird abgelehnt, nichts ändert sich
+    const blocked = await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid });
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.data.error, 'company_mismatch');
+    assert.equal(srv.db.prepare('SELECT company_id FROM branches WHERE id = ?').get(LEUNA).company_id, 1);
+    trainerOutOfLeuna(srv.db);
+    assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 200);
+    const list = (await admin.get('/api/companies')).data;
+    assert.deepEqual(list.find((c) => c.id === cid).branches.map((b) => b.id), [LEUNA]);
+    assert.deepEqual(list.find((c) => c.id === 1).branches.map((b) => b.id), [HALLE]);
+    assert.equal((await admin.patch(`/api/companies/${cid}`, { active: false })).status, 409, 'Gesellschaft mit aktiver Filiale nicht deaktivierbar');
+    assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: 999 })).status, 404);
+    assert.ok(srv.db.prepare("SELECT 1 FROM audit_log WHERE action = 'branch_company'").get());
+  } finally { await srv.close(); }
+});
+
+test('Ein Konto – eine Gesellschaft: Datenbank und API lehnen Rollen in zwei Gesellschaften ab', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin');
+    const cid = (await admin.post('/api/companies', { name: 'Franchise Test GmbH (fiktiv)', kind: 'franchise' })).data.id;
+    trainerOutOfLeuna(srv.db);
+    await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid });
+    const emp = srv.db.prepare("SELECT id FROM users WHERE username = 'demo.mitarbeiter.halle'").get().id;
+    assert.throws(() => srv.db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,'employee')").run(emp, LEUNA), /company_mismatch/);
+    const users = srv.db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+    const both = await admin.post('/api/admin/users', { username: 'zwei.firmen', display_name: 'Fiktiv Zwei', password: 'ein-langes-testpasswort', memberships: [{ branch_id: HALLE, role: 'employee' }, { branch_id: LEUNA, role: 'employee' }] });
+    assert.equal(both.status, 409);
+    assert.equal(both.data.error, 'company_mismatch');
+    assert.equal(srv.db.prepare('SELECT COUNT(*) AS n FROM users').get().n, users, 'kein halb angelegtes Konto');
+    // Mitarbeiter aus Halle kann nicht Admin der anderen Gesellschaft werden; Betreiber braucht keine Zuordnung
+    assert.equal((await admin.req('PUT', `/api/companies/${cid}/admins/${emp}`)).status, 409);
+    const op = srv.db.prepare("SELECT id FROM users WHERE username = 'demo.admin'").get().id;
+    assert.equal((await admin.req('PUT', `/api/companies/${cid}/admins/${op}`)).status, 400);
+    assert.equal((await admin.req('PUT', `/api/companies/${cid}/admins/99999`)).status, 404);
+  } finally { await srv.close(); }
+});
+
+test('Franchisenehmer (Gesellschafts-Admin): Leitung nur in eigenen Filialen, keine Sicht auf andere Gesellschaften', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin');
+    const cid = (await admin.post('/api/companies', { name: 'Franchise Test GmbH (fiktiv)', kind: 'franchise' })).data.id;
+    trainerOutOfLeuna(srv.db);
+    await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid });
+    const fr = loginAs(srv, 'franchise.fiktiv', 'Franchisenehmer (fiktiv)');
+    assert.deepEqual((await fr.c.get('/api/me')).data.branches, [], 'ohne Zuordnung keine Filiale');
+    assert.equal((await admin.req('PUT', `/api/companies/${cid}/admins/${fr.id}`)).status, 200);
+    const me = (await fr.c.get('/api/me')).data;
+    assert.equal(me.is_admin, false);
+    assert.deepEqual(me.branches.map((b) => [b.id, b.roles]), [[LEUNA, ['manager']]]);
+    // eigene Filiale: Mitarbeiter, Nachweise (Dokumente), Leitungsübersicht
+    assert.equal((await fr.c.get(`/api/staff?branch=${LEUNA}`)).status, 200);
+    assert.equal((await fr.c.get(`/api/certificates?branch=${LEUNA}`)).status, 200);
+    // fremde Gesellschaft: alles gesperrt
+    for (const p of [`/api/staff?branch=${HALLE}`, `/api/certificates?branch=${HALLE}`, `/api/readiness?branch=${HALLE}`, `/api/photo-controls?branch=${HALLE}`, `/api/tasks/overview?branch=${HALLE}`]) {
+      assert.equal((await fr.c.get(p)).status, 403, p);
+    }
+    assert.equal((await fr.c.post('/api/staff', { branch: HALLE, display_name: 'Fremd (fiktiv)', username: 'fremd.fiktiv', role: 'employee' })).status, 403);
+    assert.equal((await fr.c.get('/api/admin/users')).status, 403);
+    // Gesellschaftsliste: nur die eigene, ohne Admin-Liste; keine Verwaltung
+    const own = (await fr.c.get('/api/companies')).data;
+    assert.deepEqual(own.map((c) => c.id), [cid]);
+    assert.equal(own[0].admins, undefined);
+    assert.equal((await fr.c.post('/api/companies', { name: 'Noch eine (fiktiv)' })).status, 403);
+    assert.equal((await fr.c.req('PUT', `/api/branches/${HALLE}/company`, { company_id: cid })).status, 403);
+    // Leitung Halle sieht Leuna (jetzt andere Gesellschaft) weiterhin nicht
+    const mgr = await srv.client().as('manager_halle');
+    assert.equal((await mgr.get(`/api/staff?branch=${LEUNA}`)).status, 403);
+    // Entzug wirkt sofort
+    assert.equal((await admin.req('DELETE', `/api/companies/${cid}/admins/${fr.id}`)).status, 200);
+    assert.equal((await fr.c.get(`/api/staff?branch=${LEUNA}`)).status, 403);
+    // Betreiber sieht weiter alles (Zentrale)
+    const all = (await admin.get('/api/companies')).data;
+    assert.equal(all.length, 2);
+    assert.equal((await admin.get(`/api/staff?branch=${HALLE}`)).status, 200);
+    assert.equal((await admin.get(`/api/staff?branch=${LEUNA}`)).status, 200);
+  } finally { await srv.close(); }
+});
+
+test('Deaktivierte Gesellschaft gibt keine Rechte mehr', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin');
+    const cid = (await admin.post('/api/companies', { name: 'Leer Test GmbH (fiktiv)' })).data.id;
+    const fr = loginAs(srv, 'leer.fiktiv');
+    await admin.req('PUT', `/api/companies/${cid}/admins/${fr.id}`);
+    assert.equal((await fr.c.get('/api/companies')).data.length, 1);
+    assert.equal((await admin.patch(`/api/companies/${cid}`, { active: false })).status, 200);
+    assert.deepEqual((await fr.c.get('/api/companies')).data, []);
+    assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 400);
+  } finally { await srv.close(); }
+});
+
+// --- Befunde der unabhängigen Prüfung (23.12.2026) ---
+
+test('Filialleitung kann das Konto eines Gesellschafts-Admins nicht übernehmen (Reset, Deaktivieren, Rollen); alte Codes verfallen', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin'), mgr = await srv.client().as('manager_halle');
+    // fiktives Konto: Mitarbeiter in Halle; Leitung Halle erzeugt einen Reset-Code, solange das erlaubt ist
+    const t = loginAs(srv, 'spaeter.admin', 'Später Admin (fiktiv)');
+    srv.db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,'employee')").run(t.id, HALLE);
+    const before = await mgr.post(`/api/staff/${t.id}/reset`);
+    assert.equal(before.status, 200);
+    assert.ok(before.data.invite_code);
+    // Betreiber ernennt das Konto zum Admin der Gesellschaft 1
+    assert.equal((await admin.req('PUT', `/api/companies/1/admins/${t.id}`)).status, 200);
+    const redeem = await srv.client().post('/api/invite/redeem', { code: before.data.invite_code, password: 'uebernahme-versuch-1', password2: 'uebernahme-versuch-1' });
+    assert.notEqual(redeem.status, 200, 'vor der Ernennung erzeugter Code darf nicht mehr gelten');
+    assert.equal((await mgr.post(`/api/staff/${t.id}/reset`)).status, 403);
+    assert.equal((await mgr.post(`/api/staff/${t.id}/active`, { active: false })).status, 403);
+    assert.equal((await mgr.req('PUT', `/api/staff/${t.id}/roles`, { branch: HALLE, roles: ['employee'] })).status, 403);
+    assert.equal(srv.db.prepare('SELECT active FROM users WHERE id = ?').get(t.id).active, 1);
+    // Betreiber darf weiterhin
+    assert.equal((await admin.post(`/api/staff/${t.id}/reset`)).status, 200);
+  } finally { await srv.close(); }
+});
+
+test('Deaktivieren nur mit echtem Wahrheitswert; neue Filiale braucht eine aktive Gesellschaft', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin');
+    for (const v of [0, null, 'false', '']) assert.equal((await admin.patch('/api/companies/1', { active: v })).status, 400, String(v));
+    assert.equal(srv.db.prepare('SELECT active FROM companies WHERE id = 1').get().active, 1);
+    // genau eine aktive Gesellschaft → wird übernommen
+    const one = await admin.post('/api/admin/branches', { code: 'test-eins', name: 'Testfiliale Eins (fiktiv)' });
+    assert.equal(one.status, 200);
+    assert.equal(srv.db.prepare("SELECT company_id FROM branches WHERE code = 'test-eins'").get().company_id, 1);
+    // zwei aktive Gesellschaften → Auswahl ist Pflicht
+    const cid = (await admin.post('/api/companies', { name: 'Franchise Test GmbH (fiktiv)', kind: 'franchise' })).data.id;
+    assert.equal((await admin.post('/api/admin/branches', { code: 'test-zwei', name: 'Testfiliale Zwei (fiktiv)' })).status, 400);
+    assert.equal((await admin.post('/api/admin/branches', { code: 'test-zwei', name: 'Testfiliale Zwei (fiktiv)', company_id: cid })).status, 200);
+    assert.equal(srv.db.prepare("SELECT company_id FROM branches WHERE code = 'test-zwei'").get().company_id, cid);
+    // deaktivierte oder unbekannte Gesellschaft → abgelehnt
+    const dead = (await admin.post('/api/companies', { name: 'Leer Test GmbH (fiktiv)' })).data.id;
+    await admin.patch(`/api/companies/${dead}`, { active: false });
+    assert.equal((await admin.post('/api/admin/branches', { code: 'test-drei', name: 'Testfiliale Drei (fiktiv)', company_id: dead })).status, 400);
+    assert.equal((await admin.post('/api/admin/branches', { code: 'test-drei', name: 'Testfiliale Drei (fiktiv)', company_id: 9999 })).status, 400);
+    assert.equal(srv.db.prepare("SELECT 1 FROM branches WHERE code = 'test-drei'").get(), undefined);
+  } finally { await srv.close(); }
+});
+
+test('Datenbank-Sperre gilt auch bei UPDATE und für Admins zweier Gesellschaften; Filialwechsel nennt blockierende Konten', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin');
+    const cid = (await admin.post('/api/companies', { name: 'Franchise Test GmbH (fiktiv)', kind: 'franchise' })).data.id;
+    // Wechsel blockiert: demo.trainer hat Rollen in beiden Filialen → Meldung nennt die Konto-Nr.
+    const trainer = srv.db.prepare("SELECT id FROM users WHERE username = 'demo.trainer'").get().id;
+    const blocked = await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid });
+    assert.equal(blocked.status, 409);
+    assert.match(blocked.data.message, new RegExp(`Konto-Nr\\. .*\\b${trainer}\\b`));
+    trainerOutOfLeuna(srv.db);
+    // zweiter Zweig: Mitglied von Leuna ist Admin der alten Gesellschaft → blockiert
+    const lead = srv.db.prepare("SELECT id FROM users WHERE username = 'demo.mitarbeiter.leuna'").get().id;
+    assert.equal((await admin.req('PUT', `/api/companies/1/admins/${lead}`)).status, 200);
+    assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 409);
+    assert.equal((await admin.req('DELETE', `/api/companies/1/admins/${lead}`)).status, 200);
+    // erlaubter Fall: Admin der alten Gesellschaft OHNE Rolle in Leuna verliert nach dem Wechsel den Zugriff
+    const old = loginAs(srv, 'alt.admin', 'Alt-Admin (fiktiv)');
+    await admin.req('PUT', `/api/companies/1/admins/${old.id}`);
+    assert.equal((await old.c.get(`/api/staff?branch=${LEUNA}`)).status, 200);
+    assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 200);
+    assert.equal((await old.c.get(`/api/staff?branch=${LEUNA}`)).status, 403);
+    assert.equal((await old.c.get(`/api/staff?branch=${HALLE}`)).status, 200);
+    // ein Konto kann nicht Admin zweier Gesellschaften sein
+    assert.equal((await admin.req('PUT', `/api/companies/${cid}/admins/${old.id}`)).status, 409);
+    // UPDATE-Umgehung
+    const emp = srv.db.prepare("SELECT id FROM users WHERE username = 'demo.mitarbeiter.halle'").get().id;
+    assert.throws(() => srv.db.prepare('UPDATE memberships SET branch_id = ? WHERE user_id = ? AND branch_id = ?').run(LEUNA, old.id, HALLE).changes
+      || srv.db.prepare('UPDATE memberships SET user_id = ? WHERE branch_id = ? AND user_id = ?').run(old.id, LEUNA, lead), /company_mismatch/);
+    await admin.req('PUT', `/api/companies/1/admins/${emp}`); // Mitarbeiter Halle wird Admin der Gesellschaft 1
+    assert.throws(() => srv.db.prepare('UPDATE company_admins SET company_id = ? WHERE user_id = ?').run(cid, emp), /company_mismatch/, 'hat Rolle in Halle (Gesellschaft 1)');
+    assert.throws(() => srv.db.prepare('UPDATE company_admins SET user_id = ? WHERE user_id = ?').run(lead, old.id), /company_mismatch/);
+    // innerhalb derselben Gesellschaft bleibt UPDATE erlaubt
+    assert.doesNotThrow(() => srv.db.prepare("UPDATE memberships SET role = role WHERE user_id = ?").run(emp));
+  } finally { await srv.close(); }
+});
+
+test('Gesellschafts-Admin ohne eigene Filialrolle gilt in seinen Filialen als Leitung (Lernbereiche, Einsatzbereitschaft)', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin');
+    const fr = loginAs(srv, 'franchise.fiktiv', 'Franchisenehmer (fiktiv)');
+    await admin.req('PUT', `/api/companies/1/admins/${fr.id}`);
+    const { areaVisible } = await import('../server/training.js');
+    const u = { id: fr.id, is_admin: false };
+    assert.equal(areaVisible(srv.db, u, HALLE, 'lead'), true);
+    assert.equal(areaVisible(srv.db, u, HALLE, 'admin'), false);
+    assert.equal(areaVisible(srv.db, { id: srv.db.prepare("SELECT id FROM users WHERE username = 'demo.mitarbeiter.halle'").get().id, is_admin: false }, HALLE, 'lead'), false);
+    assert.equal((await fr.c.get(`/api/readiness?branch=${HALLE}`)).status, 200);
+  } finally { await srv.close(); }
+});
+
+test('Artikel-Stammdaten pflegt nur die Zentrale (Betreiberentscheidung 23.12.2026)', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin'), mgr = await srv.client().as('manager_halle');
+    const fr = loginAs(srv, 'franchise.fiktiv', 'Franchisenehmer (fiktiv)');
+    await admin.req('PUT', `/api/companies/1/admins/${fr.id}`);
+    const n = srv.db.prepare('SELECT COUNT(*) AS n FROM items').get().n;
+    for (const c of [mgr, fr.c]) assert.equal((await c.post('/api/items', { branch: HALLE, name: 'Fremdartikel (fiktiv)', unit: 'kg' })).status, 403);
+    assert.equal(srv.db.prepare('SELECT COUNT(*) AS n FROM items').get().n, n);
+    assert.equal((await admin.post('/api/items', { branch: HALLE, name: 'Zentralartikel (fiktiv)', unit: 'kg' })).status, 200);
+    const item = srv.db.prepare('SELECT id FROM items WHERE active = 1 LIMIT 1').get().id;
+    assert.equal((await fr.c.req('PUT', `/api/items/${item}/rhythm`, { branch: HALLE, rhythm: 'daily' })).status, 403);
+  } finally { await srv.close(); }
+});
