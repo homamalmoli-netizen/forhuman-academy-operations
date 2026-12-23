@@ -999,8 +999,9 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     return { ok: true };
   });
   route('POST', '/api/items', (ctx) => {
-    const u = needUser(ctx);
-    const branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin');
+    // Betreiberentscheidung 23.12.2026: Artikel gelten für alle Gesellschaften und werden nur von der Zentrale gepflegt
+    const u = needAdmin(ctx);
+    const branchId = needBranch(ctx, ctx.body.branch, 'admin');
     const name = String(ctx.body.name || '').trim(), unit = String(ctx.body.unit || '').trim();
     if (!name || !unit) throw bad('item', 'Name und Einheit nötig');
     const metro = String(ctx.body.metro_article_no || '').trim() || null;

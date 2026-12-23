@@ -120,10 +120,13 @@ describe('Tägliche Inventur, Schädlingskontrolle, Handbuch', () => {
     assert.equal(sauce.rhythm, 'weekly');
     assert.equal(items.find((i) => i.name === 'Pommes frites').rhythm, 'daily');
     assert.equal((await emp.req('PUT', `/api/items/${sauce.id}/rhythm`, { branch: HALLE, rhythm: 'daily' })).status, 403);
-    assert.equal((await mgr.req('PUT', `/api/items/${sauce.id}/rhythm`, { branch: HALLE, rhythm: 'monthly' })).data.error, 'rhythm');
-    assert.equal((await mgr.req('PUT', `/api/items/${sauce.id}/rhythm`, { branch: HALLE, rhythm: 'daily' })).status, 200);
+    // Betreiberentscheidung 23.12.2026: Zählrhythmus (gilt für alle Gesellschaften) ändert nur die Zentrale
+    const zentrale = await srv.client().as('admin');
+    assert.equal((await mgr.req('PUT', `/api/items/${sauce.id}/rhythm`, { branch: HALLE, rhythm: 'daily' })).status, 403);
+    assert.equal((await zentrale.req('PUT', `/api/items/${sauce.id}/rhythm`, { branch: HALLE, rhythm: 'monthly' })).data.error, 'rhythm');
+    assert.equal((await zentrale.req('PUT', `/api/items/${sauce.id}/rhythm`, { branch: HALLE, rhythm: 'daily' })).status, 200);
     assert.ok((await emp.get(`/api/daily?branch=${HALLE}&shift=late`)).data.items.some((i) => i.item_id === sauce.id));
-    await mgr.req('PUT', `/api/items/${sauce.id}/rhythm`, { branch: HALLE, rhythm: 'weekly' });
+    await zentrale.req('PUT', `/api/items/${sauce.id}/rhythm`, { branch: HALLE, rhythm: 'weekly' });
     const tpl = (title) => srv.db.prepare("SELECT * FROM task_templates WHERE branch_id = ? AND title LIKE ?").get(HALLE, `%${title}%`);
     assert.equal(tpl('Fleisch marinieren (Frühschicht)').shift, 'run');
     assert.equal(tpl('Fleisch marinieren (Spätschicht)').shift, 'close');

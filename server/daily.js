@@ -161,8 +161,10 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
       .map((i) => ({ ...i, rhythm: i.daily_count ? 'daily' : 'weekly' }));
   });
   route('PUT', '/api/items/:id/rhythm', (ctx) => {
+    // Zählrhythmus ist eine Eigenschaft des Artikels (gilt für alle Gesellschaften) → nur Zentrale (Betreiberentscheidung 23.12.2026)
     const u = needUser(ctx);
-    const branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin');
+    if (!u.is_admin) throw new HttpError(403, 'forbidden', 'Nur die Zentrale ändert den Zählrhythmus');
+    const branchId = needBranch(ctx, ctx.body.branch, 'admin');
     const rhythm = ctx.body.rhythm;
     if (!['daily', 'weekly'].includes(rhythm)) throw bad('rhythm', 'täglich oder wöchentlich');
     const item = db.prepare('SELECT id, name FROM items WHERE id = ? AND active = 1').get(Number(ctx.params.id));

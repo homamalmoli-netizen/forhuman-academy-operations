@@ -241,3 +241,18 @@ test('Gesellschafts-Admin ohne eigene Filialrolle gilt in seinen Filialen als Le
     assert.equal((await fr.c.get(`/api/readiness?branch=${HALLE}`)).status, 200);
   } finally { await srv.close(); }
 });
+
+test('Artikel-Stammdaten pflegt nur die Zentrale (Betreiberentscheidung 23.12.2026)', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin'), mgr = await srv.client().as('manager_halle');
+    const fr = loginAs(srv, 'franchise.fiktiv', 'Franchisenehmer (fiktiv)');
+    await admin.req('PUT', `/api/companies/1/admins/${fr.id}`);
+    const n = srv.db.prepare('SELECT COUNT(*) AS n FROM items').get().n;
+    for (const c of [mgr, fr.c]) assert.equal((await c.post('/api/items', { branch: HALLE, name: 'Fremdartikel (fiktiv)', unit: 'kg' })).status, 403);
+    assert.equal(srv.db.prepare('SELECT COUNT(*) AS n FROM items').get().n, n);
+    assert.equal((await admin.post('/api/items', { branch: HALLE, name: 'Zentralartikel (fiktiv)', unit: 'kg' })).status, 200);
+    const item = srv.db.prepare('SELECT id FROM items WHERE active = 1 LIMIT 1').get().id;
+    assert.equal((await fr.c.req('PUT', `/api/items/${item}/rhythm`, { branch: HALLE, rhythm: 'daily' })).status, 403);
+  } finally { await srv.close(); }
+});
