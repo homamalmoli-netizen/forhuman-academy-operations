@@ -1440,7 +1440,47 @@ const MIGRATIONS = [
   ALTER TABLE users ADD COLUMN pos_company_id INTEGER REFERENCES companies(id);
   ALTER TABLE users ADD COLUMN pos_staff_ref TEXT;
   ALTER TABLE users ADD COLUMN pos_deactivated_at TEXT;
-  CREATE UNIQUE INDEX users_pos_ref ON users(pos_company_id, pos_staff_ref) WHERE pos_staff_ref IS NOT NULL;`,
+  CREATE UNIQUE INDEX users_pos_ref ON users(pos_company_id, pos_staff_ref) WHERE pos_staff_ref IS NOT NULL;`,  // POS-Anbindung Schritt 4–7: Schichtplan (Soll, Lesekopie), Lagerbestand (Lesekopie), Zählvorschläge (Ausgang), Schulungsstand (Zeitpunkt).
+  // Keine Ist-Arbeitszeiten, keine Pausen, keine Preise, keine Lieferanten – das POS liefert sie nicht und hier gibt es dafür keine Spalte.
+  `CREATE TABLE pos_shifts (
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    position TEXT,
+    fetched_at TEXT NOT NULL
+  );
+  CREATE INDEX pos_shifts_branch ON pos_shifts(branch_id, starts_at);
+  CREATE TABLE pos_stock (
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    pos_item_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT,
+    unit TEXT NOT NULL,
+    quantity INTEGER NOT NULL,
+    counted INTEGER NOT NULL,
+    stock_version INTEGER NOT NULL,
+    min_quantity INTEGER,
+    on_order INTEGER NOT NULL DEFAULT 0,
+    reorder_quantity INTEGER NOT NULL DEFAULT 0,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (branch_id, pos_item_id)
+  );
+  CREATE TABLE pos_count_proposals (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    external_id TEXT NOT NULL UNIQUE,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','rejected')),
+    pos_id INTEGER,
+    error TEXT,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    sent_at TEXT
+  );
+  ALTER TABLE pos_connections ADD COLUMN last_training_at TEXT;`,
 ];
 
 export function openDb(file = ':memory:') {

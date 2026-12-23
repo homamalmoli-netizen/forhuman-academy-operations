@@ -1,0 +1,31 @@
+{
+  "_hinweis": "Vertragsbeispiele POS <-> ForHuman Academy (/api/academy/v1). Nur fiktive Daten. Diese Datei liegt byte-gleich im POS (artifacts/api-server/tests/fixtures/vertrag-academy-v1.json) und in der Academy (test/fixtures/pos-vertrag-academy-v1.json); beide Seiten pruefen die SHA-256.",
+  "auth": { "header": "Authorization", "scheme": "Bearer", "keyPattern": "^fha_[A-Za-z0-9_-]{43}$", "exampleKey": "fha_FIKTIV0000000000000000000000000000000000000" },
+  "info": { "version": 1, "stores": [{ "id": 11, "name": "Demo Halle (fiktiv)" }, { "id": 22, "name": "Demo Leuna (fiktiv)" }], "data": { "staff": true, "shifts": true, "stock": true, "training": true } },
+  "staff": { "version": 1, "staff": [
+    { "staffRef": "st_AAAAAAAAAAAAAAAAAAAAAA", "firstName": "Demo", "lastName": "Koch", "role": "kitchen", "storeIds": [11], "active": true },
+    { "staffRef": "st_BBBBBBBBBBBBBBBBBBBBBB", "firstName": "Demo", "lastName": "Leitung", "role": "store_manager", "storeIds": [11, 22], "active": true },
+    { "staffRef": "st_CCCCCCCCCCCCCCCCCCCCCC", "active": false }
+  ] },
+  "shifts": { "version": 1, "from": "2026-12-21", "to": "2026-12-27", "shifts": [
+    { "staffRef": "st_AAAAAAAAAAAAAAAAAAAAAA", "storeId": 11, "startsAt": "2026-12-23T09:00:00.000Z", "endsAt": "2026-12-23T15:00:00.000Z", "position": "Fritteuse" },
+    { "staffRef": "st_BBBBBBBBBBBBBBBBBBBBBB", "storeId": 22, "startsAt": "2026-12-23T15:00:00.000Z", "endsAt": "2026-12-23T21:00:00.000Z", "position": null }
+  ] },
+  "stock": { "version": 1, "stores": [
+    { "storeId": 11, "items": [
+      { "itemId": 501, "name": "Demo Pommes (fiktiv)", "kind": "ware", "unit": "g", "quantity": 12000, "counted": true, "stockVersion": 3, "minQuantity": 5000, "onOrder": 0, "reorderQuantity": 0 },
+      { "itemId": 502, "name": "Demo Frittieroel (fiktiv)", "kind": "verpackung", "unit": "ml", "quantity": 0, "counted": false, "stockVersion": 0, "minQuantity": 10000, "onOrder": 20000, "reorderQuantity": 0 }
+    ] },
+    { "storeId": 22, "items": [] }
+  ] },
+  "trainingRequest": { "records": [
+    { "staffRef": "st_AAAAAAAAAAAAAAAAAAAAAA", "passed": true, "date": "2026-12-20", "areas": ["Fritteuse", "Hygiene & HACCP"] },
+    { "staffRef": "st_BBBBBBBBBBBBBBBBBBBBBB", "passed": false, "date": "2026-12-22", "areas": [] }
+  ] },
+  "trainingResponse": { "ok": true, "records": 2, "ignored": 0 },
+  "countRequest": { "storeId": 11, "externalId": "ac-11-demo-0001", "countedAt": "2026-12-23T16:30:00.000Z", "countedBy": "st_AAAAAAAAAAAAAAAAAAAAAA",
+    "lines": [{ "itemId": 501, "quantity": 11500, "stockVersion": 3 }, { "itemId": 502, "quantity": 0, "stockVersion": 0 }] },
+  "countResponse": [{ "id": 7, "status": "open", "replayed": false }, { "id": 7, "status": "open", "replayed": true }],
+  "error": { "error": "Schluessel ungueltig oder gesperrt" },
+  "status": { "wrongKey": 401, "switchOff": 403, "foreignStore": 404, "unknownStaffRef": 404, "externalIdReused": 409, "rateLimit": 429, "invalid": 400, "shiftsTooOld": 422, "countCreated": 201, "countReplayed": 200 }
+}

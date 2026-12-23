@@ -32,6 +32,7 @@ import { registerWaste } from './waste.js';
 import { registerMaintenance } from './maintenance.js';
 import { registerCompanies } from './companies.js';
 import { registerPosSync } from './pos-sync.js';
+import { registerPosData } from './pos-data.js';
 import { registerPhotoControls, photoPolicy, photoConfig, approvedPhotos } from './photo-controls.js';
 import { registerQuality } from './quality.js';
 import { registerAcademyMedia, checklistFor, checkChecklist, resolveSop, unapprovedMedia } from './academy-media.js';
@@ -1246,7 +1247,8 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerAcademyMedia({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError, audit, branchIdsFor });
   registerMaintenance({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch, notify: ctlNotify });
   registerCompanies({ route, db, needUser, needAdmin, HttpError, bad, notFound, forbidden });
-  registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, pos });
+  const posApi = registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, pos });
+  registerPosData({ route, db, needAdmin, needBranch, HttpError, bad, notFound, posApi, qualification, berlinDate });
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });
   registerReports({ route, db, needUser, needBranch, bad, notFound, forbidden, can, branchIdsFor, SEC_HEADERS });
   registerIncidents({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, notify: ctlNotify, mediaInBranch, j });
