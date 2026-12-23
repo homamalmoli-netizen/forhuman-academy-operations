@@ -43,6 +43,8 @@ const handler = createApp({
   cookieSecure: process.env.COOKIE_SECURE === '1',
   registrationMail: registrationMailer(process.env, demo),
   photoVision:localPhotoVision(process.env,demo),
+  // In der öffentlichen Demo (jeder ist Admin) gibt es keine POS-Anbindung
+  pos: demo ? {} : { secret: process.env.POS_KEY_SECRET },
   log: (lvl, e) => console.error(new Date().toISOString(), lvl, e),
 });
 
