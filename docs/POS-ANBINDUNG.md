@@ -58,11 +58,14 @@ Ein neues Modul `server/pos-sync.js`, sonst nur Anpassungen an Vorhandenem. Ohne
 
 Tests je Schritt: Schlüssel falsch/gesperrt (401/403), POS nicht erreichbar (Academy arbeitet weiter, klare Meldung), fremde Filiale (404), 409 bei Inventur, 429, Wiederholung ohne Dubletten, Filial- und Gesellschaftstrennung, kein Schlüssel in Antworten oder Protokollen, keine Arbeitszeit-Felder in der Datenbank.
 
-## Betreiber entscheidet vor dem Bau
+## Betreiberentscheidungen vom 23.12.2026
 
-1. Werden Mitarbeiter künftig nur noch im POS angelegt? Dann wird die Selbstregistrierung (PR #43) zum Weg „Konto beantragen“, das die Leitung einem POS-Mitarbeiter zuordnet.
-2. Führt die POS-Artikelliste auch für die tägliche Inventur?
-3. Rollen-Zuordnung POS → Academy.
-4. Löschfrist für gesperrte Konten in der Academy (POS-Vorbelegung: 90 Tage).
-5. Soll das POS aus fehlenden Freigaben Folgen ziehen (eigener POS-Auftrag)?
-6. Organisatorisch: Mitarbeiterinformation, Verarbeitungsverzeichnis, Hoster-Vertrag für die Academy.
+1. Mitarbeiter werden künftig nur im POS angelegt. Die Selbstregistrierung (PR #43) wird zu „Konto beantragen“; die Leitung ordnet es einem POS-Mitarbeiter zu.
+2. Die Artikelliste des POS führt auch für die tägliche Inventur.
+3. Gesperrte Konten werden in der Academy nach 90 Tagen gelöscht.
+
+## Noch offen vor dem Bau
+
+1. Rollen-Zuordnung POS → Academy.
+2. Soll das POS aus fehlenden Freigaben Folgen ziehen (eigener POS-Auftrag)?
+3. Organisatorisch: Mitarbeiterinformation, Verarbeitungsverzeichnis, Hoster-Vertrag für die Academy.
