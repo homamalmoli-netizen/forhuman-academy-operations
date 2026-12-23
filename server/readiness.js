@@ -35,14 +35,22 @@ export const HYGIENE_ITEMS = ['clothes', 'shoes', 'hair', 'beard', 'nails', 'no_
 export const NON_OVERRIDABLE = ['no_ban'];
 
 const setting = (db, b, k, d) => db.prepare('SELECT value FROM branch_settings WHERE branch_id = ? AND key = ?').get(b, k)?.value ?? d;
-const monthsBefore = (date, m) => { const d = new Date(date + 'T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() - m); return d.toISOString().slice(0, 10); };
+const shiftMonths = (date, m) => {
+  const d = new Date(date + 'T12:00:00Z'), day = d.getUTCDate();
+  d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + m);
+  const end = new Date(d); end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  d.setUTCDate(Math.min(day, end.getUTCDate()));
+  return d.toISOString().slice(0, 10);
+};
+const monthsBefore = (date, m) => shiftMonths(date, -m);
 const isLeadRole = (db, userId, branchId) => !!db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND branch_id = ? AND role IN ('manager','trainer')").get(userId, branchId)
   || !!db.prepare('SELECT 1 FROM users WHERE id = ? AND is_admin = 1').get(userId);
 
 export function readiness(db, userId, branchId, today = berlinDate()) {
   const ifsg = certStatus(db, userId, branchId, 'ifsg43', today);
-  const employer = db.prepare("SELECT issued_on FROM certificates WHERE user_id = ? AND type = 'ifsg_followup' AND status = 'approved' ORDER BY issued_on DESC LIMIT 1").get(userId);
-  const employerOk = !!employer && employer.issued_on >= monthsBefore(today, 24);
+  const employer = db.prepare("SELECT issued_on FROM certificates WHERE user_id = ? AND branch_id = ? AND type = 'ifsg_followup' AND status = 'approved' ORDER BY issued_on DESC LIMIT 1").get(userId, branchId);
+  const employerDue = employer ? shiftMonths(employer.issued_on, 24) : null;
+  const employerOk = !!employerDue && employerDue >= today;
   const onb = db.prepare('SELECT employee_confirmed_at FROM onboarding_confirmations WHERE user_id = ? AND branch_id = ? AND handbook_version = ?').get(userId, branchId, HANDBOOK_VERSION);
   const trainings = openTrainings(db, branchId).filter((o) => o.user_id === userId);
   const metro = certStatus(db, userId, branchId, 'metro_hygiene', today);
@@ -52,8 +60,8 @@ export function readiness(db, userId, branchId, today = berlinDate()) {
   const items = [
     { key: 'academy', label: `Akademie: Stufe 1 der Pflicht-Bereiche bestanden (Prüfung + Praxis) – ${ac.done} von ${ac.total}`, ok: ac.done === ac.total, blocking: true,
       open: ac.modules.filter((m) => m.state !== 'certified').map((m) => m.title.de), academy: ac },
-    { key: 'ifsg43', label: 'Belehrung nach §43 IfSG (Gesundheitsamt) – Nachweis bestätigt', ok: ifsg.state === 'approved', blocking: true, issued_on: ifsg.issued_on || null },
-    { key: 'employer_instruction', label: 'Arbeitgeberbelehrung nach §43 Abs. 4 IfSG – bei Aufnahme, dann alle 2 Jahre', ok: employerOk, blocking: true, issued_on: employer?.issued_on || null },
+    { key: 'ifsg43', label: 'Belehrung nach §43 IfSG (Gesundheitsamt) – Nachweis bestätigt', ok: ifsg.state === 'approved', blocking: true, state: ifsg.state, issued_on: ifsg.issued_on || null, certificate_id: ifsg.id || null },
+    { key: 'employer_instruction', label: 'Arbeitgeberbelehrung nach §43 Abs. 4 IfSG – bei Aufnahme, dann alle 2 Jahre', ok: employerOk, blocking: true, state: employerOk ? 'approved' : employer ? 'expired' : 'missing', issued_on: employer?.issued_on || null, due_on: employerDue },
     { key: 'onboarding', label: 'Einweisung und Mitarbeiter-Handbuch bestätigt', ok: !!onb?.employee_confirmed_at, blocking: true },
     { key: 'trainings', label: 'Pflichtschulungen bestanden', ok: trainings.length === 0, blocking: true, open: trainings.map((t) => t.title) },
     { key: 'annual_hygiene', label: 'Hygieneschulung der letzten 12 Monate (ForHuman-Standard)', ok: !!metroRecent, blocking: false, state: metro.state },

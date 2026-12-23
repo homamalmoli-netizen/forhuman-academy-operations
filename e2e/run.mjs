@@ -293,7 +293,7 @@ try {
     await n.fill('form[data-submit=redeem] input[name=password]', 'mein-sicheres-pw-1');
     await n.fill('form[data-submit=redeem] input[name=password2]', 'mein-sicheres-pw-1');
     await n.click('form[data-submit=redeem] button');
-    await n.locator('h1', { hasText: 'Willkommen' }).waitFor();
+    await n.locator('h1', { hasText: 'Gesundheitspass & Checkliste' }).waitFor(); // seit PR #47 heißt die Startseite neuer Mitarbeiter so
     await n.selectOption('form[data-submit=certificate] select[name=type]', 'ifsg43');
     await n.fill('form[data-submit=certificate] input[name=issued_on]', '2026-11-01');
     await n.setInputFiles('form[data-submit=certificate] input[data-change=photo]', photoPath);
