@@ -14,10 +14,10 @@ Maßgeblich ist Issue #20 (Fassung 23.12.2026). Geändert: Die Academy wird mit 
 | #43 Personalregistrierung | 6a7966c | 170/170 | CI grün | kein Fehler gefunden |
 | #44 METRO | 37e694e | 176/176 | CI grün | kein Fehler gefunden |
 | #45 HACCP-Prüfungen | 39f51d8 | 180/180 | CI grün | kein Fehler gefunden |
-| #46 Fotokontrolle, Schädlinge | b2984fa | 187/187 | lokal grün (ganze Kette) | CI-Fehler behoben: Chromes Testbild wurde von der Foto-Qualitätsprüfung zu Recht abgelehnt (`photo_quality`); Test nutzt jetzt ein realistisches fiktives Kamerabild. Qualitätsprüfung unverändert |
-| #47 Gesundheitspass, Checkliste | fc09f54 | 188/188 | lokal 74/74 und ganze Kette grün | CI-Fehler behoben: Test wartete auf alte Überschrift „Willkommen“. Eigener mobiler Test für die Checkliste fehlt noch |
+| #46 Fotokontrolle, Schädlinge | b2984fa | 187/187 | CI grün (b2984fa) | CI-Fehler behoben: Chromes Testbild wurde von der Foto-Qualitätsprüfung zu Recht abgelehnt (`photo_quality`); Test nutzt jetzt ein realistisches fiktives Kamerabild. Qualitätsprüfung unverändert |
+| #47 Gesundheitspass, Checkliste | fc09f54 | 188/188 | CI grün (fc09f54) | CI-Fehler behoben: Test wartete auf alte Überschrift „Willkommen“. Eigener mobiler Test für die Checkliste fehlt noch |
 
-Geprüft wurden Testläufe und die Fehlerursachen, noch nicht jede Codezeile (Sicherheits- und Datenschutzprüfung je PR steht aus). CI-Ergebnis der neuen Commits auf GitHub abwarten.
+Geprüft wurden Testläufe und die Fehlerursachen, noch nicht jede Codezeile (Sicherheits- und Datenschutzprüfung je PR steht aus).
 
 ### Offene Aufgaben je Abschnitt
 
