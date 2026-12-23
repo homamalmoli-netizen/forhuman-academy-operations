@@ -2,6 +2,41 @@
 
 Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch automatische Tests abgedeckt (`npm test`, `npm run e2e`).
 
+## Hauptauftrag #20 – verbindliche Fassung vom 23.12.2026: offene Aufgaben
+
+Maßgeblich ist Issue #20 (Fassung 23.12.2026). Geändert: Die Academy wird mit dem ForHuman POS verbunden; Lagerbestand und Inventur bleiben. Unverändert: keine Arbeitszeiterfassung. Nichts gilt als fertig ohne Testnachweis. Kein Merge ohne Betreiberfreigabe.
+
+### Unabhängige Prüfung der PRs #43–#47 (23.12.2026, neu ausgeführt, Node 22.24)
+
+| PR | Commit | `npm test` | Browser-E2E (390×844) | Befund |
+|---|---|---|---|---|
+| main | 4c343dd | 164/164 | – | Ausgangsstand |
+| #43 Personalregistrierung | 6a7966c | 170/170 | CI grün | kein Fehler gefunden |
+| #44 METRO | 37e694e | 176/176 | CI grün | kein Fehler gefunden |
+| #45 HACCP-Prüfungen | 39f51d8 | 180/180 | CI grün | kein Fehler gefunden |
+| #46 Fotokontrolle, Schädlinge | b2984fa | 187/187 | lokal grün (ganze Kette) | CI-Fehler behoben: Chromes Testbild wurde von der Foto-Qualitätsprüfung zu Recht abgelehnt (`photo_quality`); Test nutzt jetzt ein realistisches fiktives Kamerabild. Qualitätsprüfung unverändert |
+| #47 Gesundheitspass, Checkliste | fc09f54 | 188/188 | lokal 74/74 und ganze Kette grün | CI-Fehler behoben: Test wartete auf alte Überschrift „Willkommen“. Eigener mobiler Test für die Checkliste fehlt noch |
+
+Geprüft wurden Testläufe und die Fehlerursachen, noch nicht jede Codezeile (Sicherheits- und Datenschutzprüfung je PR steht aus). CI-Ergebnis der neuen Commits auf GitHub abwarten.
+
+### Offene Aufgaben je Abschnitt
+
+| Nr. | Bereich | Stand | Offen |
+|---|---|---|---|
+| 1 | POS-Anbindung | nicht begonnen; bisher bewusst ohne Kassenanbindung gebaut | Schnittstelle mit dem POS festlegen (Mitarbeiter, Filialen, Schichtpläne, Lagerbestand, Inventur hinein; Schulungsstand und Freigaben zurück), POS-Testumgebung, Tests. Vorhandene eigene Inventur/Bestand (`server/inventory.js`, `server/stock.js`) nicht doppeln, sondern auf POS-Daten umstellen |
+| 2 | Franchise-Verwaltung | Trennung nur nach Filiale (`branch_id`); keine Gesellschaften/Franchisenehmer im Datenmodell | Gesellschaft und Franchisenehmer als Ebene über der Filiale, Rechte und Dokumente je Gesellschaft, Zentralansicht Betreiber, Trenn-Tests |
+| 3 | Personal und Schulungen | in PRs #43, #44, #45, #47 programmiert und getestet, nicht gemergt | Freigabe und Merge; Zertifikate als PDF; E-Mail-Erinnerungen (SMTP fehlt); mobiler Test Gesundheitspass |
+| 4 | HACCP | Temperatur, Reinigung, Kontrolllisten, Inventur, Warenverlust auf main; Schädlingsüberwachung in #46 | Schichtübergabe mit Verantwortlichen und Bestätigung als eigene Funktion prüfen/ergänzen; Grenzwerte und Reinigungsmittel fehlen fachlich |
+| 5 | KI-Fotokontrolle | #46: Pflichtfoto, lokale Qualitätsprüfung, Nachreinigung, Freigabe durch Leitung. KI-Anbindung nur als optionaler lokaler Adapter (`server/photo-vision.js`), nicht eingerichtet und nicht mit echten Fotos geprüft | Lokales KI-Modell auf dem Server einrichten, Erkennung mit echten Fotos aus Halle/NOVA prüfen, Fehlerquote dokumentieren. KI schlägt nur vor |
+| 6 | Technische Fertigstellung | Tests siehe oben; Backup/Restore-Skripte vorhanden | Code-Prüfung je PR, Datenschutz (Fotos, Gesundheitsnachweise, Löschfristen), Backup auf dem Server, Tablet-Ansicht, Serverinstallation, Pilot Halle und NOVA |
+
+### Fachlich zu bestätigen (nicht durch Programmierung lösbar)
+
+- HACCP-Grenzwerte (Temperaturen, Öl/TPM)
+- Verbrauchsfristen, u. a. mariniertes Fleisch
+- Rechtliche Arbeitssperren bei fehlendem Gesundheitspass / fehlender Folgebelehrung
+
+
 ## Umgesetzt und getestet
 
 - Rollen Admin / Filialleitung / Trainer / Mitarbeiter, Filialen Halle und Leuna, Filialtrennung serverseitig (Aufgaben, Probleme, Fotos, Berichte, Bestand, Öl)
