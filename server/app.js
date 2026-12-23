@@ -30,6 +30,7 @@ import { registerDrivers } from './drivers.js';
 import { registerReports } from './reports.js';
 import { registerWaste } from './waste.js';
 import { registerMaintenance } from './maintenance.js';
+import { registerCompanies } from './companies.js';
 import { registerPhotoControls, photoPolicy, photoConfig, approvedPhotos } from './photo-controls.js';
 import { registerQuality } from './quality.js';
 import { registerAcademyMedia, checklistFor, checkChecklist, resolveSop, unapprovedMedia } from './academy-media.js';
@@ -325,7 +326,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
 
   route('GET', '/api/branches', (ctx) => {
     const u = needUser(ctx);
-    return branchIdsFor(db, u).map((id) => db.prepare('SELECT id, code, name FROM branches WHERE id = ?').get(id));
+    return branchIdsFor(db, u).map((id) => db.prepare('SELECT b.id, b.code, b.name, b.company_id, c.name AS company_name FROM branches b JOIN companies c ON c.id = b.company_id WHERE b.id = ?').get(id));
   });
 
   // --- Mitarbeiter: Schicht ---------------------------------------------------
@@ -1121,7 +1122,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const code = String(ctx.body.code || '').toLowerCase().trim(), name = String(ctx.body.name || '').trim();
     if (!/^[a-z0-9-]{2,30}$/.test(code) || !name) throw bad('branch', 'Kürzel und Name nötig');
     if (db.prepare('SELECT 1 FROM branches WHERE code = ?').get(code)) throw new HttpError(409, 'duplicate');
-    const id = Number(db.prepare('INSERT INTO branches (code, name) VALUES (?,?)').run(code, name.slice(0, 60)).lastInsertRowid);
+    // Gesellschaft der neuen Filiale: ausdrücklich gewählt, sonst nur wenn es genau eine aktive gibt (nie stillschweigend eine falsche)
+    const activeCompanies = db.prepare('SELECT id FROM companies WHERE active = 1').all().map((c) => c.id);
+    const companyId = ctx.body.company_id !== undefined && ctx.body.company_id !== '' ? Number(ctx.body.company_id) : (activeCompanies.length === 1 ? activeCompanies[0] : null);
+    if (!activeCompanies.includes(companyId)) throw bad('company', 'Bitte eine aktive Gesellschaft für die Filiale wählen');
+    const id = Number(db.prepare('INSERT INTO branches (code, name, company_id) VALUES (?,?,?)').run(code, name.slice(0, 60), companyId).lastInsertRowid);
     seedStations(db, id);
     seedTemplates(db, id);
     seedCalendar(db, id);
@@ -1238,6 +1243,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerQuality({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, mediaInBranch, notify: ctlNotify, needAdmin, uploadDir });
   registerAcademyMedia({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError, audit, branchIdsFor });
   registerMaintenance({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch, notify: ctlNotify });
+  registerCompanies({ route, db, needUser, needAdmin, HttpError, bad, notFound, forbidden });
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });
   registerReports({ route, db, needUser, needBranch, bad, notFound, forbidden, can, branchIdsFor, SEC_HEADERS });
   registerIncidents({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, notify: ctlNotify, mediaInBranch, j });
@@ -1312,7 +1318,9 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       if (out === undefined) return;
       res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(out));
-    } catch (e) {
+    } catch (err) {
+      // Datenbank-Sperre „ein Konto – eine Gesellschaft“ (Trigger) als verständliche Ablehnung statt Serverfehler
+      const e = !(err instanceof HttpError) && String(err?.message).includes('company_mismatch') ? new HttpError(409, 'company_mismatch', 'Dieses Konto gehört zu einer anderen Gesellschaft. Für eine zweite Gesellschaft ein eigenes Konto anlegen.') : err;
       const status = e instanceof HttpError ? e.status : 500;
       if (status === 500) log('error', e);
       if (!res.headersSent) res.writeHead(status, { ...SEC_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });

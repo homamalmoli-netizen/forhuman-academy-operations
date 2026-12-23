@@ -44,7 +44,8 @@ const shiftMonths = (date, m) => {
 };
 const monthsBefore = (date, m) => shiftMonths(date, -m);
 const isLeadRole = (db, userId, branchId) => !!db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND branch_id = ? AND role IN ('manager','trainer')").get(userId, branchId)
-  || !!db.prepare('SELECT 1 FROM users WHERE id = ? AND is_admin = 1').get(userId);
+  || !!db.prepare('SELECT 1 FROM users WHERE id = ? AND is_admin = 1').get(userId)
+  || !!db.prepare('SELECT 1 FROM company_admins a JOIN branches b ON b.company_id = a.company_id JOIN companies c ON c.id = a.company_id WHERE a.user_id = ? AND b.id = ? AND c.active = 1').get(userId, branchId);
 
 export function readiness(db, userId, branchId, today = berlinDate()) {
   const ifsg = certStatus(db, userId, branchId, 'ifsg43', today);
