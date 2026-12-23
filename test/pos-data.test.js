@@ -229,3 +229,50 @@ test('Schulungsstand: nur im POS aktive, verknüpfte Personen; genau die Vertrag
     assert.equal((await fr.get(`/api/pos/stock?branch=${HALLE}`)).status, 403);
   } finally { await t.close(); }
 });
+
+test('Gesellschaftswechsel, abgeschaltete Anbindung, gesperrte Person: Lesekopien verschwinden sofort; Vorschläge bleiben bei der alten Gesellschaft', async () => {
+  const t = await setup();
+  try {
+    const db = t.srv.db, n = (table, where = '1=1', ...a) => db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get(...a).n;
+    await t.admin.post('/api/pos/connections/1/shifts/sync'); await t.admin.post('/api/pos/connections/1/stock/sync');
+    const line = [{ pos_item_id: 501, quantity: 5 }];
+    const made = await t.lead.post('/api/pos/counts', { branch_id: HALLE, client_key: 'doppelklick-0001', lines: line });
+    // Doppelklick: gleicher Schlüssel vom Browser → derselbe Vorschlag, kein zweiter Aufruf beim POS
+    const calls = t.pos.state.calls.length;
+    const twice = await t.lead.post('/api/pos/counts', { branch_id: HALLE, client_key: 'doppelklick-0001', lines: line });
+    assert.deepEqual([twice.data.id, n('pos_count_proposals'), t.pos.state.calls.length], [made.data.id, 1, calls]);
+    assert.equal((await t.lead.post('/api/pos/counts', { branch_id: HALLE, client_key: 'x y', lines: line })).status, 400);
+    // Gesperrte Person: ihre Schichten verschwinden sofort
+    assert.equal(n('pos_shifts'), 2);
+    db.prepare("UPDATE users SET active = 0 WHERE username = 'demo.schichtfuehrer.halle'").run();
+    assert.equal(n('pos_shifts'), 1);
+    db.prepare("UPDATE users SET active = 1 WHERE username = 'demo.schichtfuehrer.halle'").run();
+    await t.admin.post('/api/pos/connections/1/shifts/sync');
+    assert.deepEqual([n('pos_shifts', 'branch_id = ?', HALLE), n('pos_stock', 'branch_id = ?', HALLE)], [1, 2]);
+    // Filiale Halle wechselt die Gesellschaft (direkt in der Datenbank – der Trigger gilt für jeden Weg)
+    const other = Number(db.prepare("INSERT INTO companies (name) VALUES ('Zweite Demo UG (fiktiv)')").run().lastInsertRowid);
+    db.prepare('DELETE FROM memberships WHERE branch_id = ?').run(HALLE); // niemand hat danach Rollen in zwei Gesellschaften
+    db.prepare('UPDATE branches SET company_id = ?, pos_store_id = NULL WHERE id = ?').run(other, HALLE);
+    assert.deepEqual([n('pos_shifts', 'branch_id = ?', HALLE), n('pos_stock', 'branch_id = ?', HALLE)], [0, 0], 'Kopien der alten Gesellschaft sind weg');
+    // Selbst wenn eine Kopie liegen bliebe: der Betreiber/Admin der neuen Gesellschaft bekommt nichts von der alten
+    const at = new Date().toISOString();
+    db.prepare('INSERT INTO pos_shifts (company_id, branch_id, user_id, starts_at, ends_at, fetched_at) VALUES (1, ?, ?, ?, ?, ?)').run(HALLE, t.uid('demo.schichtfuehrer.halle'), at, at, at);
+    assert.deepEqual((await t.admin.get(`/api/pos/shifts?branch=${HALLE}`)).data.shifts, []);
+    assert.deepEqual((await t.admin.get(`/api/pos/stock?branch=${HALLE}`)).data.items, []);
+    assert.deepEqual((await t.admin.get(`/api/pos/counts?branch=${HALLE}`)).data, [], 'Zählvorschläge der alten Gesellschaft sind für die neue nicht sichtbar');
+    assert.equal(n('pos_count_proposals'), 1, 'bleiben als Nachweis der alten Gesellschaft bis zur Frist');
+    // Neue POS-Zuordnung der Filiale Leuna: Bestand der alten Zuordnung weg
+    const stock = (item, when) => db.prepare("INSERT INTO pos_stock (branch_id, pos_item_id, name, unit, quantity, counted, stock_version, fetched_at) VALUES (?,?,'Demo (fiktiv)','g',1,1,0,?)").run(LEUNA, item, when);
+    stock(1, at);
+    db.prepare('UPDATE branches SET pos_store_id = NULL WHERE id = ?').run(LEUNA);
+    assert.equal(n('pos_stock', 'branch_id = ?', LEUNA), 0);
+    // Abgeschaltete Anbindung: Kopien der Gesellschaft weg
+    stock(1, at);
+    assert.equal((await t.admin.req('PUT', '/api/pos/connections/1', { enabled: false })).status, 200);
+    assert.equal(n('pos_stock', 'branch_id = ?', LEUNA), 0);
+    // Feste Frist: alte Kopien verschwinden beim nächsten Lesen
+    stock(2, '2026-01-01T00:00:00.000Z');
+    await t.leuna.get(`/api/pos/stock?branch=${LEUNA}`);
+    assert.equal(n('pos_stock', 'branch_id = ?', LEUNA), 0);
+  } finally { await t.close(); }
+});

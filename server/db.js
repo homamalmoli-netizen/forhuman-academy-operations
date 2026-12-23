@@ -1481,6 +1481,20 @@ const MIGRATIONS = [
     sent_at TEXT
   );
   ALTER TABLE pos_connections ADD COLUMN last_training_at TEXT;`,
+  // POS-Lesekopien gehören zur Gesellschaft, zur POS-Filiale und zur verknüpften Person. Ändert sich eines davon, verschwinden sie in derselben
+  // Transaktion (Trigger – gilt für jeden Weg, auch künftige): Gesellschaftswechsel oder neue POS-Zuordnung der Filiale, abgeschaltete oder
+  // umgezogene Verbindung, gesperrte oder entknüpfte Person. Zählvorschläge tragen die Gesellschaft und sind nur für sie sichtbar.
+  `ALTER TABLE pos_count_proposals ADD COLUMN company_id INTEGER REFERENCES companies(id);
+  UPDATE pos_count_proposals SET company_id = (SELECT company_id FROM branches WHERE id = pos_count_proposals.branch_id);
+  CREATE TRIGGER pos_copies_branch AFTER UPDATE OF company_id, pos_store_id ON branches
+  WHEN OLD.company_id IS NOT NEW.company_id OR OLD.pos_store_id IS NOT NEW.pos_store_id
+  BEGIN DELETE FROM pos_shifts WHERE branch_id = OLD.id; DELETE FROM pos_stock WHERE branch_id = OLD.id; END;
+  CREATE TRIGGER pos_copies_connection AFTER UPDATE OF enabled, base_url, key_enc ON pos_connections
+  WHEN NEW.enabled = 0 OR OLD.base_url IS NOT NEW.base_url OR NEW.key_enc IS NULL
+  BEGIN DELETE FROM pos_shifts WHERE company_id = OLD.company_id; DELETE FROM pos_stock WHERE branch_id IN (SELECT id FROM branches WHERE company_id = OLD.company_id); END;
+  CREATE TRIGGER pos_copies_user AFTER UPDATE OF active, pos_staff_ref, pos_company_id ON users
+  WHEN NEW.active = 0 OR NEW.pos_staff_ref IS NULL OR OLD.pos_company_id IS NOT NEW.pos_company_id OR OLD.pos_staff_ref IS NOT NEW.pos_staff_ref
+  BEGIN DELETE FROM pos_shifts WHERE user_id = OLD.id; END;`,
 ];
 
 export function openDb(file = ':memory:') {

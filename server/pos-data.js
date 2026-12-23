@@ -79,6 +79,16 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     return b;
   };
 
+  // Feste Fristen für die Lesekopien (zusätzlich zu den Triggern in db.js): Schichten 8 Tage nach Beginn, Bestand 30 Tage nach Abruf,
+  // Zählvorschläge 90 Tage nach Anlage. Läuft bei jedem Lesen und Abgleichen.
+  const purge = () => {
+    const ago = (d) => new Date(Date.now() - d * 86_400_000).toISOString();
+    db.prepare('DELETE FROM pos_shifts WHERE starts_at < ?').run(ago(SHIFT_PAST_DAYS + 1));
+    db.prepare('DELETE FROM pos_stock WHERE fetched_at < ?').run(ago(30));
+    db.prepare('DELETE FROM pos_count_proposals WHERE created_at < ?').run(ago(90));
+  };
+  const companyOf = (branchId) => db.prepare('SELECT company_id FROM branches WHERE id = ?').get(branchId)?.company_id ?? -1;
+
   // --- Schichtplan (Soll) ------------------------------------------------------------------
   route('POST', '/api/pos/connections/:company/shifts/sync', async (ctx) => {
     const actor = needAdmin(ctx), cid = company(ctx.params.company); enabled(cid);
@@ -87,6 +97,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     const stores = storeMap(cid);
     const users = new Map(db.prepare('SELECT id, pos_staff_ref FROM users WHERE pos_company_id = ? AND active = 1 AND pos_staff_ref IS NOT NULL').all(cid).map((u) => [u.pos_staff_ref, u.id]));
     const keep = rows.filter((s) => stores.has(s.storeId) && users.has(s.staffRef)), at = now();
+    purge();
     tx(db, () => {
       db.prepare('DELETE FROM pos_shifts WHERE company_id = ?').run(cid); // Lesekopie: immer ganz ersetzen, nichts Älteres bleibt liegen
       const ins = db.prepare('INSERT INTO pos_shifts (company_id, branch_id, user_id, starts_at, ends_at, position, fetched_at) VALUES (?,?,?,?,?,?,?)');
@@ -100,8 +111,9 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     const b = needBranch(ctx, ctx.query.get('branch'), ...LEAD);
     const date = ctx.query.get('date') || berlinDate();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw bad('date');
+    purge();
     const rows = db.prepare(`SELECT s.user_id, u.display_name AS name, s.starts_at, s.ends_at, s.position, s.fetched_at FROM pos_shifts s JOIN users u ON u.id = s.user_id
-      WHERE s.branch_id = ? AND s.starts_at >= ? AND s.starts_at < ? ORDER BY s.starts_at, s.id`).all(b, `${dayPlus(date, -1)}T00:00:00.000Z`, `${dayPlus(date, 2)}T00:00:00.000Z`);
+      WHERE s.branch_id = ? AND s.company_id = ? AND s.starts_at >= ? AND s.starts_at < ? ORDER BY s.starts_at, s.id`).all(b, companyOf(b), `${dayPlus(date, -1)}T00:00:00.000Z`, `${dayPlus(date, 2)}T00:00:00.000Z`);
     return { date, shifts: rows.filter((r) => berlinDate(new Date(r.starts_at)) === date) };
   });
 
@@ -134,6 +146,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   });
   route('GET', '/api/pos/stock', (ctx) => {
     const b = needBranch(ctx, ctx.query.get('branch'), ...LEAD);
+    purge();
     const items = db.prepare('SELECT pos_item_id, name, kind, unit, quantity, counted, min_quantity, on_order, reorder_quantity, fetched_at FROM pos_stock WHERE branch_id = ? ORDER BY name, pos_item_id').all(b);
     return { fetched_at: items[0]?.fetched_at ?? null, items: items.map(({ fetched_at: _f, counted, ...i }) => ({ ...i, counted: !!counted, below_min: i.min_quantity != null && i.quantity < i.min_quantity })) };
   });
@@ -166,9 +179,15 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
       out.push({ itemId: l.pos_item_id, quantity: l.quantity, stockVersion: s.stock_version });
     }
     if (new Set(out.map((l) => l.itemId)).size !== out.length) throw bad('lines', 'Jeder Artikel nur einmal');
-    const payload = countPayload({ storeId: b.pos_store_id, externalId: `ac-${b.id}-${randomBytes(12).toString('base64url')}`, countedAt: now(), countedBy: me.pos_staff_ref, lines: out });
+    // Schlüssel vom Browser (je Absenden einmal erzeugt): Doppelklick oder erneutes Absenden derselben Zählung legt nichts Zweites an
+    const ck = ctx.body.client_key;
+    if (ck !== undefined && (typeof ck !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(ck))) throw bad('client_key');
+    const externalId = `ac-${b.id}-${ck ?? randomBytes(12).toString('base64url')}`;
+    const twin = db.prepare('SELECT * FROM pos_count_proposals WHERE external_id = ? AND company_id = ?').get(externalId, b.company_id);
+    if (twin) return countView(twin);
+    const payload = countPayload({ storeId: b.pos_store_id, externalId, countedAt: now(), countedBy: me.pos_staff_ref, lines: out });
     const id = tx(db, () => {
-      const rowId = Number(db.prepare('INSERT INTO pos_count_proposals (branch_id, external_id, payload, created_by, created_at) VALUES (?,?,?,?,?)').run(b.id, payload.externalId, JSON.stringify(payload), me.id, now()).lastInsertRowid);
+      const rowId = Number(db.prepare('INSERT INTO pos_count_proposals (branch_id, company_id, external_id, payload, created_by, created_at) VALUES (?,?,?,?,?,?)').run(b.id, b.company_id, payload.externalId, JSON.stringify(payload), me.id, now()).lastInsertRowid);
       audit(db, { actor: me.id, branch: b.id, action: 'pos_count_propose', entity: 'pos_count_proposal', id: rowId, payload: { lines: out.length } });
       return rowId;
     });
@@ -177,7 +196,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   });
   route('POST', '/api/pos/counts/:id/retry', async (ctx) => {
     const row = db.prepare('SELECT * FROM pos_count_proposals WHERE id = ?').get(Number(ctx.params.id));
-    if (!row) throw notFound();
+    if (!row || row.company_id !== companyOf(row.branch_id)) throw notFound(); // Vorschlag der früheren Gesellschaft der Filiale: für die neue nicht vorhanden
     const b = posBranch(needBranch(ctx, row.branch_id, 'shift_lead', 'manager'));
     if (row.status !== 'pending') throw new HttpError(409, 'not_pending', 'Dieser Zählvorschlag ist schon entschieden');
     await sendCount(row, b.company_id);
@@ -185,7 +204,8 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   });
   route('GET', '/api/pos/counts', (ctx) => {
     const b = needBranch(ctx, ctx.query.get('branch'), ...LEAD);
-    return db.prepare('SELECT * FROM pos_count_proposals WHERE branch_id = ? ORDER BY id DESC LIMIT 100').all(b).map(countView);
+    purge();
+    return db.prepare('SELECT * FROM pos_count_proposals WHERE branch_id = ? AND company_id = ? ORDER BY id DESC LIMIT 100').all(b, companyOf(b)).map(countView);
   });
 
   // --- Schulungsstand ans POS --------------------------------------------------------------
