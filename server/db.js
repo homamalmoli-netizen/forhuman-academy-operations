@@ -1440,7 +1440,61 @@ const MIGRATIONS = [
   ALTER TABLE users ADD COLUMN pos_company_id INTEGER REFERENCES companies(id);
   ALTER TABLE users ADD COLUMN pos_staff_ref TEXT;
   ALTER TABLE users ADD COLUMN pos_deactivated_at TEXT;
-  CREATE UNIQUE INDEX users_pos_ref ON users(pos_company_id, pos_staff_ref) WHERE pos_staff_ref IS NOT NULL;`,
+  CREATE UNIQUE INDEX users_pos_ref ON users(pos_company_id, pos_staff_ref) WHERE pos_staff_ref IS NOT NULL;`,  // POS-Anbindung Schritt 4–7: Schichtplan (Soll, Lesekopie), Lagerbestand (Lesekopie), Zählvorschläge (Ausgang), Schulungsstand (Zeitpunkt).
+  // Keine Ist-Arbeitszeiten, keine Pausen, keine Preise, keine Lieferanten – das POS liefert sie nicht und hier gibt es dafür keine Spalte.
+  `CREATE TABLE pos_shifts (
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    position TEXT,
+    fetched_at TEXT NOT NULL
+  );
+  CREATE INDEX pos_shifts_branch ON pos_shifts(branch_id, starts_at);
+  CREATE TABLE pos_stock (
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    pos_item_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT,
+    unit TEXT NOT NULL,
+    quantity INTEGER NOT NULL,
+    counted INTEGER NOT NULL,
+    stock_version INTEGER NOT NULL,
+    min_quantity INTEGER,
+    on_order INTEGER NOT NULL DEFAULT 0,
+    reorder_quantity INTEGER NOT NULL DEFAULT 0,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (branch_id, pos_item_id)
+  );
+  CREATE TABLE pos_count_proposals (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    external_id TEXT NOT NULL UNIQUE,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','rejected')),
+    pos_id INTEGER,
+    error TEXT,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    sent_at TEXT
+  );
+  ALTER TABLE pos_connections ADD COLUMN last_training_at TEXT;`,
+  // POS-Lesekopien gehören zur Gesellschaft, zur POS-Filiale und zur verknüpften Person. Ändert sich eines davon, verschwinden sie in derselben
+  // Transaktion (Trigger – gilt für jeden Weg, auch künftige): Gesellschaftswechsel oder neue POS-Zuordnung der Filiale, abgeschaltete oder
+  // umgezogene Verbindung, gesperrte oder entknüpfte Person. Zählvorschläge tragen die Gesellschaft und sind nur für sie sichtbar.
+  `ALTER TABLE pos_count_proposals ADD COLUMN company_id INTEGER REFERENCES companies(id);
+  UPDATE pos_count_proposals SET company_id = (SELECT company_id FROM branches WHERE id = pos_count_proposals.branch_id);
+  CREATE TRIGGER pos_copies_branch AFTER UPDATE OF company_id, pos_store_id ON branches
+  WHEN OLD.company_id IS NOT NEW.company_id OR OLD.pos_store_id IS NOT NEW.pos_store_id
+  BEGIN DELETE FROM pos_shifts WHERE branch_id = OLD.id; DELETE FROM pos_stock WHERE branch_id = OLD.id; END;
+  CREATE TRIGGER pos_copies_connection AFTER UPDATE OF enabled, base_url, key_enc ON pos_connections
+  WHEN NEW.enabled = 0 OR OLD.base_url IS NOT NEW.base_url OR NEW.key_enc IS NULL
+  BEGIN DELETE FROM pos_shifts WHERE company_id = OLD.company_id; DELETE FROM pos_stock WHERE branch_id IN (SELECT id FROM branches WHERE company_id = OLD.company_id); END;
+  CREATE TRIGGER pos_copies_user AFTER UPDATE OF active, pos_staff_ref, pos_company_id ON users
+  WHEN NEW.active = 0 OR NEW.pos_staff_ref IS NULL OR OLD.pos_company_id IS NOT NEW.pos_company_id OR OLD.pos_staff_ref IS NOT NEW.pos_staff_ref
+  BEGIN DELETE FROM pos_shifts WHERE user_id = OLD.id; END;`,
 ];
 
 export function openDb(file = ':memory:') {

@@ -2458,6 +2458,10 @@ async function mUsers() {
         <label>Schlüssel ${c.key_set ? '(gespeichert – leer lassen, um ihn zu behalten)' : '(fha_…)'}<input name="key" type="password" autocomplete="off" ${c.key_set ? '' : 'required'}></label></div>
         <label class="check"><input type="checkbox" name="enabled" ${c.enabled ? 'checked' : ''}> Anbindung einschalten</label><button class="primary">Speichern</button></form>
       ${c.key_set ? `<form data-submit="pos-test" data-id="${c.company_id}" class="form"><button class="secondary">Verbindung testen und POS-Filialen laden</button></form>` : ''}
+      ${c.key_set && c.enabled ? `<p class="muted small">Weitere Daten aus dem POS (nur wenn dort eingeschaltet). Das POS führt – hier entstehen nur Lesekopien, Zählungen gehen als Vorschlag.</p>
+      <form data-submit="pos-shifts-sync" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="pos-shifts-sync">Schichtplan holen</button></form>
+      <form data-submit="pos-stock-sync" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="pos-stock-sync">Lagerbestand holen</button></form>
+      <form data-submit="pos-training-push" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="pos-training-push">Schulungsstand ans POS melden</button></form>` : ''}
       ${stores ? c.branches.map((b) => `<form data-submit="pos-store" data-id="${b.id}" class="form"><label>${esc(b.name)} ↔ POS-Filiale<select name="pos_store_id"><option value="">– keine –</option>${stores.map((s) => `<option value="${s.id}" ${s.id === b.pos_store_id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label><button class="secondary">Zuordnen</button></form>`).join('')
         : `<p>Zugeordnete Filialen: ${c.branches.filter((b) => b.pos_store_id != null).map((b) => esc(b.name)).join(', ') || '–'}</p>`}
       ${c.enabled ? `<form data-submit="pos-staff-preview" data-id="${c.company_id}" class="form"><button class="secondary">Mitarbeiter-Abgleich prüfen</button></form>` : ''}
@@ -3011,6 +3015,9 @@ document.addEventListener('submit', async (ev) => {
       case 'company-admin-add': await api('PUT', `/api/companies/${form.dataset.id}/admins/${Number(fd.user_id)}`); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'company-admin-remove': await api('DELETE', `/api/companies/${form.dataset.id}/admins/${form.dataset.user}`); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'pos-conn': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { base_url: fd.base_url, ...(fd.key ? { key: fd.key } : {}), enabled: !!fd.enabled }); delete S.pos.stores[form.dataset.id]; delete S.pos.preview[form.dataset.id]; S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'pos-shifts-sync': { const r = await post(`/api/pos/connections/${form.dataset.id}/shifts/sync`); S.flash = { type: 'ok', text: `Schichtplan geholt: ${r.shifts} Schichten${r.skipped ? `, ${r.skipped} ohne Zuordnung übersprungen` : ''}` }; break; }
+      case 'pos-stock-sync': { const r = await post(`/api/pos/connections/${form.dataset.id}/stock/sync`); S.flash = { type: 'ok', text: `Lagerbestand geholt: ${r.items} Artikel in ${r.branches} Filialen` }; break; }
+      case 'pos-training-push': { const r = await post(`/api/pos/connections/${form.dataset.id}/training/push`); S.flash = { type: 'ok', text: `Schulungsstand gemeldet: ${r.sent} Personen${r.unknown ? `, ${r.unknown} im POS unbekannt` : ''}` }; break; }
       case 'pos-test': { const r = await post(`/api/pos/connections/${form.dataset.id}/test`); S.pos.stores[form.dataset.id] = r.stores; S.flash = { type: 'ok', text: `Verbindung steht. POS-Filialen: ${r.stores.length}` }; break; }
       case 'pos-store': await api('PUT', `/api/branches/${form.dataset.id}/pos-store`, { pos_store_id: fd.pos_store_id === '' ? null : Number(fd.pos_store_id) }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'pos-staff-preview': S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); break;

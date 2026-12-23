@@ -56,7 +56,8 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
   };
 
   // Ein Abruf beim POS. Fehlertexte enthalten nie den Schlüssel und nie die Antwort des POS.
-  async function call(cid, path, { method = 'GET', body } = {}) {
+  // raw: fachliche Ablehnungen des POS (400/404/409/422) kommen als { status } zurück statt als Fehler (für Zählvorschlag und Schulungsstand).
+  async function call(cid, path, { method = 'GET', body, raw = false } = {}) {
     const k = conn(cid);
     if (!k?.base_url || !k.key_enc) throw new HttpError(409, 'pos_not_configured', 'POS-Adresse und Schlüssel fehlen');
     let key; try { key = openKey(secret, k.key_enc); } catch { throw new HttpError(409, 'pos_secret_missing', 'Server-Geheimnis POS_KEY_SECRET fehlt oder passt nicht zum gespeicherten Schlüssel'); }
@@ -69,11 +70,14 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     if (res.status === 401) throw fail(502, 'pos_key', 'POS lehnt den Schlüssel ab (gesperrt oder falsch)');
     if (res.status === 403) throw fail(502, 'pos_disabled', 'Im POS ist die Academy-Schnittstelle oder diese Datenart ausgeschaltet');
     if (res.status === 429) throw fail(502, 'pos_rate', 'POS meldet zu viele Abrufe. Bitte später erneut versuchen.');
+    if (raw && [400, 404, 409, 422].includes(res.status)) return { status: res.status, data: null };
     if (!res.ok) throw fail(502, 'pos_error', `POS antwortet mit Fehler ${res.status}`);
     let data;
     try { const text = await res.text(); if (text.length > MAX_BODY) throw new Error('big'); data = JSON.parse(text); } catch { throw fail(502, 'pos_response', 'Antwort des POS nicht lesbar'); }
+    // Vertrag: jede Leseantwort trägt version 1 – eine andere Fassung wird nicht geraten, sondern abgelehnt
+    if (method === 'GET' && data?.version !== 1) throw fail(502, 'pos_version', 'POS liefert eine unbekannte Fassung der Schnittstelle');
     db.prepare('UPDATE pos_connections SET last_ok_at = ?, last_error = NULL WHERE company_id = ?').run(now(), cid);
-    return data;
+    return raw ? { status: res.status, data } : data;
   }
   const info = async (cid) => {
     const d = await call(cid, '/info');
@@ -262,4 +266,5 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     audit(db, { actor: actor.id, action: 'pos_staff_unlink', entity: 'user', id, payload: { company_id: u.pos_company_id } });
     return { ok: true };
   });
+  return { call, conn };
 }
