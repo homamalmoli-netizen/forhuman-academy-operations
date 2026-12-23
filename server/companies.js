@@ -65,7 +65,7 @@ export function registerCompanies({ route, db, needUser, needAdmin, HttpError, b
     }
     try {
       tx(db, () => {
-        db.prepare('UPDATE branches SET company_id = ? WHERE id = ?').run(c.id, br.id);
+        db.prepare('UPDATE branches SET company_id = ?, pos_store_id = CASE WHEN company_id = ? THEN pos_store_id ELSE NULL END WHERE id = ?').run(c.id, c.id, br.id);
         audit(db, { actor: u.id, branch: br.id, action: 'branch_company', entity: 'branch', id: br.id, payload: { from: br.company_id, to: c.id } });
       });
     } catch (e) { throw mismatch(e, HttpError); }

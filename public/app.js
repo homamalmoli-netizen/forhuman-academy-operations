@@ -2419,7 +2419,10 @@ async function mMissing() {
 }
 
 async function mUsers() {
-  const [users, branches, settings, companies] = await Promise.all([get('/api/admin/users'), get('/api/branches'), get('/api/admin/settings'), get('/api/companies')]);
+  const [users, branches, settings, companies, posConns] = await Promise.all([get('/api/admin/users'), get('/api/branches'), get('/api/admin/settings'), get('/api/companies'), get('/api/pos/connections')]);
+  S.pos = S.pos || { stores: {}, preview: {}, invites: null };
+  const roleName = { employee: 'Mitarbeiter', shift_lead: 'Schichtführer', trainer: 'Trainer', manager: 'Filialleitung' };
+  const when = (t) => (t ? new Date(t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '–');
   const kindName = { own: 'Eigene Gesellschaft', franchise: 'Franchisenehmer' };
   const bn = Object.fromEntries(branches.map((b) => [b.id, b.name]));
   return `<h1>${icon('user')} Benutzer & Filialen</h1><table class="tbl"><thead><tr><th>Name</th><th>Benutzer</th><th>Rollen</th></tr></thead><tbody>
@@ -2443,7 +2446,29 @@ async function mUsers() {
     <form data-submit="branch-company" class="form card"><h3>Filiale einer Gesellschaft zuordnen</h3><div class="grid2"><label>Filiale<select name="branch_id">${branches.map((b) => `<option value="${b.id}">${esc(b.name)} (${esc(b.company_name)})</option>`).join('')}</select></label>
       <label>Gesellschaft<select name="company_id">${companies.filter((c) => c.active).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label></div><button class="primary">Zuordnen</button></form>
     <form data-submit="company-new" class="form card"><h3>Neue Gesellschaft</h3><div class="grid2"><label>Name<input name="name" required minlength="2" maxlength="120"></label>
-      <label>Art<select name="kind">${Object.entries(kindName).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label></div><button class="primary">${icon('add')} Anlegen</button></form>`;
+      <label>Art<select name="kind">${Object.entries(kindName).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label></div><button class="primary">${icon('add')} Anlegen</button></form>
+    <h2 id="pos">POS-Anbindung</h2>
+    <p class="note">Die Academy holt Filialen und Mitarbeiter aus dem ForHuman POS. Der Schlüssel (fha_…) wird im POS unter Einstellungen › Academy-Schnittstelle erzeugt, hier nur verschlüsselt gespeichert und nie wieder angezeigt. Arbeitszeiten werden nicht übertragen.</p>
+    ${S.pos.invites ? `<section class="card pos-invites"><h3>Neue Zugänge – Einladungscodes (nur jetzt sichtbar)</h3><table class="tbl"><thead><tr><th>Benutzer</th><th>Code</th></tr></thead><tbody>${S.pos.invites.map((i) => `<tr><td>${esc(i.username)}</td><td class="invite-code">${esc(i.invite_code)}</td></tr>`).join('')}</tbody></table><form data-submit="pos-invites-hide"><button class="secondary">Ausblenden</button></form></section>` : ''}
+    ${posConns.map((c) => { const stores = S.pos.stores[c.company_id], pre = S.pos.preview[c.company_id];
+      return `<section class="card pos-card" data-company="${c.company_id}"><h3>${esc(c.company_name)} <span class="badge ${c.enabled ? 'ok' : 'warn'}">${c.enabled ? 'eingeschaltet' : 'ausgeschaltet'}</span></h3>
+      ${c.secret_ready ? '' : '<p class="bad-text">Auf dem Server fehlt POS_KEY_SECRET. Ohne das kann kein Schlüssel gespeichert werden.</p>'}
+      <p>Letzter erfolgreicher Abruf: ${esc(when(c.last_ok_at))} · Letzter Abgleich: ${esc(when(c.last_sync_at))} · Verknüpfte Mitarbeiter: ${c.linked_staff}${c.last_error ? `<br><span class="bad-text">Letzter Fehler: ${esc(c.last_error)}</span>` : ''}</p>
+      <form data-submit="pos-conn" data-id="${c.company_id}" class="form"><div class="grid2"><label>POS-Adresse (https://…)<input name="base_url" type="url" required value="${esc(c.base_url)}" placeholder="https://kasse.example"></label>
+        <label>Schlüssel ${c.key_set ? '(gespeichert – leer lassen, um ihn zu behalten)' : '(fha_…)'}<input name="key" type="password" autocomplete="off" ${c.key_set ? '' : 'required'}></label></div>
+        <label class="check"><input type="checkbox" name="enabled" ${c.enabled ? 'checked' : ''}> Anbindung einschalten</label><button class="primary">Speichern</button></form>
+      ${c.key_set ? `<form data-submit="pos-test" data-id="${c.company_id}" class="form"><button class="secondary">Verbindung testen und POS-Filialen laden</button></form>` : ''}
+      ${stores ? c.branches.map((b) => `<form data-submit="pos-store" data-id="${b.id}" class="form"><label>${esc(b.name)} ↔ POS-Filiale<select name="pos_store_id"><option value="">– keine –</option>${stores.map((s) => `<option value="${s.id}" ${s.id === b.pos_store_id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label><button class="secondary">Zuordnen</button></form>`).join('')
+        : `<p>Zugeordnete Filialen: ${c.branches.filter((b) => b.pos_store_id != null).map((b) => esc(b.name)).join(', ') || '–'}</p>`}
+      ${c.enabled ? `<form data-submit="pos-staff-preview" data-id="${c.company_id}" class="form"><button class="secondary">Mitarbeiter-Abgleich prüfen</button></form>` : ''}
+      ${pre ? `<form data-submit="pos-staff-sync" data-id="${c.company_id}" class="form pos-sync"><h3>Abgleich</h3><p>Wird aktualisiert: ${pre.update} · Wird wieder freigegeben: ${pre.reactivate} · Wird gesperrt (fehlt im POS oder ohne zugeordnete Filiale): ${pre.lock} von ${pre.linked_active} · Neue ohne zugeordnete Filiale: ${pre.no_branch}</p>
+        ${pre.protected ? `<p class="note">Nicht angefasst: ${pre.protected} Betreiber-/Admin-Konto(en).</p>` : ''}
+        ${pre.conflicts.length ? `<p class="bad-text">Übersprungen, weil das Konto Rollen in einer anderen Gesellschaft hat (Konto-Nr. ${pre.conflicts.map((n) => esc(n)).join(', ')}). Bitte dort klären.</p>` : ''}
+        ${pre.role_changes.length ? `<p><b>Rollen ändern sich:</b></p><ul class="plain">${pre.role_changes.map((r) => `<li>${esc(r.name)}: ${esc(roleName[r.from] || '–')} → ${esc(roleName[r.to])}</li>`).join('')}</ul>` : ''}
+        ${pre.fresh.length ? `<p>Neu im POS – bitte je Person wählen:</p>${pre.fresh.map((f) => `<label>${esc(f.name)} · ${esc(roleName[f.role])}<select name="p:${esc(f.staff_ref)}"><option value="skip">Jetzt nicht</option><option value="create">Neues Konto anlegen</option>${pre.unlinked.map((u) => `<option value="${u.id}">Vorhandenes Konto: ${esc(u.display_name)} (${esc(u.username)})</option>`).join('')}</select></label>`).join('')}` : '<p>Keine neuen Personen.</p>'}
+        ${pre.lock > 0 && (pre.lock === pre.linked_active || (pre.lock > 3 && pre.lock * 2 > pre.linked_active)) ? '<label class="check"><input type="checkbox" name="confirm_mass_lock" required> Ich habe im POS und bei der Filialzuordnung geprüft, dass diese Konten gesperrt werden sollen</label>' : ''}
+        <button class="primary">Jetzt abgleichen</button></form>
+        ${pre.pos_roles.length ? `<form data-submit="pos-roles" data-id="${c.company_id}" class="form"><h3>Rollen-Zuordnung POS → Academy</h3><p class="note">Ohne Zuordnung behalten vorhandene Konten ihre Rollen; neue Konten werden Mitarbeiter.</p>${pre.pos_roles.map((r) => `<label>POS-Rolle „${esc(r)}“<select name="r:${esc(r)}"><option value="">nicht zuordnen</option>${Object.entries(roleName).map(([k, v]) => `<option value="${k}" ${pre.role_map[r] === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>`).join('')}<button class="secondary">Zuordnung speichern</button></form>` : ''}` : ''}</section>`; }).join('')}`;
 }
 
 // --- Router ----------------------------------------------------------------------------
@@ -2522,7 +2547,7 @@ document.addEventListener('click', async (ev) => {
     if (A === 'sync-now') { await syncNow(true); return route(); }
     if (A === 'draft-discard') { if (!confirm(tr('draft_discard_q'))) return; await Drafts.deleteDraft(el.dataset.id); await refreshDrafts(); return route(); }
     if (A === 'driver-off') { await post(`/api/drivers/${el.dataset.id}/deactivate`, { branch: S.branch }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
-    if (A === 'logout') { await post('/api/logout'); S.me = null; location.hash = ''; return route(); }
+    if (A === 'logout') { await post('/api/logout'); S.me = null; S.pos = null; /* Einladungscodes und POS-Vorschau nicht im Speicher lassen */ location.hash = ''; return route(); }
     if (A === 'set-shift') { S.shift = el.dataset.shift; localStorage.setItem('fh_shift', S.shift); S.photo = null; return route(); }
     if (A === 'speak') return speak(el.dataset.text);
     if (A === 'back') return history.back();
@@ -2985,6 +3010,17 @@ document.addEventListener('submit', async (ev) => {
       case 'branch-company': await api('PUT', `/api/branches/${Number(fd.branch_id)}/company`, { company_id: Number(fd.company_id) }); await loadMe(); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'company-admin-add': await api('PUT', `/api/companies/${form.dataset.id}/admins/${Number(fd.user_id)}`); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'company-admin-remove': await api('DELETE', `/api/companies/${form.dataset.id}/admins/${form.dataset.user}`); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'pos-conn': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { base_url: fd.base_url, ...(fd.key ? { key: fd.key } : {}), enabled: !!fd.enabled }); delete S.pos.stores[form.dataset.id]; delete S.pos.preview[form.dataset.id]; S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'pos-test': { const r = await post(`/api/pos/connections/${form.dataset.id}/test`); S.pos.stores[form.dataset.id] = r.stores; S.flash = { type: 'ok', text: `Verbindung steht. POS-Filialen: ${r.stores.length}` }; break; }
+      case 'pos-store': await api('PUT', `/api/branches/${form.dataset.id}/pos-store`, { pos_store_id: fd.pos_store_id === '' ? null : Number(fd.pos_store_id) }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'pos-staff-preview': S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); break;
+      case 'pos-staff-sync': {
+        const picks = Object.entries(fd).filter(([k]) => k.startsWith('p:')).map(([k, v]) => [k.slice(2), v]);
+        const r = await post(`/api/pos/connections/${form.dataset.id}/staff/sync`, { create: picks.filter(([, v]) => v === 'create').map(([k]) => k), links: picks.filter(([, v]) => /^\d+$/.test(v)).map(([k, v]) => ({ staff_ref: k, user_id: Number(v) })), confirm_mass_lock: !!fd.confirm_mass_lock });
+        delete S.pos.preview[form.dataset.id]; if (r.invites.length) S.pos.invites = [...(S.pos.invites || []), ...r.invites]; // noch nicht notierte Codes bleiben stehen
+        S.flash = { type: 'ok', text: `Abgleich fertig: ${r.created} neu, ${r.linked} zugeordnet, ${r.updated} aktualisiert, ${r.locked} gesperrt, ${r.reactivated} wieder freigegeben` }; break; }
+      case 'pos-roles': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { role_map: Object.fromEntries(Object.entries(fd).filter(([k, v]) => k.startsWith('r:') && v).map(([k, v]) => [k.slice(2), v])) }); S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'pos-invites-hide': S.pos.invites = null; break;
     }
     if (location.hash === hashBefore) route(); // sonst rendert der hashchange-Handler
     if (S.flash) window.scrollTo(0, 0); // Meldung oben sichtbar machen

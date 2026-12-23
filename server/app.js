@@ -31,6 +31,7 @@ import { registerReports } from './reports.js';
 import { registerWaste } from './waste.js';
 import { registerMaintenance } from './maintenance.js';
 import { registerCompanies } from './companies.js';
+import { registerPosSync } from './pos-sync.js';
 import { registerPhotoControls, photoPolicy, photoConfig, approvedPhotos } from './photo-controls.js';
 import { registerQuality } from './quality.js';
 import { registerAcademyMedia, checklistFor, checkChecklist, resolveSop, unapprovedMedia } from './academy-media.js';
@@ -194,7 +195,7 @@ const SEC_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
-export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, photoVision = null, log = () => {} }) {
+export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, photoVision = null, pos = {}, log = () => {} }) {
   mkdirSync(uploadDir, { recursive: true });
   const routes = [];
   const route = (method, path, handler, opts = {}) => {
@@ -1245,6 +1246,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerAcademyMedia({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError, audit, branchIdsFor });
   registerMaintenance({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch, notify: ctlNotify });
   registerCompanies({ route, db, needUser, needAdmin, HttpError, bad, notFound, forbidden });
+  registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, pos });
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });
   registerReports({ route, db, needUser, needBranch, bad, notFound, forbidden, can, branchIdsFor, SEC_HEADERS });
   registerIncidents({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, notify: ctlNotify, mediaInBranch, j });

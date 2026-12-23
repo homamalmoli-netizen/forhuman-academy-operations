@@ -106,3 +106,10 @@ Datenbank-Migrationen laufen beim Start automatisch (Tabelle `schema_version`).
 - Fotos liegen privat in `UPLOAD_DIR`, nur angemeldete Personen derselben Filiale können sie öffnen.
 - Aufbewahrungsfrist (Standard 365 Tage, 30–3650 einstellbar unter Leitung → Benutzer & Filialen → Datenschutz): danach wird die Datei gelöscht, der Nachweis-Eintrag bleibt.
 - Vor Echtbetrieb: Datenschutzhinweis für Mitarbeiter, Verzeichnis der Verarbeitungstätigkeiten und ggf. Betriebsvereinbarung klären (Fotos von Arbeitsergebnissen, keine Zeiterfassung).
+
+## POS-Anbindung (optional)
+
+- `POS_KEY_SECRET` (mindestens 32 zufällige Zeichen) als Umgebungsvariable setzen, z. B. `openssl rand -base64 48`. Damit wird der POS-Schlüssel (`fha_…`) verschlüsselt gespeichert. Ohne die Variable lässt sich kein Schlüssel speichern; die Academy läuft dann ohne POS weiter.
+- Das Geheimnis getrennt von der Datenbank sichern. Geht es verloren, muss im POS ein neuer Schlüssel erzeugt und in der Academy neu eingetragen werden.
+- Einrichten: Leitung › Benutzer & Filialen › POS-Anbindung (nur Betreiber). Nur `https`-Adressen. In der Demo (`DEMO_MODE=1`) ist die Anbindung abgeschaltet.
+- Der Mitarbeiter-Abgleich läuft bisher nur auf Knopfdruck.

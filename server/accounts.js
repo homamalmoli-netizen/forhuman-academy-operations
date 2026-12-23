@@ -129,8 +129,10 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     const id = Number(ctx.params.id);
     if (!manageable(u, id) || id === u.id) throw new HttpError(403, 'forbidden', 'Keine Berechtigung');
     const active = ctx.body.active ? 1 : 0;
+    // Vom POS gesperrt (fehlt dort): nur der Betreiber darf wieder freigeben. Manuelle Sperre hat Vorrang vor dem Abgleich.
+    if (active && !u.is_admin && db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_deactivated_at IS NOT NULL').get(id)) throw new HttpError(403, 'pos_locked', 'Dieses Konto wurde durch den POS-Abgleich gesperrt. Freigabe nur durch die Zentrale.');
     tx(db, () => {
-      db.prepare('UPDATE users SET active = ? WHERE id = ?').run(active, id);
+      db.prepare('UPDATE users SET active = ?, pos_deactivated_at = NULL WHERE id = ?').run(active, id);
       if (!active) {
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
         db.prepare('UPDATE invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(new Date().toISOString(), id);

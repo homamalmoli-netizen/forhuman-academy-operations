@@ -1423,6 +1423,24 @@ const MIGRATIONS = [
     EXISTS (SELECT 1 FROM memberships m JOIN memberships o ON o.user_id = m.user_id AND o.branch_id <> m.branch_id JOIN branches ob ON ob.id = o.branch_id WHERE m.branch_id = OLD.id AND ob.company_id <> NEW.company_id)
     OR EXISTS (SELECT 1 FROM memberships m JOIN company_admins a ON a.user_id = m.user_id WHERE m.branch_id = OLD.id AND a.company_id <> NEW.company_id))
   BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;`,
+  // POS-Anbindung Schritt 1–3 (Hauptauftrag #20 Abschnitt 1): Verbindung je Gesellschaft, Filial- und Mitarbeiter-Zuordnung.
+  // Bewusst KEINE Arbeitszeit-, Lohn- oder Kontaktfelder – das POS liefert sie nicht und die Academy speichert sie nicht.
+  `CREATE TABLE pos_connections (
+    company_id INTEGER PRIMARY KEY REFERENCES companies(id),
+    base_url TEXT NOT NULL,
+    key_enc TEXT,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    role_map TEXT NOT NULL DEFAULT '{}',
+    last_ok_at TEXT, last_error TEXT, last_sync_at TEXT,
+    updated_by INTEGER REFERENCES users(id),
+    updated_at TEXT NOT NULL
+  );
+  ALTER TABLE branches ADD COLUMN pos_store_id INTEGER;
+  CREATE UNIQUE INDEX branches_pos_store ON branches(company_id, pos_store_id) WHERE pos_store_id IS NOT NULL;
+  ALTER TABLE users ADD COLUMN pos_company_id INTEGER REFERENCES companies(id);
+  ALTER TABLE users ADD COLUMN pos_staff_ref TEXT;
+  ALTER TABLE users ADD COLUMN pos_deactivated_at TEXT;
+  CREATE UNIQUE INDEX users_pos_ref ON users(pos_company_id, pos_staff_ref) WHERE pos_staff_ref IS NOT NULL;`,
 ];
 
 export function openDb(file = ':memory:') {
