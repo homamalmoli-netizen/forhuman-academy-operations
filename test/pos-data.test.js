@@ -211,7 +211,7 @@ test('Schulungsstand: nur im POS aktive, verknüpfte Personen; genau die Vertrag
     const body = t.pos.state.calls.at(-1).body;
     assert.ok(fits(body, FX.trainingRequest), 'Feldnamen und Typen wie im Vertrag');
     assert.deepEqual(body.records.map((x) => x.staffRef).sort(), [A, B], 'nicht verknüpfte und im POS inaktive Personen fehlen');
-    assert.ok(body.records.every((x) => x.date <= new Date().toISOString().slice(0, 10) && x.areas.length <= 20 && x.areas.every((a) => a.length <= 40)));
+    assert.ok(body.records.every((x) => x.date <= new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date()) && x.areas.length <= 20 && x.areas.every((a) => a.length <= 40)));
     assert.ok(!/score|total|percent|note|name|mail/i.test(JSON.stringify(body)), 'keine Punktzahlen, Namen oder Freitexte');
     assert.equal((await t.manager.post('/api/pos/connections/1/training/push')).status, 403, 'nur Betreiber');
     // Eine Kennung gilt im POS nicht mehr (404 für den ganzen Stapel): halbieren, die andere Person kommt trotzdem an
@@ -276,3 +276,40 @@ test('Gesellschaftswechsel, abgeschaltete Anbindung, gesperrte Person: Lesekopie
     assert.equal(n('pos_stock', 'branch_id = ?', LEUNA), 0);
   } finally { await t.close(); }
 });
+
+test('Gesellschaftswechsel über die echte Route PUT /api/branches/:id/company: Kopien weg, neue Gesellschaft sieht nichts von der alten', async () => {
+  const t = await setup();
+  try {
+    const db = t.srv.db, n = (table, where = '1=1', ...a) => db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get(...a).n;
+    await t.admin.post('/api/pos/connections/1/shifts/sync'); await t.admin.post('/api/pos/connections/1/stock/sync');
+    const made = await t.lead.post('/api/pos/counts', { branch_id: HALLE, lines: [{ pos_item_id: 501, quantity: 5 }] });
+    assert.equal(made.data.status, 'sent');
+    assert.deepEqual([n('pos_shifts', 'branch_id = ?', HALLE), n('pos_stock', 'branch_id = ?', HALLE)], [1, 2]);
+    const other = Number(db.prepare("INSERT INTO companies (name) VALUES ('Zweite Demo UG (fiktiv)')").run().lastInsertRowid);
+    // Die Route verweigert den Wechsel, solange ein Konto danach Rollen in zwei Gesellschaften hätte – dann bleibt alles, wie es ist
+    const blocked = await t.admin.req('PUT', `/api/branches/${HALLE}/company`, { company_id: other });
+    if (blocked.status === 409) assert.deepEqual([n('pos_shifts', 'branch_id = ?', HALLE), n('pos_stock', 'branch_id = ?', HALLE)], [1, 2]);
+    // Konten mit Rollen auch in anderen Filialen aus Halle herausnehmen (wie es die Meldung der Route verlangt), dann wechseln
+    db.prepare('DELETE FROM memberships WHERE branch_id = ? AND user_id IN (SELECT user_id FROM memberships WHERE branch_id <> ?)').run(HALLE, HALLE);
+    db.prepare('DELETE FROM company_admins WHERE user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?)').run(HALLE);
+    assert.equal(n('pos_shifts', 'branch_id = ?', HALLE) + n('pos_stock', 'branch_id = ?', HALLE) > 0, true, 'vor dem Wechsel liegen Kopien');
+    const moved = await t.admin.req('PUT', `/api/branches/${HALLE}/company`, { company_id: other });
+    assert.equal(moved.status, 200, JSON.stringify(moved.data));
+    assert.deepEqual([db.prepare('SELECT company_id, pos_store_id FROM branches WHERE id = ?').get(HALLE).company_id, db.prepare('SELECT pos_store_id FROM branches WHERE id = ?').get(HALLE).pos_store_id], [other, null]);
+    assert.deepEqual([n('pos_shifts', 'branch_id = ?', HALLE), n('pos_stock', 'branch_id = ?', HALLE)], [0, 0], 'Kopien der alten Gesellschaft sind weg');
+    // Betreiber und Leitung der Filiale (jetzt neue Gesellschaft) bekommen nichts von der alten
+    for (const c of [t.admin, t.lead]) {
+      const sh = await c.get(`/api/pos/shifts?branch=${HALLE}&date=${FX.shifts.shifts[0].startsAt.slice(0, 10)}`), st = await c.get(`/api/pos/stock?branch=${HALLE}`), co = await c.get(`/api/pos/counts?branch=${HALLE}`);
+      if (sh.status === 200) assert.deepEqual(sh.data.shifts, []);
+      if (st.status === 200) assert.deepEqual(st.data.items, []);
+      if (co.status === 200) assert.deepEqual(co.data, []);
+      assert.ok([200, 403].includes(sh.status) && [200, 403].includes(st.status) && [200, 403].includes(co.status));
+    }
+    assert.deepEqual((await t.admin.get(`/api/pos/counts?branch=${HALLE}`)).data, []);
+    assert.equal((await t.lead.post(`/api/pos/counts/${made.data.id}/retry`)).status >= 400, true);
+    assert.equal((await t.lead.post('/api/pos/counts', { branch_id: HALLE, lines: [{ pos_item_id: 501, quantity: 5 }] })).status, 409, 'ohne POS-Zuordnung der neuen Gesellschaft geht nichts ans POS der alten');
+    // Leuna (alte Gesellschaft) ist unberührt
+    assert.equal(db.prepare('SELECT company_id FROM branches WHERE id = ?').get(LEUNA).company_id, 1);
+  } finally { await t.close(); }
+});
+
