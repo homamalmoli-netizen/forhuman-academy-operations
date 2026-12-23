@@ -1340,6 +1340,47 @@ const MIGRATIONS = [
     cancelled_by INTEGER REFERENCES users(id)
   );
   CREATE UNIQUE INDEX idx_metro_active ON metro_assignments(branch_id,user_id) WHERE cancelled_at IS NULL;`,
+  // 33: Strict photo evidence, separate review and rework rounds.
+  `CREATE TABLE photo_control_runs (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    occurrence_id INTEGER REFERENCES task_occurrences(id),
+    pest_point_id INTEGER REFERENCES pest_points(id),
+    work_date TEXT NOT NULL,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    round INTEGER NOT NULL DEFAULT 1,
+    slots TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','pending','rework','approved')),
+    finding TEXT,
+    submitted_at TEXT,
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT,
+    review_note TEXT,
+    CHECK((occurrence_id IS NULL) != (pest_point_id IS NULL))
+  );
+  CREATE UNIQUE INDEX photo_run_task ON photo_control_runs(occurrence_id) WHERE occurrence_id IS NOT NULL;
+  CREATE UNIQUE INDEX photo_run_pest ON photo_control_runs(pest_point_id,work_date) WHERE pest_point_id IS NOT NULL;
+  CREATE TABLE photo_control_evidence (
+    run_id INTEGER NOT NULL REFERENCES photo_control_runs(id),
+    round INTEGER NOT NULL,
+    slot INTEGER NOT NULL,
+    media_id INTEGER NOT NULL UNIQUE REFERENCES media(id),
+    digest TEXT NOT NULL,
+    quality TEXT NOT NULL,
+    ai_result TEXT,
+    ai_checked_at TEXT,
+    PRIMARY KEY(run_id,round,slot)
+  );
+  CREATE INDEX photo_control_digest ON photo_control_evidence(digest);
+  CREATE TABLE photo_control_reviews (
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES photo_control_runs(id),
+    round INTEGER NOT NULL,
+    reviewer_id INTEGER NOT NULL REFERENCES users(id),
+    decision TEXT NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );`,
 ];
 
 export function openDb(file = ':memory:') {

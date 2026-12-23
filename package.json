@@ -4,12 +4,14 @@
   "private": true,
   "type": "module",
   "description": "ForHuman Academy & Operations – eigenständige Schulungs- und Betriebs-App (ohne Kassenanbindung)",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "start": "node --no-warnings server/index.js",
     "demo": "DEMO_MODE=1 node --no-warnings server/index.js",
     "test": "node --no-warnings --test test/*.test.js",
-    "e2e": "node --no-warnings e2e/run.mjs && node --no-warnings e2e/registration.mjs && node --no-warnings e2e/metro.mjs && node --no-warnings e2e/haccp.mjs",
+    "e2e": "node --no-warnings e2e/run.mjs && node --no-warnings e2e/registration.mjs && node --no-warnings e2e/metro.mjs && node --no-warnings e2e/haccp.mjs && node --no-warnings e2e/photo-controls.mjs",
     "e2e:registration": "node --no-warnings e2e/registration.mjs",
     "create-admin": "node --no-warnings scripts/create-admin.js"
   }

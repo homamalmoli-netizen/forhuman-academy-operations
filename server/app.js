@@ -30,6 +30,7 @@ import { registerDrivers } from './drivers.js';
 import { registerReports } from './reports.js';
 import { registerWaste } from './waste.js';
 import { registerMaintenance } from './maintenance.js';
+import { registerPhotoControls, photoPolicy, photoConfig, approvedPhotos } from './photo-controls.js';
 import { registerQuality } from './quality.js';
 import { registerAcademyMedia, checklistFor, checkChecklist, resolveSop, unapprovedMedia } from './academy-media.js';
 import { registerIncidents, event as problemEvent, checkRetraining, CATEGORIES as PROBLEM_CATEGORIES, PRIORITIES, TEMPLATE_CAT_TO_INCIDENT } from './incidents.js';
@@ -135,6 +136,7 @@ function taskView(db, row, lang, user) {
     completed_by: row.completed_by_name ?? null, completed_at: row.completed_at, measured_value: row.measured_value, note: row.note,
     photos: row.photos ? String(row.photos).split(',').map(Number) : [],
     photo_pair: !!row.photo_pair,
+    photo_control: photoPolicy(db, row),
     materials: row.template_id ? materialsFor(db, row.template_id, lang) : [],
     checklist: ['open', 'rework'].includes(row.status) ? checklistFor(db, row, lang) : null, checklist_done: row.checklist ? j(row.checklist) : null,
     ...(row.category === 'cleaning' || row.zone || row.cleaning_product_id ? cleaningInfo(db, row.branch_id, row.zone, row.cleaning_product_id) : {}),
@@ -191,7 +193,7 @@ const SEC_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
-export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, log = () => {} }) {
+export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, photoVision = null, log = () => {} }) {
   mkdirSync(uploadDir, { recursive: true });
   const routes = [];
   const route = (method, path, handler, opts = {}) => {
@@ -220,7 +222,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   const mediaInBranch = (mediaId, branchId) => {
     if (mediaId == null) return null;
     const m = db.prepare('SELECT * FROM media WHERE id = ?').get(Number(mediaId));
-    if (!m || m.branch_id !== branchId || m.purged_at) throw bad('media', 'Foto ungültig');
+    if (!m || m.branch_id !== branchId || m.purged_at || m.purpose === 'photo_control') throw bad('media', 'Foto ungültig');
     return m.id;
   };
 
@@ -302,7 +304,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     // Anleitungsfotos (SOP) sind filialübergreifend sichtbar – nur Arbeitsschritte, keine Personen
     if (m.purpose !== 'sop') needBranch(ctx, m.branch_id);
     // Persönliche Nachweise: nur die Person selbst und die Leitung der Filiale
-    if (m.purpose === 'certificate' && m.uploaded_by !== ctx.user.id && !can(ctx.user, m.branch_id, 'manager', 'admin')) throw forbidden();
+    if (['certificate','photo_control'].includes(m.purpose) && m.uploaded_by !== ctx.user.id && !can(ctx.user, m.branch_id, 'manager', 'admin')) throw forbidden();
     const file = join(uploadDir, m.storage_key);
     if (!existsSync(file)) throw notFound();
     const data = readFileSync(file);
@@ -312,11 +314,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       let start = range[1] ? Number(range[1]) : Math.max(0, data.length - Number(range[2]));
       let end = range[1] && range[2] ? Math.min(Number(range[2]), data.length - 1) : data.length - 1;
       if (start >= data.length || start > end) { ctx.res.writeHead(416, { ...SEC_HEADERS, 'Content-Range': `bytes */${data.length}` }); ctx.res.end(); return undefined; }
-      ctx.res.writeHead(206, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${data.length}`, 'Content-Length': end - start + 1, 'Cache-Control': 'private, max-age=3600' });
+      ctx.res.writeHead(206, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${data.length}`, 'Content-Length': end - start + 1, 'Cache-Control': m.purpose === 'photo_control' ? 'no-store' : 'private, max-age=3600' });
       ctx.res.end(data.subarray(start, end + 1));
       return undefined;
     }
-    ctx.res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Length': data.length, 'Cache-Control': 'private, max-age=3600', 'Content-Disposition': 'inline' });
+    ctx.res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Length': data.length, 'Cache-Control': m.purpose === 'photo_control' ? 'no-store' : 'private, max-age=3600', 'Content-Disposition': 'inline' });
     ctx.res.end(data);
     return undefined;
   });
@@ -390,7 +392,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     }
     const isDone = (t) => ['done', 'approved'].includes(t.status);
     const actionable = tasks.filter((t) => ['open', 'rework'].includes(t.status));
-    const next = actionable.find((t) => t.qualified) || null;
+    const next = actionable.find((t) => t.qualified && t.photo_control?.status !== 'pending') || null;
     const groupMap = new Map();
     for (const t of tasks) {
       const key = t.station_id || 0;
@@ -406,6 +408,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       open_trainings: openTrainings(db, branchId).filter((o) => o.user_id === u.id).map((o) => ({ course_id: o.course_id, title: o.title, expired: o.expired })),
       blocked: actionable.filter((t) => !t.qualified).map((t) => ({ id: t.id, title: t.title, icon: t.icon, station: t.station,
         reason: !t.course_ok ? 'course' : 'station', required_course_id: t.required_course_id })),
+      photo_pending: actionable.filter(t=>t.photo_control?.status==='pending').length,
       next,
     };
   });
@@ -473,11 +476,14 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       const lastPest = db.prepare('SELECT created_at FROM pest_checks WHERE branch_id = ? ORDER BY id DESC LIMIT 1').get(branchId);
       if (!lastPest || berlinDate(new Date(lastPest.created_at)) !== berlinDate()) throw new HttpError(409, 'pest_missing', 'Erst die Schädlingskontrolle ausfüllen');
     }
-    const photo = mediaInBranch(ctx.body.media_id, branchId);
-    if (row.requires_photo && !photo) throw bad('photo_required', 'Foto ist Pflicht');
-    const before = row.photo_pair ? mediaInBranch(ctx.body.before_media_id, branchId) : null;
-    if (row.photo_pair && (!before || !photo)) throw bad('photo_pair_required', 'Vorher- und Nachher-Foto sind Pflicht');
-    if (row.photo_pair && before === photo) throw bad('photo_pair_required', 'Vorher und Nachher müssen zwei verschiedene Fotos sein');
+    const policy = photoPolicy(db,row);
+    const run = policy?.id ? db.prepare('SELECT * FROM photo_control_runs WHERE id=?').get(policy.id) : null;
+    const strict = policy ? approvedPhotos(db,run,uploadDir) : null;
+    if(policy && (!strict || run.owner_id!==u.id)) throw new HttpError(409,'photo_control_required','Alle Pflichtfotos und persönliche Freigabe erforderlich');
+    const photo = policy ? strict.at(-1).media_id : mediaInBranch(ctx.body.media_id, branchId);
+    if(row.requires_photo && !photo) throw bad('photo_required','Foto ist Pflicht');
+    const before = !policy && row.photo_pair ? mediaInBranch(ctx.body.before_media_id,branchId) : null;
+    if(!policy && row.photo_pair && (!before || !photo || before===photo)) throw bad('photo_pair_required','Vorher- und Nachher-Foto sind Pflicht und müssen verschieden sein');
     let value = null;
     if (row.measure_unit) {
       value = Number(ctx.body.value);
@@ -489,8 +495,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     return tx(db, () => {
       db.prepare("UPDATE task_occurrences SET status = 'done', completed_by = ?, completed_at = ?, measured_value = ?, note = ?, checklist = ? WHERE id = ?")
         .run(u.id, new Date().toISOString(), value, note, checklist ? JSON.stringify(checklist) : null, row.id);
-      if (before) db.prepare("INSERT INTO task_evidence (occurrence_id, media_id, created_by, kind) VALUES (?,?,?,'before')").run(row.id, before, u.id);
-      if (photo) db.prepare('INSERT INTO task_evidence (occurrence_id, media_id, created_by, kind) VALUES (?,?,?,?)').run(row.id, photo, u.id, row.photo_pair ? 'after' : null);
+      if(strict) for(const e of strict) db.prepare('INSERT INTO task_evidence(occurrence_id,media_id,created_by,kind) VALUES(?,?,?,?)').run(row.id,e.media_id,u.id,policy.slots[e.slot].phase);
+      else {
+        if (before) db.prepare("INSERT INTO task_evidence (occurrence_id, media_id, created_by, kind) VALUES (?,?,?,'before')").run(row.id, before, u.id);
+        if (photo) db.prepare('INSERT INTO task_evidence (occurrence_id, media_id, created_by, kind) VALUES (?,?,?,?)').run(row.id, photo, u.id, row.photo_pair ? 'after' : null);
+      }
       let deviation = null;
       const out = value != null && ((row.limit_min != null && value < row.limit_min) || (row.limit_max != null && value > row.limit_max));
       if (out) {
@@ -585,7 +594,10 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       if (!cat && occ) { cat = TEMPLATE_CAT_TO_INCIDENT[occ.category] || 'other'; db.prepare('UPDATE problems SET category = ? WHERE id = ?').run(cat, p.id); }
       problemEvent(db, p.id, u.id, 'rework', String(ctx.body.note || '').slice(0, 300) || null, occ?.completed_by || null);
       if (occ?.completed_by) checkRetraining(db, branchId, occ.completed_by, cat || 'other', ctlNotify);
-      if (p.occurrence_id) db.prepare("UPDATE task_occurrences SET status = 'rework', completed_by = NULL, completed_at = NULL WHERE id = ?").run(p.occurrence_id);
+      if(p.occurrence_id){
+        db.prepare("UPDATE task_occurrences SET status='rework',completed_by=NULL,completed_at=NULL WHERE id=?").run(p.occurrence_id);
+        db.prepare("UPDATE photo_control_runs SET status='rework',round=round+1,review_note=? WHERE occurrence_id=?").run(String(ctx.body.note||'').slice(0,300),p.occurrence_id);
+      }
       audit(db, { actor: u.id, branch: branchId, action: 'rework', entity: 'problem', id: p.id, payload: { note: ctx.body.note } });
       return { ok: true };
     });
@@ -601,8 +613,13 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       db.prepare("UPDATE problems SET status = 'resolved', manager_note = ?, resolved_by = ?, resolved_at = ? WHERE id = ?").run(note.slice(0, 500), u.id, new Date().toISOString(), p.id);
       problemEvent(db, p.id, u.id, 'resolved', note.slice(0, 300));
       if (p.occurrence_id) {
-        const o = db.prepare('SELECT status FROM task_occurrences WHERE id = ?').get(p.occurrence_id);
-        if (o.status === 'problem') db.prepare("UPDATE task_occurrences SET status = 'approved' WHERE id = ?").run(p.occurrence_id);
+        const o = db.prepare(`${OCC_SELECT} WHERE o.id=?`).get(p.occurrence_id);
+        if(o.status==='problem'){
+          if(photoPolicy(db,o)){
+            db.prepare("UPDATE task_occurrences SET status='rework',completed_by=NULL,completed_at=NULL WHERE id=?").run(o.id);
+            db.prepare("UPDATE photo_control_runs SET status='rework',round=round+1,review_note='Störung bearbeitet – neue Fotokontrolle' WHERE occurrence_id=?").run(o.id);
+          }else db.prepare("UPDATE task_occurrences SET status='approved' WHERE id=?").run(o.id);
+        }
       }
       audit(db, { actor: u.id, branch: branchId, action: 'resolve', entity: 'problem', id: p.id, payload: { note } });
       return { ok: true };
@@ -630,6 +647,8 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (!SHIFTS.includes(shift) || !/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw bad('shift');
     if (db.prepare('SELECT 1 FROM shift_approvals WHERE branch_id = ? AND work_date = ? AND shift = ?').get(branchId, date, shift)) throw new HttpError(409, 'already_approved', 'Schicht ist bereits freigegeben');
     const open = db.prepare("SELECT COUNT(*) n FROM task_occurrences WHERE branch_id = ? AND work_date = ? AND shift = ? AND status IN ('open','rework','problem')").get(branchId, date, shift).n;
+    const strictOpen=db.prepare(`${OCC_SELECT} WHERE o.branch_id=? AND o.work_date=? AND o.shift=? AND o.status IN ('open','rework','problem')`).all(branchId,date,shift).some(r=>photoPolicy(db,r));
+    if(strictOpen)throw new HttpError(409,'photo_control_required','Offene Pflichtfotokontrollen verhindern die Schichtfreigabe');
     const note = String(ctx.body.note || '').trim();
     if (open && note.length < 2) throw bad('open_tasks', `Noch ${open} offene Aufgaben. Bitte Begründung angeben.`);
     return tx(db, () => {
@@ -1201,7 +1220,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
 
   registerStations({ route, db, needUser, needBranch, lang, HttpError, bad, forbidden, notFound, j, pickLang });
   registerInventory({ route, db, needUser, needBranch, HttpError, bad });
-  registerDaily({ route, db, needUser, needBranch, HttpError, bad, can, notify });
+  registerDaily({ route, db, needUser, needBranch, HttpError, bad, can, notify, uploadDir });
   registerMarinades({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound, notify });
   registerOil({ route, db, needUser, needBranch, HttpError, bad, notFound, notify });
   registerAssign({ route, db, needUser, needBranch, HttpError, bad, notFound, notify });
@@ -1215,7 +1234,8 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerGuides({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound });
   registerMaterials({ route, db, needUser, needAdmin, bad, notFound });
   registerCleaningCalendar({ route, db, needUser, needBranch, bad });
-  registerQuality({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, mediaInBranch, notify: ctlNotify, needAdmin });
+  registerPhotoControls({route,db,needUser,needBranch,needAdmin,bad,notFound,forbidden,HttpError,can,readBody,uploadDir,notify:(...args)=>ctlNotify(db,...args),berlinDate,qualification,photoVision});
+  registerQuality({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, mediaInBranch, notify: ctlNotify, needAdmin, uploadDir });
   registerAcademyMedia({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError, audit, branchIdsFor });
   registerMaintenance({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch, notify: ctlNotify });
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });
@@ -1309,6 +1329,7 @@ export function purgeExpiredMedia(db, uploadDir, now = new Date()) {
   for (const r of rows) {
     try { unlinkSync(join(uploadDir, r.storage_key)); } catch { /* bereits entfernt */ }
     db.prepare('UPDATE media SET purged_at = ? WHERE id = ?').run(now.toISOString(), r.id);
+    db.prepare("UPDATE photo_control_evidence SET digest='' WHERE media_id=?").run(r.id);
   }
   if (rows.length) audit(db, { action: 'purge_media', entity: 'media', payload: { count: rows.length, days } });
   return rows.length;

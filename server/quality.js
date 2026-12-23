@@ -1,3 +1,4 @@
+import {photoConfig,approvedPhotos} from './photo-controls.js';
 // Interne Filialinspektion, Schädlings-Kontrollstellen, Warensperre (HACCP), Produktqualität, Leitungskontrolle (Issue #20).
 // Wiederverwendung: Mängel aus Inspektion, Schädlingsbefall und Qualitätsabweichungen werden zu Störungen (problems)
 // mit Frist, Verantwortlichem und Nachkontrolle; entsorgte gesperrte Ware wird automatisch als Warenverlust erfasst.
@@ -49,7 +50,7 @@ export function scoreInspection(answers, w) {
   return { score, area_scores, critical_fails: answers.filter((a) => a.result === 'fail' && a.critical).length };
 }
 
-export function registerQuality({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, mediaInBranch, notify, needAdmin }) {
+export function registerQuality({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, mediaInBranch, notify, needAdmin, uploadDir }) {
   const str = (v, n) => (v == null ? null : String(v).trim().slice(0, n) || null);
   const mkProblem = (branchId, u, desc, cat, prio, media, extra = {}) => {
     const id = Number(db.prepare('INSERT INTO problems (branch_id, description, media_id, reported_by, category, priority, source, inspection_id, assigned_to, due_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
@@ -186,9 +187,15 @@ export function registerQuality({ route, db, needUser, needBranch, HttpError, ba
     const p = db.prepare('SELECT * FROM pest_points WHERE id = ? AND active = 1').get(Number(ctx.params.id)); if (!p) throw notFound();
     const branchId = needBranch(ctx, p.branch_id);
     const res = ctx.body.result; if (!['ok', 'activity', 'damaged', 'missing'].includes(res)) throw bad('result');
-    const media = ctx.body.media_id != null ? mediaInBranch(ctx.body.media_id, branchId) : null;
+    const cfg=photoConfig(db,branchId);
+    const run=cfg.enabled?db.prepare('SELECT * FROM photo_control_runs WHERE pest_point_id=? AND work_date=?').get(p.id,berlinDate()):null;
+    const strict=run?.owner_id===u.id?approvedPhotos(db,run,uploadDir):null;
+    // Never block a hazard report; a normal check requires the approved photo evidence.
+    if(cfg.enabled&&res==='ok'&&!strict)throw new HttpError(409,'photo_control_required','Kontrollstation vollständig fotografieren und freigeben lassen');
+    const media = strict?.at(-1).media_id ?? (ctx.body.media_id != null ? mediaInBranch(ctx.body.media_id, branchId) : null);
     if (res !== 'ok' && !media) throw bad('photo', 'Foto ist Pflicht, wenn etwas nicht in Ordnung ist');
     return tx(db, () => {
+      if(res==='ok'&&strict&&db.prepare("SELECT 1 FROM pest_point_checks WHERE point_id=? AND media_id=? AND result='ok'").get(p.id,media))throw new HttpError(409,'photo_used','Kontrolle bereits gespeichert');
       let pid = null;
       if (res !== 'ok') pid = mkProblem(branchId, u, `Kontrollstelle ${p.code} (${p.location}): ${{ activity: 'Befall/Spuren', damaged: 'beschädigt', missing: 'fehlt' }[res]}${ctx.body.note ? ' – ' + String(ctx.body.note).slice(0, 200) : ''}`, 'pest', res === 'activity' ? 'critical' : 'high', media);
       const id = Number(db.prepare('INSERT INTO pest_point_checks (point_id, branch_id, result, media_id, note, problem_id, created_by) VALUES (?,?,?,?,?,?,?)').run(p.id, branchId, res, media, str(ctx.body.note, 300), pid, u.id).lastInsertRowid);
