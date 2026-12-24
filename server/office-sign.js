@@ -70,9 +70,10 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
     });
     // Eigene Nummer: bei einer Wiederholung (z. B. Netzabbruch) mit derselben Nummer verschickt das Office nicht doppelt
     const ref = /^[A-Za-z0-9._-]{6,80}$/.test(String(b.ref || '')) ? String(b.ref) : `ACA-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
+    // Protokoll VOR dem Aufruf (ohne Personendaten der Unterzeichner: Vorlage, Nummer, Anzahl): schlägt es fehl, geht nichts hinaus.
+    // Lehnt das Office danach ab, bleibt der Eintrag als Versuch stehen; die Nummer verbindet ihn mit dem Vorgang im Office.
+    audit(db, { actor: u.id, action: 'office_sign_send', entity: 'office_sign', payload: { ref, template: templateId, signers: signers.length } });
     const out = await call('POST', '/envelopes', { externalRef: ref, templateId, values, signers, signOrder: b.signOrder === 'gleichzeitig' ? 'gleichzeitig' : 'nacheinander' });
-    // Protokoll ohne Personendaten der Unterzeichner: Vorlage, Nummer, Anzahl
-    audit(db, { actor: u.id, action: 'office_sign_send', entity: 'office_sign', payload: { ref, template: templateId, signers: signers.length, office_id: out.id } });
     // Einladung konnte nicht zugestellt werden (Postfach des Office): nicht als „gesendet“ melden
     return { envelope: short(out), mailFailed: Array.isArray(out.mailFailed) ? out.mailFailed.map((n) => String(n).slice(0, 200)).slice(0, 10) : [] };
   });
@@ -80,8 +81,8 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
     const u = needAdmin(ctx);
     const id = String(ctx.body.id || '');
     if (!UUID.test(id)) throw bad('id');
+    audit(db, { actor: u.id, action: 'office_sign_withdraw', entity: 'office_sign', payload: { office_id: id } }); // vor dem Aufruf: kein Zurückziehen ohne Eintrag
     const out = await call('POST', `/envelopes/${id}/withdraw`, {});
-    audit(db, { actor: u.id, action: 'office_sign_withdraw', entity: 'office_sign', payload: { office_id: id } });
     return { envelope: short(out) };
   });
   // Unterschriebenes PDF: wird nur durchgereicht, nicht in der Akademie gespeichert (das Archiv ist das Office)
