@@ -1387,7 +1387,7 @@ function manageNav(active) {
   const items = [['ops', 'dash', 'Betreiber-Übersicht'], ['dayreport', 'report', 'Tagesbericht'], ['dashboard', 'dash', 'Übersicht'], ['positions', 'store', 'Positionsplan'], ['observe', 'eye', 'Stationscheck'], ['stations', 'star', 'Stationen & Stufen'],
     ['staff', 'lock', 'Mitarbeiter & Zugänge'], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Störungen'], ['haccp', 'thermo', 'HACCP & Sperren'], ['inspect', 'shield', 'Inspektion'], ['pestctl', 'bug', 'Schädlingskontrolle'], ['devices', 'settings', 'Wartung & Geräte'], ['waste', 'trash', 'Warenverlust'], ['prices', 'box', 'Einkaufspreise'], ['retrain', 'school', 'Nachschulung'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
     ['readiness', 'shield', 'Einarbeitung & Hygiene'], ['chem', 'spray', 'Reinigungsmittel'], ['controls', 'box', 'Kontrolllisten'], ['reorder', 'box', 'Nachbestellliste'], ['lager', 'report', 'Lagerbestand & Reichweite'], ['academy', 'school', 'Schulungsbereiche'], ['drivers', 'car', 'Fahrer & Fahrzeuge'], ['training', 'school', 'Schulung & Freigaben'], ['stock', 'box', 'Bestand & Codes'], ['oil', 'oil', 'Öl-Grenzwerte'], ['audit', 'history', 'Protokoll']];
-  if (S.me.is_admin) items.push(['standards', 'star', 'Sollvorgaben Produkte'], ['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['media', 'camera', 'Medien (Fotos & Videos)'], ['materials', 'clean', 'Material'], ['missing', 'warn', 'Fehlende Unterlagen'], ['users', 'user', 'Benutzer & Filialen']);
+  if (S.me.is_admin) items.push(['standards', 'star', 'Sollvorgaben Produkte'], ['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['media', 'camera', 'Medien (Fotos & Videos)'], ['materials', 'clean', 'Material'], ['missing', 'warn', 'Fehlende Unterlagen'], ['users', 'user', 'Benutzer & Filialen'], ['sign', 'edit', 'Digitale Unterschrift']);
   const allowed = { dashboard: true, staffing: isShiftLead(), week: isShiftLead(), daily: isShiftLead(), onboarding: isTrainer(), positions: isShiftLead(), observe: isTrainer(), stations: isShiftLead() || isTrainer(), training: isTrainer() || isManager() };
   const visible = items.filter(([k]) => isManager() || allowed[k]);
   const GROUPS = [
@@ -1396,7 +1396,7 @@ function manageNav(active) {
     ['Aufgaben & Inhalte', 'list', ['templates', 'sops', 'media', 'materials', 'standards', 'recipes', 'products', 'missing']],
     ['Ware & Bestellung', 'box', ['daily', 'controls', 'reorder', 'lager', 'stock', 'prices', 'waste']],
     ['Hygiene & Geräte', 'shield', ['haccp', 'pestctl', 'inspect', 'chem', 'devices', 'oil']],
-    ['Einstellungen', 'settings', ['users']],
+    ['Einstellungen', 'settings', ['users', 'sign']],
   ];
   const byKey = Object.fromEntries(visible.map((x) => [x[0], x]));
   const used = new Set(GROUPS.flatMap((g) => g[2]));
@@ -1412,7 +1412,7 @@ function manageNav(active) {
 async function viewManage(sub = 'dashboard', arg) {
   const __seq = renderSeq;
   try {
-    const fn = { haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, lager: mLager, order: mOrder, tpl: mTpl, materials: mMaterials, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers }[sub] || mDashboard;
+    const fn = { haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, lager: mLager, order: mOrder, tpl: mTpl, materials: mMaterials, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers, sign: mSign }[sub] || mDashboard;
     const html = await fn(arg);
     render(__seq, `${manageNav(sub)}<div class="manage">${html}</div>`);
   } catch (e) { render(__seq, `${manageNav(sub)}${errorBox(e)}`); }
@@ -2308,6 +2308,31 @@ async function mMissing() {
       return `<details class="card" ${open ? 'open' : ''}><summary><h2>${esc(g)} <small>${items.length}</small></h2></summary><ul class="plain miss-list">${items.map((x) => `<li><span class="badge ${sev[x.severity][0]}">${sev[x.severity][1]}</span> <b>${esc(x.item)}</b><br>${esc(x.need)}</li>`).join('')}</ul></details>`; }).join('') || '<p>Nichts offen.</p>'}`;
 }
 
+// Digitale Unterschrift: Auftrag geht an das Digital Office; die Akademie zeigt nur Stand und reicht das fertige PDF durch
+async function mSign() {
+  if (!S.me.is_admin) return '<p class="note">Die digitale Unterschrift verwaltet der Betreiber.</p>';
+  const st = await get('/api/office-sign');
+  const head = `<h1>${icon('edit')} Digitale Unterschrift</h1>`;
+  if (!st.configured) return `${head}<section class="card banner-card"><b>Noch nicht verbunden</b><p class="note">Verträge werden im Digital Office unterschrieben. Zum Verbinden trägt der Betreiber am Server die Adresse des Digital Office und einen Schlüssel ein (Digital Office → Verträge → Digitale Unterschrift → „Schlüssel für andere Systeme“).</p></section>`;
+  if (!st.ok) return `${head}<section class="card banner-card"><b>Digital Office antwortet nicht</b><p class="note">${esc(st.message)}</p></section>`;
+  const [{ templates }, { envelopes }] = await Promise.all([get('/api/office-sign/templates'), get('/api/office-sign/envelopes')]);
+  const tpl = templates.find((t) => t.id === S.signTpl) || templates[0];
+  const ST = { entwurf: ['Entwurf', 'change'], versendet: ['wartet auf Unterschrift', 'warn'], unterschrieben: ['unterschrieben', 'ok'], abgelehnt: ['abgelehnt', 'change'], zurueckgezogen: ['zurückgezogen', 'change'] };
+  return `${head}<p class="note">Verbunden mit dem Digital Office${st.company ? ` (${esc(st.company)})` : ''}. Ob ein Vertrag elektronisch unterschrieben werden darf, prüft das Digital Office – unzulässige Fälle werden dort gesperrt.</p>
+    ${tpl ? `<form data-submit="office-sign-send" class="form card"><h2>Vertrag zur Unterschrift senden</h2>
+      <label>Vorlage<select name="templateId" data-change="office-sign-tpl">${templates.map((t) => `<option value="${esc(t.id)}" ${t.id === tpl.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+      ${(tpl.fields || []).map((f) => `<label>${esc(f.label || f.key)}<input name="v_${esc(f.key)}" maxlength="4000"></label>`).join('')}
+      <label>Name der Person, die unterschreibt<input name="name" required minlength="2" maxlength="200" autocomplete="off"></label>
+      <label>E-Mail<input name="email" type="email" required maxlength="200" autocomplete="off"></label>
+      <label>Sprache der Einladung<select name="lang"><option value="de">Deutsch</option><option value="en">English</option><option value="ar">العربية</option><option value="hu">Magyar</option></select></label>
+      <button class="primary">Zur Unterschrift senden</button></form>` : '<p class="note">Im Digital Office gibt es noch keine Vorlage, die elektronisch unterschrieben werden darf.</p>'}
+    <h2>Gesendete Verträge</h2>
+    ${envelopes.length ? `<div class="table-wrap"><table><tr><th>Vertrag</th><th>Person</th><th>Stand</th><th></th></tr>${envelopes.map((e) => `<tr><td>${esc(e.title)}<br><small>${fmtTime(e.sentAt)}</small></td>
+      <td>${e.signers.map((p) => `${esc(p.name)}${p.signedAt ? ' ✓' : p.openedAt ? ' (geöffnet)' : ''}`).join('<br>')}</td>
+      <td><span class="badge ${(ST[e.status] || ['', 'change'])[1]}">${esc((ST[e.status] || [e.status])[0])}</span></td>
+      <td>${e.status === 'unterschrieben' ? `<a class="small" href="/api/office-sign/pdf?id=${esc(e.id)}">PDF</a>` : e.status === 'versendet' ? `<button class="small" data-action="office-sign-withdraw" data-id="${esc(e.id)}">Zurückziehen</button>` : ''}</td></tr>`).join('')}</table></div>` : '<p class="note">Noch nichts gesendet.</p>'}`;
+}
+
 async function mUsers() {
   const [users, branches, settings] = await Promise.all([get('/api/admin/users'), get('/api/branches'), get('/api/admin/settings')]);
   const bn = Object.fromEntries(branches.map((b) => [b.id, b.name]));
@@ -2391,6 +2416,7 @@ document.addEventListener('click', async (ev) => {
     if (A === 'set-lang') { setLang(el.dataset.lang); return route(); }
     if (A === 'demo') { await post('/api/demo/session', { persona: el.dataset.persona }); await loadMe(); S.branch = S.me.branches[0]?.id; localStorage.setItem('fh_branch', S.branch); location.hash = el.dataset.persona.startsWith('employee') ? '#/shift' : '#/manage/dashboard'; return route(); }
     if (A === 'speak-lang') { const old = S.lang; S.lang = el.dataset.lang; speak(el.dataset.text); S.lang = old; return; }
+    if (A === 'office-sign-withdraw') { if (!confirm('Diesen Vertrag zurückziehen? Der Link zum Unterschreiben wird ungültig.')) return; await post('/api/office-sign/withdraw', { id: el.dataset.id }); S.flash = { type: 'ok', text: 'Zurückgezogen.' }; return route(); }
     if (A === 'std-approve') { await post(`/api/quality/standards/${el.dataset.id}/approve`); S.flash = { type: 'ok', text: 'Freigegeben.' }; return route(); }
     if (A === 'switch-branch') { S.branch = Number(el.dataset.id); try { localStorage.setItem('fh_branch', S.branch); } catch {} }
     if (A === 'drive-shift') { S.driveShift = el.dataset.shift; return route(); }
@@ -2454,6 +2480,7 @@ document.addEventListener('change', async (ev) => {
   const el = ev.target.closest('[data-change]');
   if (!el) return;
   const C = el.dataset.change;
+  if (C === 'office-sign-tpl') { S.signTpl = el.value; return route(); }
   try {
     if (C === 'lang') { setLang(el.value); return route(); }
     if (C === 'branch') { S.branch = Number(el.value); localStorage.setItem('fh_branch', S.branch); return route(); }
@@ -2533,6 +2560,13 @@ document.addEventListener('submit', async (ev) => {
       }
       case 'cert-review': await post(`/api/certificates/${form.dataset.id}/review`, { status: submitter?.value, note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'cert-followup': await post('/api/certificates/followup', { branch: S.branch, user_id: Number(form.dataset.user), issued_on: fd.issued_on }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'office-sign-send': {
+        // eigene Nummer je Formular: ein zweiter Klick nach Netzabbruch verschickt nicht doppelt
+        form.dataset.ref = form.dataset.ref || `ACA-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+        const values = Object.fromEntries(Object.entries(fd).filter(([k]) => k.startsWith('v_')).map(([k, v]) => [k.slice(2), v]));
+        await post('/api/office-sign/send', { ref: form.dataset.ref, templateId: fd.templateId, values, signers: [{ name: fd.name, email: fd.email, lang: fd.lang }] });
+        S.flash = { type: 'ok', text: 'Gesendet. Die Person bekommt eine E-Mail mit dem Link zum Unterschreiben.' }; break;
+      }
       case 'cert-links': await api('PUT', '/api/admin/cert-links', { ifsg43: { url: fd.ifsg_url, text: fd.ifsg_text }, metro_hygiene: { url: fd.metro_url, text: fd.metro_text } }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'problem': {
         const body = { description: fd.description, category: fd.category, priority: fd.critical ? 'critical' : 'normal', media_id: S.photo?.purpose === 'problem' ? S.photo.id : undefined };

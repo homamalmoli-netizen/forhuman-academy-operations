@@ -1,4 +1,5 @@
 // Startpunkt. Produktion: DATABASE_FILE + UPLOAD_DIR setzen. Demo: DEMO_MODE=1 (immer In-Memory, isoliert).
+import { officeSignFromEnv } from './office-sign.js';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -39,6 +40,7 @@ const handler = createApp({
   publicDir: join(root, 'public'), sharedDir: join(root, 'shared'),
   trustedHosts: (process.env.TRUSTED_QR_HOSTS || 'metro.de').split(',').map((s) => s.trim()).filter(Boolean),
   cookieSecure: process.env.COOKIE_SECURE === '1',
+  officeSign: officeSignFromEnv(),
   log: (lvl, e) => console.error(new Date().toISOString(), lvl, e),
 });
 

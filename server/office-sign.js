@@ -1,0 +1,93 @@
+// Digitale Unterschrift über das ForHuman Digital Office (Schnittstelle /api/integrations/sign/v1).
+// Die Akademie unterschreibt nichts selbst und speichert keine Verträge: sie schickt einen Auftrag an das Office und fragt den Stand ab.
+// Formvorschriften, Prüfprotokoll, Archiv und E-Mails liegen allein im Office (eine Stelle, keine doppelte Logik).
+// Ohne Einstellung (OFFICE_SIGN_URL + OFFICE_SIGN_KEY) ist die Funktion aus; die Akademie läuft unverändert weiter.
+// Nur die Zentrale (Admin) darf senden. Der Schlüssel steht nur in der Server-Umgebung – nie in der Datenbank, im Protokoll oder im Browser.
+import { randomBytes } from 'node:crypto';
+import { audit } from './db.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LANGS = ['de', 'en', 'ar', 'hu'];
+
+/** Einstellung aus der Umgebung: nur https (außer in Tests über fetchImpl), Schlüssel im Format des Office. Ungültig = aus. */
+export function officeSignFromEnv(env = process.env) {
+  const url = String(env.OFFICE_SIGN_URL || '').replace(/\/+$/, ''), key = String(env.OFFICE_SIGN_KEY || '');
+  if (!url || !key) return null;
+  try { const u = new URL(url); if (u.protocol !== 'https:' || u.username || u.password) return null; } catch { return null; }
+  if (!/^sgn_[A-Za-z0-9_-]{40,50}$/.test(key)) return null;
+  return { url, key };
+}
+
+export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbidden, officeSign }) {
+  const needAdmin = (ctx) => { const u = needUser(ctx); if (!u.is_admin) throw forbidden(); return u; };
+  const cfg = () => { if (!officeSign) throw new HttpError(503, 'office_sign_off', 'Die Verbindung zum Digital Office ist nicht eingerichtet'); return officeSign; };
+  /** Ein Aufruf beim Office. Fehler des Office kommen als verständliche Meldung zurück – nie mit Schlüssel oder Adresse. */
+  async function call(method, path, body, { pdf = false } = {}) {
+    const c = cfg();
+    let res;
+    try {
+      res = await (c.fetchImpl || fetch)(`${c.url}/api/integrations/sign/v1${path}`, { method, redirect: 'error', signal: AbortSignal.timeout(30_000),
+        headers: { authorization: `Bearer ${c.key}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    } catch { throw new HttpError(502, 'office_unreachable', 'Das Digital Office ist nicht erreichbar'); }
+    if (pdf && res.ok) { const buf = Buffer.from(await res.arrayBuffer()); if (buf.length > 40 * 1024 * 1024 || buf.subarray(0, 5).toString() !== '%PDF-') throw new HttpError(502, 'office_answer', 'Antwort des Digital Office nicht verständlich'); return buf; }
+    let data; try { data = await res.json(); } catch { data = null; }
+    if (res.ok) return data;
+    const msg = data && typeof data.error === 'string' ? data.error.slice(0, 600) : 'Das Digital Office hat den Auftrag abgelehnt';
+    if (res.status === 401) throw new HttpError(502, 'office_key', 'Der Schlüssel für das Digital Office ist ungültig oder gesperrt');
+    if (res.status === 403) throw new HttpError(409, 'office_disabled', msg);
+    if (res.status === 404) throw new HttpError(404, 'not_found', 'Nicht gefunden');
+    if (res.status === 422 || res.status === 400 || res.status === 409 || res.status === 413 || res.status === 415) throw new HttpError(422, data && data.blocked ? 'office_blocked' : 'office_rejected', msg);
+    throw new HttpError(502, 'office_error', 'Das Digital Office meldet einen Fehler');
+  }
+  const short = (e) => ({ id: e.id, ref: e.externalRef, title: e.title, status: e.status, level: e.levelLabel, sentAt: e.sentAt, signedAt: e.signedAt,
+    signers: (e.signers || []).map((s) => ({ position: s.position, name: s.name, email: s.email, status: s.status, openedAt: s.openedAt, signedAt: s.signedAt })) });
+
+  route('GET', '/api/office-sign', async (ctx) => {
+    needAdmin(ctx);
+    if (!officeSign) return { configured: false };
+    try { const h = await call('GET', '/health'); return { configured: true, ok: true, company: h.company || null }; }
+    catch (e) { return { configured: true, ok: false, message: e.message }; }
+  });
+  route('GET', '/api/office-sign/templates', async (ctx) => {
+    needAdmin(ctx);
+    return { templates: (await call('GET', '/templates')).filter((t) => t.digital).map((t) => ({ id: t.id, name: t.name, title: t.title, kind: t.kind, fields: t.fields })) };
+  });
+  route('GET', '/api/office-sign/envelopes', async (ctx) => { needAdmin(ctx); return { envelopes: (await call('GET', '/envelopes')).map(short) }; });
+  route('POST', '/api/office-sign/send', async (ctx) => {
+    const u = needAdmin(ctx);
+    const b = ctx.body;
+    const templateId = String(b.templateId || '').slice(0, 60);
+    if (!templateId) throw bad('templateId');
+    const values = {};
+    if (b.values && typeof b.values === 'object') for (const [k, v] of Object.entries(b.values).slice(0, 60)) { if (/^[a-z0-9_]{1,40}$/.test(k)) values[k] = String(v ?? '').slice(0, 4000); }
+    if (!Array.isArray(b.signers) || !b.signers.length || b.signers.length > 10) throw bad('signers');
+    const signers = b.signers.map((s) => {
+      const name = String(s?.name || '').trim().slice(0, 200), email = String(s?.email || '').trim().slice(0, 200);
+      if (name.length < 2 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw bad('signers');
+      return { name, email, ...(LANGS.includes(s.lang) ? { lang: s.lang } : {}) };
+    });
+    // Eigene Nummer: bei einer Wiederholung (z. B. Netzabbruch) mit derselben Nummer verschickt das Office nicht doppelt
+    const ref = /^[A-Za-z0-9._-]{6,80}$/.test(String(b.ref || '')) ? String(b.ref) : `ACA-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
+    const out = await call('POST', '/envelopes', { externalRef: ref, templateId, values, signers, signOrder: b.signOrder === 'gleichzeitig' ? 'gleichzeitig' : 'nacheinander' });
+    // Protokoll ohne Personendaten der Unterzeichner: Vorlage, Nummer, Anzahl
+    audit(db, { actor: u.id, action: 'office_sign_send', entity: 'office_sign', payload: { ref, template: templateId, signers: signers.length, office_id: out.id } });
+    return { envelope: short(out) };
+  });
+  route('POST', '/api/office-sign/withdraw', async (ctx) => {
+    const u = needAdmin(ctx);
+    const id = String(ctx.body.id || '');
+    if (!UUID.test(id)) throw bad('id');
+    const out = await call('POST', `/envelopes/${id}/withdraw`, {});
+    audit(db, { actor: u.id, action: 'office_sign_withdraw', entity: 'office_sign', payload: { office_id: id } });
+    return { envelope: short(out) };
+  });
+  // Unterschriebenes PDF: wird nur durchgereicht, nicht in der Akademie gespeichert (das Archiv ist das Office)
+  route('GET', '/api/office-sign/pdf', async (ctx) => {
+    needAdmin(ctx);
+    const id = String(ctx.query.get('id') || '');
+    if (!UUID.test(id)) throw bad('id');
+    const buf = await call('GET', `/envelopes/${id}/pdf`, null, { pdf: true });
+    ctx.res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="vertrag-unterschrieben.pdf"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    ctx.res.end(buf);
+  });
+}
