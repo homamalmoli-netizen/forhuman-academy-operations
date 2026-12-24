@@ -46,6 +46,9 @@ Environment=PORT=3000
 Environment=HOST=127.0.0.1
 Environment=COOKIE_SECURE=1
 Environment=TRUSTED_QR_HOSTS=metro.de
+# Optional: digitale Unterschrift über das Digital Office (ohne diese zwei Zeilen ist die Funktion aus)
+# Environment=OFFICE_SIGN_URL=https://office.example.de
+# Schlüssel NICHT hier eintragen, sondern in einer Datei nur für root: EnvironmentFile=/etc/forhuman/academy.env  (OFFICE_SIGN_KEY=sgn_…)
 ExecStart=/usr/bin/node --no-warnings server/index.js
 Restart=always
 
