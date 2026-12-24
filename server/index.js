@@ -40,7 +40,8 @@ const handler = createApp({
   publicDir: join(root, 'public'), sharedDir: join(root, 'shared'),
   trustedHosts: (process.env.TRUSTED_QR_HOSTS || 'metro.de').split(',').map((s) => s.trim()).filter(Boolean),
   cookieSecure: process.env.COOKIE_SECURE === '1',
-  officeSign: officeSignFromEnv(),
+  // In der öffentlichen Demo (jeder bekommt dort eine Admin-Sitzung) gibt es nie eine echte Verbindung zum Office
+  officeSign: demo ? null : officeSignFromEnv(),
   log: (lvl, e) => console.error(new Date().toISOString(), lvl, e),
 });
 

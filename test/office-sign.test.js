@@ -83,6 +83,7 @@ describe('Digitale Unterschrift über das Digital Office', () => {
     assert.equal((await adm.post('/api/office-sign/send', { ...send, templateId: '' })).data.error, 'templateId');
     const r = await adm.post('/api/office-sign/send', send);
     assert.equal(r.status, 200);
+    assert.deepEqual(r.data.mailFailed, []);
     assert.match(r.data.envelope.ref, /^ACA-[a-z0-9]+-[0-9a-f]{8}$/);
     const call = office.calls.at(-1);
     assert.equal(call.auth, `Bearer ${KEY}`);
@@ -113,6 +114,15 @@ describe('Digitale Unterschrift über das Digital Office', () => {
     assert.equal((await adm.post('/api/office-sign/send', send)).data.error, 'office_disabled');
     office.state.next = { status: 401, body: { error: 'Schlüssel fehlt oder ungültig' } };
     assert.equal((await adm.get('/api/office-sign/envelopes')).data.error, 'office_key');
+    // Einladung nicht zustellbar: wird gemeldet, nicht als „gesendet“ verschwiegen
+    office.state.next = { status: 201, body: { id: ID, externalRef: 'ACA-x', title: 'Kooperationsvertrag', status: 'versendet', levelLabel: 'EES', sentAt: null, signedAt: null, signers: [], mailFailed: ['DEMO Person'] } };
+    assert.deepEqual((await adm.post('/api/office-sign/send', send)).data.mailFailed, ['DEMO Person']);
+    // 2xx ohne lesbare Antwort (falsche Adresse): kein „verbunden“
+    const html = await start({ url: 'https://office.example.invalid', key: KEY, fetchImpl: async () => new Response('<html>Startseite</html>', { status: 200 }) });
+    const ha = await html.client().as('admin');
+    assert.equal((await ha.get('/api/office-sign')).data.ok, false);
+    assert.equal((await ha.get('/api/office-sign/envelopes')).data.error, 'office_answer');
+    await html.close();
     office.state.next = { status: 500, body: { error: 'interner Stacktrace geheim' } };
     const e = await adm.get('/api/office-sign/envelopes');
     assert.equal(e.status, 502); assert.ok(!JSON.stringify(e.data).includes('Stacktrace'));

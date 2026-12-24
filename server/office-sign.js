@@ -31,6 +31,8 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
     } catch { throw new HttpError(502, 'office_unreachable', 'Das Digital Office ist nicht erreichbar'); }
     if (pdf && res.ok) { const buf = Buffer.from(await res.arrayBuffer()); if (buf.length > 40 * 1024 * 1024 || buf.subarray(0, 5).toString() !== '%PDF-') throw new HttpError(502, 'office_answer', 'Antwort des Digital Office nicht verständlich'); return buf; }
     let data; try { data = await res.json(); } catch { data = null; }
+    // 2xx ohne lesbare Antwort (z. B. falsche Adresse liefert eine Webseite): nie als Erfolg werten
+    if (res.ok && (data === null || typeof data !== 'object')) throw new HttpError(502, 'office_answer', 'Antwort des Digital Office nicht verständlich');
     if (res.ok) return data;
     const msg = data && typeof data.error === 'string' ? data.error.slice(0, 600) : 'Das Digital Office hat den Auftrag abgelehnt';
     if (res.status === 401) throw new HttpError(502, 'office_key', 'Der Schlüssel für das Digital Office ist ungültig oder gesperrt');
@@ -46,7 +48,7 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
     needAdmin(ctx);
     if (!officeSign) return { configured: false };
     try { const h = await call('GET', '/health'); return { configured: true, ok: true, company: h.company || null }; }
-    catch (e) { return { configured: true, ok: false, message: e.message }; }
+    catch (e) { return { configured: true, ok: false, message: e instanceof HttpError ? e.message : 'Das Digital Office ist nicht erreichbar' }; }
   });
   route('GET', '/api/office-sign/templates', async (ctx) => {
     needAdmin(ctx);
@@ -71,7 +73,8 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
     const out = await call('POST', '/envelopes', { externalRef: ref, templateId, values, signers, signOrder: b.signOrder === 'gleichzeitig' ? 'gleichzeitig' : 'nacheinander' });
     // Protokoll ohne Personendaten der Unterzeichner: Vorlage, Nummer, Anzahl
     audit(db, { actor: u.id, action: 'office_sign_send', entity: 'office_sign', payload: { ref, template: templateId, signers: signers.length, office_id: out.id } });
-    return { envelope: short(out) };
+    // Einladung konnte nicht zugestellt werden (Postfach des Office): nicht als „gesendet“ melden
+    return { envelope: short(out), mailFailed: Array.isArray(out.mailFailed) ? out.mailFailed.map((n) => String(n).slice(0, 200)).slice(0, 10) : [] };
   });
   route('POST', '/api/office-sign/withdraw', async (ctx) => {
     const u = needAdmin(ctx);

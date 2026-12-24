@@ -2316,15 +2316,16 @@ async function mSign() {
   if (!st.configured) return `${head}<section class="card banner-card"><b>Noch nicht verbunden</b><p class="note">Verträge werden im Digital Office unterschrieben. Zum Verbinden trägt der Betreiber am Server die Adresse des Digital Office und einen Schlüssel ein (Digital Office → Verträge → Digitale Unterschrift → „Schlüssel für andere Systeme“).</p></section>`;
   if (!st.ok) return `${head}<section class="card banner-card"><b>Digital Office antwortet nicht</b><p class="note">${esc(st.message)}</p></section>`;
   const [{ templates }, { envelopes }] = await Promise.all([get('/api/office-sign/templates'), get('/api/office-sign/envelopes')]);
-  const tpl = templates.find((t) => t.id === S.signTpl) || templates[0];
+  const d = S.signDraft || {}; // Eingaben bleiben bei Fehler und Vorlagenwechsel erhalten
+  const tpl = templates.find((t) => t.id === (d.templateId || S.signTpl)) || templates[0];
   const ST = { entwurf: ['Entwurf', 'change'], versendet: ['wartet auf Unterschrift', 'warn'], unterschrieben: ['unterschrieben', 'ok'], abgelehnt: ['abgelehnt', 'change'], zurueckgezogen: ['zurückgezogen', 'change'] };
   return `${head}<p class="note">Verbunden mit dem Digital Office${st.company ? ` (${esc(st.company)})` : ''}. Ob ein Vertrag elektronisch unterschrieben werden darf, prüft das Digital Office – unzulässige Fälle werden dort gesperrt.</p>
     ${tpl ? `<form data-submit="office-sign-send" class="form card"><h2>Vertrag zur Unterschrift senden</h2>
       <label>Vorlage<select name="templateId" data-change="office-sign-tpl">${templates.map((t) => `<option value="${esc(t.id)}" ${t.id === tpl.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
-      ${(tpl.fields || []).map((f) => `<label>${esc(f.label || f.key)}<input name="v_${esc(f.key)}" maxlength="4000"></label>`).join('')}
-      <label>Name der Person, die unterschreibt<input name="name" required minlength="2" maxlength="200" autocomplete="off"></label>
-      <label>E-Mail<input name="email" type="email" required maxlength="200" autocomplete="off"></label>
-      <label>Sprache der Einladung<select name="lang"><option value="de">Deutsch</option><option value="en">English</option><option value="ar">العربية</option><option value="hu">Magyar</option></select></label>
+      ${(tpl.fields || []).map((f) => `<label>${esc(f.label || f.key)}<input name="v_${esc(f.key)}" maxlength="4000" value="${esc(d['v_' + f.key] || '')}"></label>`).join('')}
+      <label>Name der Person, die unterschreibt<input name="name" required minlength="2" maxlength="200" autocomplete="off" value="${esc(d.name || '')}"></label>
+      <label>E-Mail<input name="email" type="email" required maxlength="200" autocomplete="off" value="${esc(d.email || '')}"></label>
+      <label>Sprache der Einladung<select name="lang">${[['de', 'Deutsch'], ['en', 'English'], ['ar', 'العربية'], ['hu', 'Magyar']].map(([k, l]) => `<option value="${k}" ${d.lang === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <button class="primary">Zur Unterschrift senden</button></form>` : '<p class="note">Im Digital Office gibt es noch keine Vorlage, die elektronisch unterschrieben werden darf.</p>'}
     <h2>Gesendete Verträge</h2>
     ${envelopes.length ? `<div class="table-wrap"><table><tr><th>Vertrag</th><th>Person</th><th>Stand</th><th></th></tr>${envelopes.map((e) => `<tr><td>${esc(e.title)}<br><small>${fmtTime(e.sentAt)}</small></td>
@@ -2480,7 +2481,7 @@ document.addEventListener('change', async (ev) => {
   const el = ev.target.closest('[data-change]');
   if (!el) return;
   const C = el.dataset.change;
-  if (C === 'office-sign-tpl') { S.signTpl = el.value; return route(); }
+  if (C === 'office-sign-tpl') { S.signDraft = Object.fromEntries(new FormData(el.form)); S.signTpl = el.value; return route(); }
   try {
     if (C === 'lang') { setLang(el.value); return route(); }
     if (C === 'branch') { S.branch = Number(el.value); localStorage.setItem('fh_branch', S.branch); return route(); }
@@ -2562,10 +2563,17 @@ document.addEventListener('submit', async (ev) => {
       case 'cert-followup': await post('/api/certificates/followup', { branch: S.branch, user_id: Number(form.dataset.user), issued_on: fd.issued_on }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'office-sign-send': {
         // eigene Nummer je Formular: ein zweiter Klick nach Netzabbruch verschickt nicht doppelt
-        form.dataset.ref = form.dataset.ref || `ACA-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+        // Die Nummer gehört zu genau diesem Inhalt: derselbe Auftrag noch einmal (Netzabbruch) verschickt nicht doppelt; geänderte Angaben bekommen eine neue Nummer
+        S.signDraft = fd;
+        const print = JSON.stringify(fd);
+        if (!S.signRef || S.signRef.print !== print) S.signRef = { print, ref: `ACA-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}` };
         const values = Object.fromEntries(Object.entries(fd).filter(([k]) => k.startsWith('v_')).map(([k, v]) => [k.slice(2), v]));
-        await post('/api/office-sign/send', { ref: form.dataset.ref, templateId: fd.templateId, values, signers: [{ name: fd.name, email: fd.email, lang: fd.lang }] });
-        S.flash = { type: 'ok', text: 'Gesendet. Die Person bekommt eine E-Mail mit dem Link zum Unterschreiben.' }; break;
+        const out = await post('/api/office-sign/send', { ref: S.signRef.ref, templateId: fd.templateId, values, signers: [{ name: fd.name, email: fd.email, lang: fd.lang }] });
+        S.signDraft = null; S.signRef = null;
+        S.flash = out.mailFailed && out.mailFailed.length
+          ? { type: 'error', text: `Der Vertrag ist angelegt, aber die E-Mail an ${out.mailFailed.join(', ')} konnte nicht zugestellt werden. Bitte im Digital Office prüfen (Adresse, Postfach) und dort erneut senden.` }
+          : { type: 'ok', text: 'Gesendet. Die Person bekommt eine E-Mail mit dem Link zum Unterschreiben.' };
+        break;
       }
       case 'cert-links': await api('PUT', '/api/admin/cert-links', { ifsg43: { url: fd.ifsg_url, text: fd.ifsg_text }, metro_hygiene: { url: fd.metro_url, text: fd.metro_text } }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'problem': {
