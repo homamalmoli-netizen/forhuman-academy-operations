@@ -2,12 +2,15 @@ import {randomBytes} from 'node:crypto';
 import {writeFileSync,unlinkSync,existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tx,audit} from './db.js';
-import {VISION_RESULTS} from './photo-vision.js';
+import {VISION_RESULTS,aiFree,aiText} from './ai-gateway.js';
 import {inspectPhoto} from './photo-quality.js';
 import {workGate} from './readiness.js';
 import {event as problemEvent} from './incidents.js';
 import {stationAccess} from './stations.js';
 
+// Endgültige Freigabe durch die Schichtleitung (Betreiber, 23.12.2026) – nie der eigenen Fotos
+const MAX_AI_TRIES=2; // je Foto: unbrauchbare oder verlorene Antworten kosten trotzdem
+const REVIEWERS=['shift_lead','manager','admin'];
 const label=(de,ar,en=de,tr=en)=>({de,ar,en,tr});
 const points={
  sink:[label('Becken einschließlich Innenecken und Fugen','الحوض والزوايا الداخلية والفواصل','Basin, internal corners and seams'),label('Abfluss und Sieb (Nahaufnahme)','المصرف والمصفاة عن قرب','Drain and strainer close-up'),label('Armatur und Rand','الصنبور وحافة الحوض','Tap and rim'),label('Unter dem Becken, sofern sicher zugänglich','أسفل الحوض إذا كان الوصول آمناً','Under sink if safely accessible')],
@@ -54,6 +57,7 @@ export function approvedPhotos(db,run,uploadDir){
  return rows;
 }
 export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,bad,notFound,forbidden,HttpError,can,readBody,uploadDir,notify,berlinDate,qualification,photoVision}){
+ const aiReady=b=>!!photoVision&&(photoVision.ready?photoVision.ready(b):true);
  const conflict=(code,msg)=>new HttpError(409,code,msg);
  const load=id=>{const r=db.prepare('SELECT * FROM photo_control_runs WHERE id=?').get(Number(id));if(!r)throw notFound();return r;};
  const task=id=>{const r=db.prepare('SELECT o.*,t.title,t.category,t.role,t.station_id,t.required_course_id,t.fryer_id,t.action FROM task_occurrences o JOIN task_templates t ON t.id=o.template_id WHERE o.id=?').get(Number(id));if(!r)throw notFound();return r;};
@@ -70,13 +74,13 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
  const allowed=(ctx,r,edit=false)=>{
    const u=needUser(ctx);needBranch(ctx,r.branch_id);
    if(edit){if(r.owner_id!==u.id)throw forbidden();if(r.occurrence_id)work(ctx,task(r.occurrence_id));else if(r.work_date!==berlinDate())throw conflict('photo_day');}
-   else if(r.owner_id!==u.id&&!can(u,r.branch_id,'manager','admin'))throw forbidden();
+   else if(r.owner_id!==u.id&&!can(u,r.branch_id,...REVIEWERS))throw forbidden();
    return u;
  };
  const details=r=>({...r,slots:JSON.parse(r.slots),title:r.occurrence_id?JSON.parse(task(r.occurrence_id).title):{de:db.prepare('SELECT code||\' · \'||location title FROM pest_points WHERE id=?').get(r.pest_point_id)?.title},
    owner:db.prepare('SELECT display_name FROM users WHERE id=?').get(r.owner_id)?.display_name,
    evidence:db.prepare('SELECT e.slot,e.media_id,e.quality,e.ai_result,e.ai_checked_at,m.created_at,m.purged_at FROM photo_control_evidence e JOIN media m ON m.id=e.media_id WHERE run_id=? AND round=? ORDER BY slot').all(r.id,r.round).map(e=>({...e,quality:JSON.parse(e.quality)})),
-   ai_status:photoVision?'local_available':'not_configured'});
+   ai_status:aiReady(r.branch_id)?'available':'not_configured'});
  route('GET','/api/photo-controls/config',ctx=>{const b=needBranch(ctx,ctx.query.get('branch'));return photoConfig(db,b);});
  route('PUT','/api/photo-controls/config',ctx=>{
    const u=needAdmin(ctx),b=needBranch(ctx,ctx.body.branch),views=Number(ctx.body.views);
@@ -107,7 +111,7 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
  });
  route('GET','/api/photo-controls',ctx=>{
    const u=needUser(ctx),b=needBranch(ctx,ctx.query.get('branch'));
-   const all=can(u,b,'manager','admin');
+   const all=can(u,b,...REVIEWERS);
    return db.prepare('SELECT * FROM photo_control_runs WHERE branch_id=? AND (?=1 OR owner_id=?) ORDER BY CASE status WHEN \'pending\' THEN 0 WHEN \'rework\' THEN 1 ELSE 2 END,id DESC LIMIT 200').all(b,all?1:0,u.id).map(details);
  });
  route('POST','/api/photo-controls/:id/reset',ctx=>{
@@ -165,31 +169,36 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
      audit(db,{actor:u.id,branch:r.branch_id,action:'photo_submit',entity:'photo_control',id:r.id,payload:{round:r.round,suspect:ctx.body.result==='suspect'}});return {ok:true};
    });
  });
- let visionBusy=false;
+ const visionBusy=new Map(); // Filiale → Vorgang, dessen Foto gerade geprüft wird
  route('POST','/api/photo-controls/:id/analyze',async ctx=>{
-   const r=load(ctx.params.id),u=needUser(ctx);needBranch(ctx,r.branch_id,'manager','admin');
+   const r=load(ctx.params.id),u=needUser(ctx);needBranch(ctx,r.branch_id,...REVIEWERS);
    if(r.owner_id===u.id)throw forbidden();
    if(r.status!=='pending')throw conflict('photo_not_pending');
-   if(!photoVision)throw conflict('vision_not_configured','Lokales KI-Modell noch nicht eingerichtet');
+   if(!aiReady(r.branch_id))throw conflict('vision_not_configured','KI ist für diese Gesellschaft nicht eingerichtet');
    if(ctx.body.no_people!==true)throw bad('privacy','Foto vor Analyse auf Personen/private Gegenstände prüfen');
    const slot=Number(ctx.body.slot),e=db.prepare('SELECT e.*,m.storage_key,m.purged_at FROM photo_control_evidence e JOIN media m ON m.id=e.media_id WHERE run_id=? AND round=? AND slot=?').get(r.id,r.round,slot);
    if(!e||e.purged_at||!existsSync(join(uploadDir,e.storage_key)))throw bad('photo_missing');
-   if(visionBusy)throw conflict('vision_busy','Lokales Modell arbeitet bereits');
-   visionBusy=true;let result;
-   try{result=await photoVision(readFileSync(join(uploadDir,e.storage_key)),JSON.parse(r.slots)[slot].text.en);}
-   catch{throw conflict('vision_unavailable','Keine KI-Auswertung verfügbar; menschliche Kontrolle bleibt erforderlich');}
-   finally{visionBusy=false;}
+   if(e.ai_result)return {result:e.ai_result}; // Foto ist unveränderlich: nie zweimal bezahlen
+   if(visionBusy.has(r.branch_id))throw conflict('vision_busy','Die KI prüft gerade ein anderes Foto dieser Filiale');
+   if(e.ai_tries>=MAX_AI_TRIES)throw conflict('vision_tries','Für dieses Foto gab es schon zwei KI-Versuche. Bitte selbst prüfen.');
+   // Versuch vor dem Aufruf zählen: Auch ein Abbruch mittendrin kann bezahlt sein
+   const tries=n=>db.prepare('UPDATE photo_control_evidence SET ai_tries=ai_tries+? WHERE media_id=?').run(n,e.media_id);
+   tries(1);visionBusy.set(r.branch_id,r.id);let result;
+   try{result=await photoVision(readFileSync(join(uploadDir,e.storage_key)),JSON.parse(r.slots)[slot].text.en,{branchId:r.branch_id,userId:u.id});}
+   catch(e2){if(aiFree(e2?.code))tries(-1);throw conflict('vision_unavailable',aiText(e2?.code));}
+   finally{visionBusy.delete(r.branch_id);}
    if(!VISION_RESULTS.includes(result))throw conflict('vision_response');
    return tx(db,()=>{
      const fresh=load(r.id);if(fresh.round!==r.round||fresh.status!=='pending'||db.prepare('SELECT purged_at FROM media WHERE id=?').get(e.media_id)?.purged_at)throw conflict('photo_locked');
      db.prepare('UPDATE photo_control_evidence SET ai_result=?,ai_checked_at=? WHERE media_id=?').run(result,new Date().toISOString(),e.media_id);
-     if(['possible_dirt','possible_pest','privacy_concern'].includes(result))notify(r.branch_id,'photo_review','Lokale KI: möglicher sichtbarer Mangel – menschliche Prüfung nötig',null,null,'manager');
+     if(['possible_dirt','possible_pest','privacy_concern'].includes(result))notify(r.branch_id,'photo_review','KI-Hinweis: möglicher sichtbarer Mangel – menschliche Prüfung nötig',null,null,'manager');
      audit(db,{actor:u.id,branch:r.branch_id,action:'photo_ai',entity:'photo_control',id:r.id,payload:{round:r.round,slot,result}});return {result};
    });
  });
  route('POST','/api/photo-controls/:id/review',ctx=>{
-   const r=load(ctx.params.id),u=needUser(ctx);needBranch(ctx,r.branch_id,'manager','admin');
+   const r=load(ctx.params.id),u=needUser(ctx);needBranch(ctx,r.branch_id,...REVIEWERS);
    if(r.owner_id===u.id)throw forbidden();if(r.status!=='pending')throw conflict('photo_not_pending');
+   if(visionBusy.get(r.branch_id)===r.id)throw conflict('vision_busy','Die KI prüft gerade ein Foto dieses Vorgangs. Bitte kurz warten.');
    const decision=ctx.body.decision,note=String(ctx.body.note||'').trim().slice(0,500);
    if(!['approved','rework'].includes(decision))throw bad('decision');
    if(decision==='approved'&&(r.finding||ctx.body.no_people!==true))throw bad('photo_review','Verdacht erst klären / keine Personen bestätigen');

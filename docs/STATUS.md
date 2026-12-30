@@ -254,3 +254,10 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Stationsprüfung immer an, nicht abschaltbar (Einstellung entfernt); Demo: Mitarbeiter A hat die Stationsprüfung „Burger & Wraps“ (Demo-Zertifikat), damit der Stationscheck vorführbar bleibt
 - Modul „Inventur → Bestellliste“ je Filiale ein-/ausschaltbar (nur Betreiber, unter Lagerbestand); aus = Lagerübersicht, Bestelllisten, Lieferanten und Artikel-Import gesperrt (403 module_off), Kontrolllisten und Wareneingang laufen weiter
 - Migration 30; Tests: final-exam, purchasing, stations, api angepasst
+
+## Verbindung zur ForHuman Zentrale und KI-Vorprüfung (30.12.2026, Entwurf)
+- Baut auf #53 auf. Kopplung je Gesellschaft per Einmal-Code, Zustandsmeldung, eigenes Schlüsselpaar; Einzelheiten `docs/ZENTRALE.md`
+- KI nur über das Gateway der Zentrale; der lokale Weg (Ollama) aus #46 ist entfernt. Erste Funktion: Vorprüfung von Pflichtfotos als Hinweis
+- Freigabe von Pflichtfotos jetzt auch durch die Schichtleitung (Entscheidung Betreiber 23.12.2026), nie der eigenen Fotos
+- Migration am Ende der Liste; Tests: `test/control.test.js`, `test/ai-gateway.test.js`, `test/photo-controls.test.js`
+- Offen: Gegenstück in der Zentrale (Funktion `foto_kontrolle`), Probe mit laufender Zentrale, Datenschutz-Prüfung vor echten Fotos

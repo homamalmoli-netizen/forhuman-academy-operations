@@ -4,8 +4,8 @@ export const SPEECH = { de: 'de-DE', ar: 'ar-SA', en: 'en-GB', tr: 'tr-TR' };
 export const RTL = new Set(['ar']);
 
 const T = {
-  pc_ai_ready: ["Lokales KI-Modell bereit. Nur mögliche sichtbare Auffälligkeiten, keine Hygiene- oder Schädlingsfreiheit-Zertifizierung.", "Local AI available. Visible concerns only; no hygiene or pest-free certification.", "النموذج المحلي متاح. ملاحظات ظاهرة فقط، وليس شهادة نظافة أو خلو من الآفات.", "Yerel yapay zekâ kullanılabilir. Temizlik veya haşeresizlik sertifikası değildir."],
-  pc_ai_run: ["Lokale KI prüfen lassen", "Run local AI check", "فحص بالذكاء المحلي", "Yerel yapay zekâ ile kontrol"],
+  pc_ai_ready: ["KI-Vorprüfung möglich. Sie zeigt nur mögliche sichtbare Auffälligkeiten und ersetzt keine Kontrolle. Die Freigabe erteilt immer ein Mensch.", "AI pre-check available. It only flags possible visible concerns and replaces no inspection. A person always approves.", "الفحص الأولي بالذكاء الاصطناعي متاح. يُظهر ملاحظات ظاهرة محتملة فقط ولا يغني عن الفحص. الاعتماد دائماً من إنسان.", "Yapay zekâ ön kontrolü kullanılabilir. Yalnız olası görünür sorunları gösterir, kontrolün yerini tutmaz. Onayı her zaman bir insan verir."],
+  pc_ai_run: ["KI-Vorprüfung starten", "Run AI pre-check", "ابدأ الفحص بالذكاء الاصطناعي", "Yapay zekâ ön kontrolünü başlat"],
   pc_ai_possible_dirt: ["Mögliche sichtbare Verschmutzung", "Possible visible dirt", "اشتباه بأوساخ ظاهرة", "Olası görünür kir"],
   pc_ai_possible_pest: ["Mögliche Schädlingsspuren", "Possible pest signs", "اشتباه بآثار آفات", "Olası haşere izi"],
   pc_ai_unclear: ["Nicht eindeutig – menschlich prüfen", "Unclear – human review", "غير واضح – راجعه بشرياً", "Belirsiz – insan kontrolü"],
@@ -24,13 +24,13 @@ const T = {
   pc_after: ["Nachher", "After", "بعد", "Sonra"],
   pc_check: ["Sichtkontrolle", "Visual inspection", "فحص بصري", "Görsel kontrol"],
   pc_open: ["Offen", "Open", "مفتوح", "Açık"],
-  pc_pending: ["Wartet auf Leitung", "Awaiting management review", "بانتظار اعتماد الإدارة", "Yönetim onayı bekliyor"],
+  pc_pending: ["Wartet auf Freigabe", "Awaiting approval", "بانتظار الاعتماد", "Onay bekliyor"],
   pc_rework: ["Nachreinigung / neue Fotos", "Rework / new photos", "إعادة التنظيف والتصوير", "Yeniden temizlik / fotoğraf"],
   pc_approved: ["Fotos freigegeben", "Photos approved", "تم اعتماد الصور", "Fotoğraflar onaylandı"],
   pc_submit: ["Fotos zur Prüfung senden", "Submit photos for review", "أرسل الصور للمراجعة", "Fotoğrafları incelemeye gönder"],
   pc_clear: ["Keine sichtbare Auffälligkeit gemeldet", "No visible concern reported", "لا توجد ملاحظات ظاهرة بحسب الفحص", "Görünür sorun bildirilmedi"],
   pc_suspect: ["Auffälligkeit / Schädlingsverdacht", "Concern / suspected pests", "ملاحظة أو اشتباه بآفات", "Sorun / haşere şüphesi"],
-  pc_ai: ["Nur lokale Bildqualität geprüft; KI für Schmutz/Schädlinge ist noch nicht angebunden. Menschliche Prüfung erforderlich.", "Local image quality only; dirt/pest AI is not connected. Human review required.", "تم فحص جودة الصورة محلياً فقط؛ ذكاء كشف الأوساخ والآفات غير متصل. المراجعة البشرية إلزامية.", "Yalnız görüntü kalitesi yerel olarak denetlendi; kir/haşere yapay zekâsı bağlı değil. İnsan onayı gerekli."],
+  pc_ai: ["KI ist nicht verbunden. Geprüft wird nur die Bildqualität; die Kontrolle macht ein Mensch.", "AI is not connected. Only image quality is checked; a person does the inspection.", "الذكاء الاصطناعي غير متصل. تُفحص جودة الصورة فقط، والمراجعة يقوم بها إنسان.", "Yapay zekâ bağlı değil. Yalnız görüntü kalitesi kontrol edilir; denetimi bir insan yapar."],
   pc_review_privacy: ["Ich habe alle Fotos geprüft; keine Personen oder privaten Gegenstände.", "I reviewed all photos; no people or personal belongings.", "راجعت جميع الصور ولا توجد أشخاص أو متعلقات شخصية.", "Tüm fotoğrafları inceledim; kişi veya kişisel eşya yok."],
   pc_approve: ["Fotos freigeben", "Approve photos", "اعتمد الصور", "Fotoğrafları onayla"],
   pc_reject: ["Nacharbeit verlangen", "Request rework", "اطلب إعادة العمل", "Yeniden çalışma iste"],

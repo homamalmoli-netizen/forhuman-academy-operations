@@ -93,15 +93,11 @@ describe('Detailed photo controls: signed review, rework, pest points and privac
  });
 });
 
-test('optional local vision cannot release a photo; mock concern requires human justification, no model by default',async()=>{
- const {localPhotoVision}=await import('../server/photo-vision.js');
- assert.equal(localPhotoVision({PHOTO_LOCAL_AI_MODEL:'vision',PHOTO_LOCAL_AI_OFFLINE_CONFIRMED:'0'}),null);
- assert.equal(localPhotoVision({PHOTO_LOCAL_AI_MODEL:'vision-cloud',PHOTO_LOCAL_AI_OFFLINE_CONFIRMED:'1'}),null);
- assert.equal(localPhotoVision({PHOTO_LOCAL_AI_MODEL:'vision',PHOTO_LOCAL_AI_OFFLINE_CONFIRMED:'1'},true),null);
+test('AI pre-check cannot release a photo; concern requires human justification; paid once; shift lead reviews, never own or foreign photos',async()=>{
  let calls=0;
  const srv=await startServer({photoVision:async(bytes,point)=>{calls++;assert.ok(bytes.subarray(0,8).equals(sig));assert.ok(point);return 'possible_pest';}});
  try{
-  const a=await srv.client().as('admin'),m=await srv.client().as('manager_halle'),e=await srv.client().as('employee_halle');
+  const a=await srv.client().as('admin'),m=await srv.client().as('manager_halle'),e=await srv.client().as('employee_halle'),l=await srv.client().as('shift_lead_halle'),f=await srv.client().as('manager_leuna');
   await a.req('PUT','/api/photo-controls/config',{branch:HALLE,enabled:true,views:2});
   const p=(await m.post('/api/pest/points',{branch:HALLE,code:'AI-01',location:'Demo',kind:'monitor'})).data.id;
   const r=(await e.post('/api/photo-controls/point/'+p)).data.id;
@@ -112,8 +108,40 @@ test('optional local vision cannot release a photo; mock concern requires human 
   assert.equal(calls,0);
   assert.equal((await m.post('/api/photo-controls/'+r+'/analyze',{slot:0,no_people:true})).data.result,'possible_pest');
   assert.equal(calls,1);
+  assert.equal((await l.post('/api/photo-controls/'+r+'/analyze',{slot:0,no_people:true})).data.result,'possible_pest');assert.equal(calls,1); // schon ausgewertet: kein zweiter Aufruf
+  assert.equal((await l.post('/api/photo-controls/'+r+'/analyze',{slot:1,no_people:true})).status,200);assert.equal(calls,2);
+  for(const x of ['analyze','review'])assert.equal((await f.post(`/api/photo-controls/${r}/${x}`,{slot:0,no_people:true,decision:'approved'})).status,403);
+  const seen=(await l.get('/api/photo-controls/'+r)).data;assert.equal((await l.get('/api/media/'+seen.evidence[0].media_id)).status,200);
+  assert.ok((await l.get('/api/photo-controls?branch='+HALLE)).data.some(x=>x.id===r));
+  assert.equal((await l.post('/api/photo-controls/'+r+'/reset',{note:'x'})).status,403);
   assert.equal((await e.get('/api/photo-controls/'+r)).data.status,'pending');
   assert.equal((await m.post('/api/photo-controls/'+r+'/review',{decision:'approved',no_people:true})).data.error,'note');
-  assert.equal((await m.post('/api/photo-controls/'+r+'/review',{decision:'rework',note:'Fachbetrieb prüfen lassen'})).status,200);
+  assert.equal((await l.post('/api/photo-controls/'+r+'/review',{decision:'approved',no_people:true,note:'Vor Ort geprüft: Schatten'})).status,200);
+  const p2=(await m.post('/api/pest/points',{branch:HALLE,code:'AI-02',location:'Demo',kind:'monitor'})).data.id,own=(await l.post('/api/photo-controls/point/'+p2)).data.id;
+  for(let i=0;i<2;i++)assert.equal((await l.req('POST',`/api/photo-controls/${own}/capture?slot=${i}&privacy=1`,undefined,{raw:{data:png(200+i),type:'image/png'}})).status,200);
+  await l.post('/api/photo-controls/'+own+'/submit',{result:'clear'});
+  assert.equal((await l.post('/api/photo-controls/'+own+'/review',{decision:'approved',no_people:true})).status,403);
+  assert.equal((await l.post('/api/photo-controls/'+own+'/analyze',{slot:0,no_people:true})).status,403);
+ }finally{await srv.close();}
+});
+
+test('AI attempts are limited per photo, refusals are free, no approval or lost finding while the AI is running',async()=>{
+ const {AiError}=await import('../server/ai-gateway.js');
+ let next,calls=0;const srv=await startServer({photoVision:async()=>{calls++;return next();}});
+ try{
+  const a=await srv.client().as('admin'),m=await srv.client().as('manager_halle'),e=await srv.client().as('employee_halle');
+  await a.req('PUT','/api/photo-controls/config',{branch:HALLE,enabled:true,views:2});
+  const p=(await m.post('/api/pest/points',{branch:HALLE,code:'AI-03',location:'Demo',kind:'monitor'})).data.id,r=(await e.post('/api/photo-controls/point/'+p)).data.id;
+  for(let i=0;i<2;i++)await e.req('POST',`/api/photo-controls/${r}/capture?slot=${i}&privacy=1`,undefined,{raw:{data:png(300+i),type:'image/png'}});
+  await e.post('/api/photo-controls/'+r+'/submit',{result:'clear'});
+  const run=(slot=0)=>m.post('/api/photo-controls/'+r+'/analyze',{slot,no_people:true}),ok={decision:'approved',no_people:true};
+  next=()=>{throw new AiError('budget_erschoepft');};for(let i=0;i<4;i++)assert.match((await run()).data.message,/Budget/);
+  next=()=>{throw new AiError('antwort_ungueltig');};for(let i=0;i<5;i++)assert.equal((await run()).status,409);
+  assert.equal(calls,6);assert.equal((await run()).data.error,'vision_tries');
+  let free;next=()=>new Promise(x=>{free=()=>x('possible_pest');});const waiting=run(1);while(!free)await new Promise(x=>setTimeout(x,5));
+  assert.equal((await m.post('/api/photo-controls/'+r+'/review',ok)).data.error,'vision_busy');
+  free();assert.equal((await waiting).data.result,'possible_pest');
+  assert.equal((await m.post('/api/photo-controls/'+r+'/review',ok)).data.error,'note');
+  assert.equal((await m.post('/api/photo-controls/'+r+'/review',{...ok,note:'Vor Ort geprüft'})).status,200);
  }finally{await srv.close();}
 });

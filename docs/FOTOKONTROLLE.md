@@ -43,26 +43,23 @@ Geräte-/Raumbestand und Datenschutz geprüft werden.
   Keine Personen/privaten Dinge/Unterlagen fotografieren. Die App kann das
   nicht sicher erkennen oder erzwingen. Es gibt keine Gesichtserkennung.
 
-## Optionale lokale Vision-KI
+## KI-Vorprüfung (über die ForHuman Zentrale)
 
-Kein Anbieter eingerichtet, keine externe API, keine erfundenen Prüfresultate.
-Die Schnittstelle verwendet die Ollama-API (https://docs.ollama.com/api/generate)
-direkt und ausschließlich auf 127.0.0.1:11434 ohne Weiterleitungen/HTTP-Proxy.
-Nur explizit durch Betreiber freigeschaltetes lokales Vision-Modell:
-`PHOTO_LOCAL_AI_MODEL=<installierter-lokaler-modellname>`,
-`PHOTO_LOCAL_AI_OFFLINE_CONFIRMED=1`. Ollama muss ohne Cloud-Funktionen und
-mit gesperrtem ausgehendem Netzwerk betrieben werden. Die App kann die
-Netzwerkpolitik eines separat betriebenen Daemons nicht garantieren. Keine
-echten Mitarbeiterfotos in einer Demo. In Demo immer deaktiviert.
+Der frühere Weg über ein lokales Modell ist entfernt. Eine KI-Vorprüfung geht nur noch über das
+KI-Gateway der ForHuman Zentrale (`docs/ZENTRALE.md`). Ohne Einrichtung und Kopplung ist sie aus;
+in der Demo immer.
 
-Leitung prüft vorher Datenschutz und kann pro Bild Analyse auslösen.
-Nur begrenzte Ergebnis-Enums (sichtbarer Verdacht auf Schmutz/Schädlinge,
-unklar, keine sichtbare Auffälligkeit, Privatsphärenhinweis). Bei möglichem
-Mangel oder unklarem Resultat menschliche Entscheidung mit Begründung,
-kein autonomer Abschluss. Bei fehlendem Modell/Timeout kein KI-Ergebnis.
-KI muss mit tatsächlichen freigegebenen ForHuman-Testfotos evaluiert werden;
-keine mikrobielle Sicherheit, Schadorganismenfreiheit oder fachliche
-Freigabe aus Fotos ableiten.
+- Die Schichtleitung (oder Leitung) bestätigt je Foto, dass keine Personen oder privaten Dinge zu sehen
+  sind, und startet die Prüfung selbst. Nichts läuft automatisch.
+- Übertragen werden das Foto ohne Metadaten, der Name des Blickwinkels, die Kennungen von Installation und
+  Firma und die Benutzernummer der prüfenden Person (ohne Namen). Keine Filiale, keine Namen.
+- Mögliche Ergebnisse: Schmutz, Schädlingsspuren, unklar, nichts Sichtbares, private Inhalte.
+- Das Ergebnis ist nur ein Hinweis. Freigeben kann nur ein Mensch, nie die eigenen Fotos. Bei einem
+  Verdacht muss die Freigabe begründet werden.
+- Je Foto höchstens zwei KI-Versuche; nach einem brauchbaren Ergebnis keiner mehr. Auch eine unbrauchbare oder
+  verlorene Antwort kostet. Während die KI prüft, kann der Vorgang nicht freigegeben werden.
+- Vor dem echten Einsatz: Datenschutz-Prüfung, Hinweis an die Mitarbeiter und Probe mit freigegebenen Testfotos.
+  Aus Fotos folgt keine Aussage über Lebensmittelsicherheit oder Schädlingsfreiheit.
 
 ## Test und offene Punkte
 

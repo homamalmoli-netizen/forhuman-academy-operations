@@ -33,6 +33,8 @@ import { registerMaintenance } from './maintenance.js';
 import { registerCompanies } from './companies.js';
 import { registerPosSync } from './pos-sync.js';
 import { registerPosData } from './pos-data.js';
+import { CONTROL_PATH, controlHandler, controlSetup, registerControl } from './control.js';
+import { createAi } from './ai-gateway.js';
 import { registerPhotoControls, photoPolicy, photoConfig, approvedPhotos } from './photo-controls.js';
 import { registerQuality } from './quality.js';
 import { registerAcademyMedia, checklistFor, checkChecklist, resolveSop, unapprovedMedia } from './academy-media.js';
@@ -165,7 +167,7 @@ function stockOf(db, branchId) {
 
 function parseCookies(h = '') {
   const out = {};
-  for (const p of h.split(';')) { const i = p.indexOf('='); if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()); }
+  for (const p of h.split(';')) { const i = p.indexOf('='); if (i > 0) { try { out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()); } catch { /* unlesbares Cookie zählt nicht */ } } }
   return out;
 }
 
@@ -196,8 +198,14 @@ const SEC_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
-export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, photoVision = null, pos = {}, log = () => {} }) {
+export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, photoVision = null, pos = {}, control = {}, log = () => {} }) {
   mkdirSync(uploadDir, { recursive: true });
+  // ForHuman Zentrale und KI: ohne vollständige Einstellung aus, die Academy läuft unverändert
+  const setup = controlSetup(control.env || {});
+  if (setup.error) log('error', `ForHuman Zentrale: Schnittstelle bleibt aus – ${setup.error}`);
+  const ai = createAi({ db, installationId: setup.config?.installationId, url: control.env?.AI_GATEWAY_URL, secret: control.secret, fetchImpl: control.fetch, log });
+  const handleControl = controlHandler({ db, config: setup.config, readBody, aiKey: ai.publicKey, log });
+  photoVision ||= ai.photoVision;
   const routes = [];
   const route = (method, path, handler, opts = {}) => {
     handler.raw = !!opts.raw;
@@ -307,7 +315,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     // Anleitungsfotos (SOP) sind filialübergreifend sichtbar – nur Arbeitsschritte, keine Personen
     if (m.purpose !== 'sop') needBranch(ctx, m.branch_id);
     // Persönliche Nachweise: nur die Person selbst und die Leitung der Filiale
-    if (['certificate','photo_control'].includes(m.purpose) && m.uploaded_by !== ctx.user.id && !can(ctx.user, m.branch_id, 'manager', 'admin')) throw forbidden();
+    if (['certificate','photo_control'].includes(m.purpose) && m.uploaded_by !== ctx.user.id && !can(ctx.user, m.branch_id, 'manager', 'admin', ...(m.purpose === 'photo_control' ? ['shift_lead'] : []))) throw forbidden();
     const file = join(uploadDir, m.storage_key);
     if (!existsSync(file)) throw notFound();
     const data = readFileSync(file);
@@ -1249,6 +1257,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerCompanies({ route, db, needUser, needAdmin, HttpError, bad, notFound, forbidden });
   const posApi = registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, pos });
   registerPosData({ route, db, needAdmin, needBranch, HttpError, bad, notFound, posApi, qualification, berlinDate });
+  registerControl({ route, db, needAdmin, HttpError, notFound, setup, ai });
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });
   registerReports({ route, db, needUser, needBranch, bad, notFound, forbidden, can, branchIdsFor, SEC_HEADERS });
   registerIncidents({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, notify: ctlNotify, mediaInBranch, j });
@@ -1286,7 +1295,9 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   }
 
   return async function handler(req, res) {
-    const url = new URL(req.url, 'http://local');
+    let url;
+    try { url = new URL(req.url, 'http://local'); } catch { res.writeHead(400, { ...SEC_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end('{"error":"bad_request","message":"Ungültige Anfrage"}'); }
+    if (url.pathname === CONTROL_PATH || url.pathname.startsWith(`${CONTROL_PATH}/`)) return handleControl(req, res, url.pathname);
     const cookies = parseCookies(req.headers.cookie);
     const token = cookies.fh_session;
     const ctx = {

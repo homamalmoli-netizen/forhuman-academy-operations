@@ -1,5 +1,4 @@
 // Startpunkt. Produktion: DATABASE_FILE + UPLOAD_DIR setzen. Demo: DEMO_MODE=1 (immer In-Memory, isoliert).
-import { localPhotoVision } from './photo-vision.js';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -42,9 +41,10 @@ const handler = createApp({
   trustedHosts: (process.env.TRUSTED_QR_HOSTS || 'metro.de').split(',').map((s) => s.trim()).filter(Boolean),
   cookieSecure: process.env.COOKIE_SECURE === '1',
   registrationMail: registrationMailer(process.env, demo),
-  photoVision:localPhotoVision(process.env,demo),
   // In der öffentlichen Demo (jeder ist Admin) gibt es keine POS-Anbindung
   pos: demo ? {} : { secret: process.env.POS_KEY_SECRET },
+  // … und keine Verbindung zur ForHuman Zentrale und damit keine KI
+  control: demo ? {} : { env: process.env, secret: process.env.POS_KEY_SECRET },
   log: (lvl, e) => console.error(new Date().toISOString(), lvl, e),
 });
 
