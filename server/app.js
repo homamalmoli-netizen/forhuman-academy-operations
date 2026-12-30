@@ -16,6 +16,8 @@ import { registerDaily, dailyStatus } from './daily.js';
 import { registerMarinades } from './marinades.js';
 import { registerOil, oilStatus, ensureOilTemplates, oilChangeDue } from './oil.js';
 import { registerAssign, autoAssign, shiftCandidates } from './assign.js';
+import { registerSelfRegistration } from './registration.js';
+import { registerMetro } from './metro.js';
 import { registerAccounts, certStatus } from './accounts.js';
 import { registerTraining } from './training.js';
 import { registerControls, seedControls, berlinToUtc } from './controls.js';
@@ -29,6 +31,12 @@ import { registerReports } from './reports.js';
 import { registerWaste } from './waste.js';
 import { registerOfficeSign } from './office-sign.js';
 import { registerMaintenance } from './maintenance.js';
+import { registerCompanies } from './companies.js';
+import { registerPosSync } from './pos-sync.js';
+import { registerPosData } from './pos-data.js';
+import { CONTROL_PATH, controlHandler, controlSetup, registerControl } from './control.js';
+import { createAi } from './ai-gateway.js';
+import { registerPhotoControls, photoPolicy, photoConfig, approvedPhotos } from './photo-controls.js';
 import { registerQuality } from './quality.js';
 import { registerAcademyMedia, checklistFor, checkChecklist, resolveSop, unapprovedMedia } from './academy-media.js';
 import { registerIncidents, event as problemEvent, checkRetraining, CATEGORIES as PROBLEM_CATEGORIES, PRIORITIES, TEMPLATE_CAT_TO_INCIDENT } from './incidents.js';
@@ -134,6 +142,7 @@ function taskView(db, row, lang, user) {
     completed_by: row.completed_by_name ?? null, completed_at: row.completed_at, measured_value: row.measured_value, note: row.note,
     photos: row.photos ? String(row.photos).split(',').map(Number) : [],
     photo_pair: !!row.photo_pair,
+    photo_control: photoPolicy(db, row),
     materials: row.template_id ? materialsFor(db, row.template_id, lang) : [],
     checklist: ['open', 'rework'].includes(row.status) ? checklistFor(db, row, lang) : null, checklist_done: row.checklist ? j(row.checklist) : null,
     ...(row.category === 'cleaning' || row.zone || row.cleaning_product_id ? cleaningInfo(db, row.branch_id, row.zone, row.cleaning_product_id) : {}),
@@ -190,8 +199,14 @@ const SEC_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
-export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, log = () => {}, officeSign = null }) {
+export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, photoVision = null, pos = {}, control = {}, officeSign = null, log = () => {} }) {
   mkdirSync(uploadDir, { recursive: true });
+  // ForHuman Zentrale und KI: ohne vollständige Einstellung aus, die Academy läuft unverändert
+  const setup = controlSetup(control.env || {});
+  if (setup.error) log('error', `ForHuman Zentrale: Schnittstelle bleibt aus – ${setup.error}`);
+  const ai = createAi({ db, installationId: setup.config?.installationId, url: control.env?.AI_GATEWAY_URL, secret: control.secret, fetchImpl: control.fetch, log });
+  const handleControl = controlHandler({ db, config: setup.config, readBody, aiKey: ai.publicKey, log });
+  photoVision ||= ai.photoVision;
   const routes = [];
   const route = (method, path, handler, opts = {}) => {
     handler.raw = !!opts.raw;
@@ -219,13 +234,15 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   const mediaInBranch = (mediaId, branchId) => {
     if (mediaId == null) return null;
     const m = db.prepare('SELECT * FROM media WHERE id = ?').get(Number(mediaId));
-    if (!m || m.branch_id !== branchId || m.purged_at) throw bad('media', 'Foto ungültig');
+    if (!m || m.branch_id !== branchId || m.purged_at || m.purpose === 'photo_control') throw bad('media', 'Foto ungültig');
     return m.id;
   };
 
+  const registration = registerSelfRegistration({ route, db, needAdmin, HttpError, bad, mailer: registrationMail });
+
   // --- Konfiguration, Anmeldung -------------------------------------------
   route('GET', '/api/config', (ctx) => ({
-    demo, langs: LANGS, trusted_hosts: trustedHosts,
+    demo, langs: LANGS, trusted_hosts: trustedHosts, registration_enabled: registration.enabled(),
     notification_channels: j(db.prepare("SELECT value FROM settings WHERE key = 'notification_channels'").get()?.value, []),
     has_admin: !!db.prepare('SELECT 1 FROM users WHERE is_admin = 1 AND active = 1').get(),
   }));
@@ -262,7 +279,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       const b = db.prepare('SELECT id, code, name FROM branches WHERE id = ?').get(id);
       return { ...b, roles: rolesIn(u, id) };
     });
-    return { id: u.id, username: u.username, display_name: u.display_name, is_admin: u.is_admin, lang: u.lang, must_change_password: u.must_change_password, branches };
+    return { id: u.id, username: u.username, display_name: u.display_name, is_admin: u.is_admin, lang: u.lang, must_change_password: u.must_change_password, branches, ...(u.is_admin ? { registration_pending: db.prepare("SELECT COUNT(*) AS n FROM staff_registrations WHERE status = 'pending'").get().n } : {}) };
   });
   route('PUT', '/api/me/lang', (ctx) => {
     const u = needUser(ctx);
@@ -299,7 +316,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     // Anleitungsfotos (SOP) sind filialübergreifend sichtbar – nur Arbeitsschritte, keine Personen
     if (m.purpose !== 'sop') needBranch(ctx, m.branch_id);
     // Persönliche Nachweise: nur die Person selbst und die Leitung der Filiale
-    if (m.purpose === 'certificate' && m.uploaded_by !== ctx.user.id && !can(ctx.user, m.branch_id, 'manager', 'admin')) throw forbidden();
+    if (['certificate','photo_control'].includes(m.purpose) && m.uploaded_by !== ctx.user.id && !can(ctx.user, m.branch_id, 'manager', 'admin', ...(m.purpose === 'photo_control' ? ['shift_lead'] : []))) throw forbidden();
     const file = join(uploadDir, m.storage_key);
     if (!existsSync(file)) throw notFound();
     const data = readFileSync(file);
@@ -309,18 +326,18 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       let start = range[1] ? Number(range[1]) : Math.max(0, data.length - Number(range[2]));
       let end = range[1] && range[2] ? Math.min(Number(range[2]), data.length - 1) : data.length - 1;
       if (start >= data.length || start > end) { ctx.res.writeHead(416, { ...SEC_HEADERS, 'Content-Range': `bytes */${data.length}` }); ctx.res.end(); return undefined; }
-      ctx.res.writeHead(206, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${data.length}`, 'Content-Length': end - start + 1, 'Cache-Control': 'private, max-age=3600' });
+      ctx.res.writeHead(206, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${data.length}`, 'Content-Length': end - start + 1, 'Cache-Control': ['photo_control','certificate'].includes(m.purpose) ? 'no-store' : 'private, max-age=3600' });
       ctx.res.end(data.subarray(start, end + 1));
       return undefined;
     }
-    ctx.res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Length': data.length, 'Cache-Control': 'private, max-age=3600', 'Content-Disposition': 'inline' });
+    ctx.res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Content-Length': data.length, 'Cache-Control': ['photo_control','certificate'].includes(m.purpose) ? 'no-store' : 'private, max-age=3600', 'Content-Disposition': 'inline' });
     ctx.res.end(data);
     return undefined;
   });
 
   route('GET', '/api/branches', (ctx) => {
     const u = needUser(ctx);
-    return branchIdsFor(db, u).map((id) => db.prepare('SELECT id, code, name FROM branches WHERE id = ?').get(id));
+    return branchIdsFor(db, u).map((id) => db.prepare('SELECT b.id, b.code, b.name, b.company_id, c.name AS company_name FROM branches b JOIN companies c ON c.id = b.company_id WHERE b.id = ?').get(id));
   });
 
   // --- Mitarbeiter: Schicht ---------------------------------------------------
@@ -387,7 +404,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     }
     const isDone = (t) => ['done', 'approved'].includes(t.status);
     const actionable = tasks.filter((t) => ['open', 'rework'].includes(t.status));
-    const next = actionable.find((t) => t.qualified) || null;
+    const next = actionable.find((t) => t.qualified && t.photo_control?.status !== 'pending') || null;
     const groupMap = new Map();
     for (const t of tasks) {
       const key = t.station_id || 0;
@@ -403,6 +420,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       open_trainings: openTrainings(db, branchId).filter((o) => o.user_id === u.id).map((o) => ({ course_id: o.course_id, title: o.title, expired: o.expired })),
       blocked: actionable.filter((t) => !t.qualified).map((t) => ({ id: t.id, title: t.title, icon: t.icon, station: t.station,
         reason: !t.course_ok ? 'course' : 'station', required_course_id: t.required_course_id })),
+      photo_pending: actionable.filter(t=>t.photo_control?.status==='pending').length,
       next,
     };
   });
@@ -470,11 +488,14 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       const lastPest = db.prepare('SELECT created_at FROM pest_checks WHERE branch_id = ? ORDER BY id DESC LIMIT 1').get(branchId);
       if (!lastPest || berlinDate(new Date(lastPest.created_at)) !== berlinDate()) throw new HttpError(409, 'pest_missing', 'Erst die Schädlingskontrolle ausfüllen');
     }
-    const photo = mediaInBranch(ctx.body.media_id, branchId);
-    if (row.requires_photo && !photo) throw bad('photo_required', 'Foto ist Pflicht');
-    const before = row.photo_pair ? mediaInBranch(ctx.body.before_media_id, branchId) : null;
-    if (row.photo_pair && (!before || !photo)) throw bad('photo_pair_required', 'Vorher- und Nachher-Foto sind Pflicht');
-    if (row.photo_pair && before === photo) throw bad('photo_pair_required', 'Vorher und Nachher müssen zwei verschiedene Fotos sein');
+    const policy = photoPolicy(db,row);
+    const run = policy?.id ? db.prepare('SELECT * FROM photo_control_runs WHERE id=?').get(policy.id) : null;
+    const strict = policy ? approvedPhotos(db,run,uploadDir) : null;
+    if(policy && (!strict || run.owner_id!==u.id)) throw new HttpError(409,'photo_control_required','Alle Pflichtfotos und persönliche Freigabe erforderlich');
+    const photo = policy ? strict.at(-1).media_id : mediaInBranch(ctx.body.media_id, branchId);
+    if(row.requires_photo && !photo) throw bad('photo_required','Foto ist Pflicht');
+    const before = !policy && row.photo_pair ? mediaInBranch(ctx.body.before_media_id,branchId) : null;
+    if(!policy && row.photo_pair && (!before || !photo || before===photo)) throw bad('photo_pair_required','Vorher- und Nachher-Foto sind Pflicht und müssen verschieden sein');
     let value = null;
     if (row.measure_unit) {
       value = Number(ctx.body.value);
@@ -486,8 +507,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     return tx(db, () => {
       db.prepare("UPDATE task_occurrences SET status = 'done', completed_by = ?, completed_at = ?, measured_value = ?, note = ?, checklist = ? WHERE id = ?")
         .run(u.id, new Date().toISOString(), value, note, checklist ? JSON.stringify(checklist) : null, row.id);
-      if (before) db.prepare("INSERT INTO task_evidence (occurrence_id, media_id, created_by, kind) VALUES (?,?,?,'before')").run(row.id, before, u.id);
-      if (photo) db.prepare('INSERT INTO task_evidence (occurrence_id, media_id, created_by, kind) VALUES (?,?,?,?)').run(row.id, photo, u.id, row.photo_pair ? 'after' : null);
+      if(strict) for(const e of strict) db.prepare('INSERT INTO task_evidence(occurrence_id,media_id,created_by,kind) VALUES(?,?,?,?)').run(row.id,e.media_id,u.id,policy.slots[e.slot].phase);
+      else {
+        if (before) db.prepare("INSERT INTO task_evidence (occurrence_id, media_id, created_by, kind) VALUES (?,?,?,'before')").run(row.id, before, u.id);
+        if (photo) db.prepare('INSERT INTO task_evidence (occurrence_id, media_id, created_by, kind) VALUES (?,?,?,?)').run(row.id, photo, u.id, row.photo_pair ? 'after' : null);
+      }
       let deviation = null;
       const out = value != null && ((row.limit_min != null && value < row.limit_min) || (row.limit_max != null && value > row.limit_max));
       if (out) {
@@ -582,7 +606,10 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       if (!cat && occ) { cat = TEMPLATE_CAT_TO_INCIDENT[occ.category] || 'other'; db.prepare('UPDATE problems SET category = ? WHERE id = ?').run(cat, p.id); }
       problemEvent(db, p.id, u.id, 'rework', String(ctx.body.note || '').slice(0, 300) || null, occ?.completed_by || null);
       if (occ?.completed_by) checkRetraining(db, branchId, occ.completed_by, cat || 'other', ctlNotify);
-      if (p.occurrence_id) db.prepare("UPDATE task_occurrences SET status = 'rework', completed_by = NULL, completed_at = NULL WHERE id = ?").run(p.occurrence_id);
+      if(p.occurrence_id){
+        db.prepare("UPDATE task_occurrences SET status='rework',completed_by=NULL,completed_at=NULL WHERE id=?").run(p.occurrence_id);
+        db.prepare("UPDATE photo_control_runs SET status='rework',round=round+1,review_note=? WHERE occurrence_id=?").run(String(ctx.body.note||'').slice(0,300),p.occurrence_id);
+      }
       audit(db, { actor: u.id, branch: branchId, action: 'rework', entity: 'problem', id: p.id, payload: { note: ctx.body.note } });
       return { ok: true };
     });
@@ -598,8 +625,13 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       db.prepare("UPDATE problems SET status = 'resolved', manager_note = ?, resolved_by = ?, resolved_at = ? WHERE id = ?").run(note.slice(0, 500), u.id, new Date().toISOString(), p.id);
       problemEvent(db, p.id, u.id, 'resolved', note.slice(0, 300));
       if (p.occurrence_id) {
-        const o = db.prepare('SELECT status FROM task_occurrences WHERE id = ?').get(p.occurrence_id);
-        if (o.status === 'problem') db.prepare("UPDATE task_occurrences SET status = 'approved' WHERE id = ?").run(p.occurrence_id);
+        const o = db.prepare(`${OCC_SELECT} WHERE o.id=?`).get(p.occurrence_id);
+        if(o.status==='problem'){
+          if(photoPolicy(db,o)){
+            db.prepare("UPDATE task_occurrences SET status='rework',completed_by=NULL,completed_at=NULL WHERE id=?").run(o.id);
+            db.prepare("UPDATE photo_control_runs SET status='rework',round=round+1,review_note='Störung bearbeitet – neue Fotokontrolle' WHERE occurrence_id=?").run(o.id);
+          }else db.prepare("UPDATE task_occurrences SET status='approved' WHERE id=?").run(o.id);
+        }
       }
       audit(db, { actor: u.id, branch: branchId, action: 'resolve', entity: 'problem', id: p.id, payload: { note } });
       return { ok: true };
@@ -627,6 +659,8 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (!SHIFTS.includes(shift) || !/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw bad('shift');
     if (db.prepare('SELECT 1 FROM shift_approvals WHERE branch_id = ? AND work_date = ? AND shift = ?').get(branchId, date, shift)) throw new HttpError(409, 'already_approved', 'Schicht ist bereits freigegeben');
     const open = db.prepare("SELECT COUNT(*) n FROM task_occurrences WHERE branch_id = ? AND work_date = ? AND shift = ? AND status IN ('open','rework','problem')").get(branchId, date, shift).n;
+    const strictOpen=db.prepare(`${OCC_SELECT} WHERE o.branch_id=? AND o.work_date=? AND o.shift=? AND o.status IN ('open','rework','problem')`).all(branchId,date,shift).some(r=>photoPolicy(db,r));
+    if(strictOpen)throw new HttpError(409,'photo_control_required','Offene Pflichtfotokontrollen verhindern die Schichtfreigabe');
     const note = String(ctx.body.note || '').trim();
     if (open && note.length < 2) throw bad('open_tasks', `Noch ${open} offene Aufgaben. Bitte Begründung angeben.`);
     return tx(db, () => {
@@ -976,8 +1010,9 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     return { ok: true };
   });
   route('POST', '/api/items', (ctx) => {
-    const u = needUser(ctx);
-    const branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin');
+    // Betreiberentscheidung 23.12.2026: Artikel gelten für alle Gesellschaften und werden nur von der Zentrale gepflegt
+    const u = needAdmin(ctx);
+    const branchId = needBranch(ctx, ctx.body.branch, 'admin');
     const name = String(ctx.body.name || '').trim(), unit = String(ctx.body.unit || '').trim();
     if (!name || !unit) throw bad('item', 'Name und Einheit nötig');
     const metro = String(ctx.body.metro_article_no || '').trim() || null;
@@ -1099,7 +1134,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const code = String(ctx.body.code || '').toLowerCase().trim(), name = String(ctx.body.name || '').trim();
     if (!/^[a-z0-9-]{2,30}$/.test(code) || !name) throw bad('branch', 'Kürzel und Name nötig');
     if (db.prepare('SELECT 1 FROM branches WHERE code = ?').get(code)) throw new HttpError(409, 'duplicate');
-    const id = Number(db.prepare('INSERT INTO branches (code, name) VALUES (?,?)').run(code, name.slice(0, 60)).lastInsertRowid);
+    // Gesellschaft der neuen Filiale: ausdrücklich gewählt, sonst nur wenn es genau eine aktive gibt (nie stillschweigend eine falsche)
+    const activeCompanies = db.prepare('SELECT id FROM companies WHERE active = 1').all().map((c) => c.id);
+    const companyId = ctx.body.company_id !== undefined && ctx.body.company_id !== '' ? Number(ctx.body.company_id) : (activeCompanies.length === 1 ? activeCompanies[0] : null);
+    if (!activeCompanies.includes(companyId)) throw bad('company', 'Bitte eine aktive Gesellschaft für die Filiale wählen');
+    const id = Number(db.prepare('INSERT INTO branches (code, name, company_id) VALUES (?,?,?)').run(code, name.slice(0, 60), companyId).lastInsertRowid);
     seedStations(db, id);
     seedTemplates(db, id);
     seedCalendar(db, id);
@@ -1198,10 +1237,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
 
   registerStations({ route, db, needUser, needBranch, lang, HttpError, bad, forbidden, notFound, j, pickLang });
   registerInventory({ route, db, needUser, needBranch, HttpError, bad });
-  registerDaily({ route, db, needUser, needBranch, HttpError, bad, can, notify });
+  registerDaily({ route, db, needUser, needBranch, HttpError, bad, can, notify, uploadDir });
   registerMarinades({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound, notify });
   registerOil({ route, db, needUser, needBranch, HttpError, bad, notFound, notify });
   registerAssign({ route, db, needUser, needBranch, HttpError, bad, notFound, notify });
+  registerMetro({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound });
   registerAccounts({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound, notify });
   registerTraining({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound });
   const { notify: ctlNotify } = registerControls({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch });
@@ -1211,9 +1251,14 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerGuides({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound });
   registerMaterials({ route, db, needUser, needAdmin, bad, notFound });
   registerCleaningCalendar({ route, db, needUser, needBranch, bad });
-  registerQuality({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, mediaInBranch, notify: ctlNotify, needAdmin });
+  registerPhotoControls({route,db,needUser,needBranch,needAdmin,bad,notFound,forbidden,HttpError,can,readBody,uploadDir,notify:(...args)=>ctlNotify(db,...args),berlinDate,qualification,photoVision});
+  registerQuality({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, mediaInBranch, notify: ctlNotify, needAdmin, uploadDir });
   registerAcademyMedia({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError, audit, branchIdsFor });
   registerMaintenance({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch, notify: ctlNotify });
+  registerCompanies({ route, db, needUser, needAdmin, HttpError, bad, notFound, forbidden });
+  const posApi = registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, pos });
+  registerPosData({ route, db, needAdmin, needBranch, HttpError, bad, notFound, posApi, qualification, berlinDate });
+  registerControl({ route, db, needAdmin, HttpError, notFound, setup, ai });
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });
   registerOfficeSign({ route, db, needUser, HttpError, bad, forbidden, officeSign });
   registerReports({ route, db, needUser, needBranch, bad, notFound, forbidden, can, branchIdsFor, SEC_HEADERS });
@@ -1254,6 +1299,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   return async function handler(req, res) {
     let url;
     try { url = new URL(req.url, 'http://local'); } catch { res.writeHead(400, { ...SEC_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end('{"error":"bad_request","message":"Ungültige Anfrage"}'); }
+    if (url.pathname === CONTROL_PATH || url.pathname.startsWith(`${CONTROL_PATH}/`)) return handleControl(req, res, url.pathname);
     const cookies = parseCookies(req.headers.cookie);
     const token = cookies.fh_session;
     const ctx = {
@@ -1290,7 +1336,9 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       if (out === undefined) return;
       res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(out));
-    } catch (e) {
+    } catch (err) {
+      // Datenbank-Sperre „ein Konto – eine Gesellschaft“ (Trigger) als verständliche Ablehnung statt Serverfehler
+      const e = !(err instanceof HttpError) && String(err?.message).includes('company_mismatch') ? new HttpError(409, 'company_mismatch', 'Dieses Konto gehört zu einer anderen Gesellschaft. Für eine zweite Gesellschaft ein eigenes Konto anlegen.') : err;
       const status = e instanceof HttpError ? e.status : 500;
       if (status === 500) log('error', e);
       if (!res.headersSent) res.writeHead(status, { ...SEC_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -1303,10 +1351,14 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
 export function purgeExpiredMedia(db, uploadDir, now = new Date()) {
   const days = Number(db.prepare("SELECT value FROM settings WHERE key = 'photo_retention_days'").get()?.value || 365);
   const cutoff = new Date(now.getTime() - days * 86400e3).toISOString();
-  const rows = db.prepare('SELECT id, storage_key FROM media WHERE purged_at IS NULL AND created_at < ?').all(cutoff);
+  const rows = db.prepare(`SELECT id, storage_key FROM media WHERE purged_at IS NULL AND created_at < ?
+    AND NOT EXISTS (SELECT 1 FROM certificates c JOIN users u ON u.id=c.user_id
+      JOIN memberships m ON m.user_id=c.user_id AND m.branch_id=c.branch_id
+      WHERE c.media_id=media.id AND c.type='ifsg43' AND c.status IN ('approved','pending') AND u.active=1)`).all(cutoff);
   for (const r of rows) {
     try { unlinkSync(join(uploadDir, r.storage_key)); } catch { /* bereits entfernt */ }
     db.prepare('UPDATE media SET purged_at = ? WHERE id = ?').run(now.toISOString(), r.id);
+    db.prepare("UPDATE photo_control_evidence SET digest='' WHERE media_id=?").run(r.id);
   }
   if (rows.length) audit(db, { action: 'purge_media', entity: 'media', payload: { count: rows.length, days } });
   return rows.length;

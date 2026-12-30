@@ -174,6 +174,7 @@ export function registerAssign({ route, db, needUser, needBranch, HttpError, bad
     tx(db, () => {
       db.prepare("UPDATE task_occurrences SET status = 'rework', assigned_to = COALESCE(completed_by, assigned_to), assignment_mode = 'manual', started_at = NULL, started_by = NULL, note = ? WHERE id = ?")
         .run(`Zurückgegeben: ${note.slice(0, 300)}`, o.id);
+      db.prepare("UPDATE photo_control_runs SET status='rework',round=round+1,review_note=? WHERE occurrence_id=?").run(note.slice(0,300),o.id);
       notify(db, branchId, 'return', `Zurück zur Nacharbeit: ${JSON.parse(o.title).de} – ${note.slice(0, 120)}`, `task:${o.id}`);
       audit(db, { actor: u.id, branch: branchId, action: 'return', entity: 'task', id: o.id, payload: { note, previous_by: o.completed_by, previous_at: o.completed_at } });
     });

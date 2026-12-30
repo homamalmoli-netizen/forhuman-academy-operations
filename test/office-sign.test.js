@@ -10,6 +10,7 @@ import { createApp } from '../server/app.js';
 import { seedDemo } from '../server/seed.js';
 import { officeSignFromEnv } from '../server/office-sign.js';
 import { Client } from './helpers.js';
+import { createSession } from '../server/auth.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const KEY = 'sgn_' + 'a'.repeat(43);
@@ -72,6 +73,14 @@ describe('Digitale Unterschrift über das Digital Office', () => {
     assert.equal((await srv.client().get('/api/office-sign')).status, 401);
     for (const p of ['/api/office-sign', '/api/office-sign/templates', '/api/office-sign/envelopes', `/api/office-sign/pdf?id=${ID}`]) assert.equal((await mgr.get(p)).status, 403);
     assert.equal((await mgr.post('/api/office-sign/send', send)).status, 403);
+    // Franchisenehmer (Gesellschafts-Admin) hat Leitungsrechte nur in seiner Gesellschaft – die Unterschrift bleibt beim Betreiber
+    const fid = Number(srv.db.prepare("INSERT INTO users (username, display_name, password_hash) VALUES ('franchise.fiktiv', 'Franchisenehmer (fiktiv)', 'x')").run().lastInsertRowid);
+    srv.db.prepare('INSERT INTO company_admins (company_id, user_id) VALUES (1, ?)').run(fid);
+    const fr = srv.client(); fr.cookie = 'fh_session=' + createSession(srv.db, fid);
+    assert.equal((await fr.get('/api/staff?branch=1')).status, 200); // angemeldet und Leitung
+    for (const p of ['/api/office-sign', '/api/office-sign/templates', '/api/office-sign/envelopes', `/api/office-sign/pdf?id=${ID}`]) assert.equal((await fr.get(p)).status, 403);
+    assert.equal((await fr.post('/api/office-sign/send', send)).status, 403);
+    assert.equal((await fr.post('/api/office-sign/withdraw', { id: ID })).status, 403);
     assert.equal(office.calls.length, 0); // nichts ging an das Office
   });
 

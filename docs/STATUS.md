@@ -262,3 +262,19 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Protokoll (audit_log) ohne Namen/E-Mail der Unterzeichner; keine Migration
 - Tests: test/office-sign.test.js (gegen nachgebaute Office-Schnittstelle, fiktive Daten)
 - Offen: braucht Office-PR #94 im Betrieb und einen dort erzeugten Schlüssel (System „academy“)
+
+## Verbindung zur ForHuman Zentrale und KI-Vorprüfung (30.12.2026, Entwurf)
+- Baut auf #53 auf. Kopplung je Gesellschaft per Einmal-Code, Zustandsmeldung, eigenes Schlüsselpaar; Einzelheiten `docs/ZENTRALE.md`
+- KI nur über das Gateway der Zentrale; der lokale Weg (Ollama) aus #46 ist entfernt. Erste Funktion: Vorprüfung von Pflichtfotos als Hinweis
+- Freigabe von Pflichtfotos jetzt auch durch die Schichtleitung (Entscheidung Betreiber 23.12.2026), nie der eigenen Fotos
+- Migration am Ende der Liste; Tests: `test/control.test.js`, `test/ai-gateway.test.js`, `test/photo-controls.test.js`
+- Offen: Gegenstück in der Zentrale (Funktion `foto_kontrolle`), Probe mit laufender Zentrale, Datenschutz-Prüfung vor echten Fotos
+
+## Sammelstand 31.12.2026 (Branch claude/academy-sammelstand-3112, noch nicht freigegeben)
+- Enthält auf dem Hauptstand (#54 Office-Unterschrift, #56) die Kette #43, #44, #45, #46, #47, #51, #52, #53, #55
+- Migrationen 31–38 hängen hinten an, keine doppelten Nummern gegenüber dem Hauptstand (30)
+- Behoben: Die Migration „Gesellschaften“ (34) brach ab, sobald schon Filialen vorhanden waren – der Server wäre nach dem Update nicht gestartet. Jetzt läuft sie mit ausdrücklicher Nachprüfung der Verweise; Test: `test/migration-update.test.js` (gefüllte Datenbank von Stand 30)
+- Alle vorhandenen Filialen gehören nach dem Update zu „Gesellschaft 1“ (Name und Zuordnung danach vom Betreiber zu prüfen)
+- Digitale Unterschrift bleibt allein beim Betreiber, auch für Gesellschafts-Admins gesperrt (`test/office-sign.test.js`)
+- Zu beachten: Die Arbeitgeberbelehrung (§43 Abs. 4) zählt seit #47 nur in der Filiale, in der der Nachweis bestätigt wurde. Wer in zwei Filialen arbeitet, braucht sie nach dem Update in beiden; Frist (24 Monate) unverändert
+- Vor dem Update im Betrieb: Sicherung der Datenbank und Probelauf mit einer Kopie
