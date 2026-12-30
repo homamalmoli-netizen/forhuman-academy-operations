@@ -2,6 +2,41 @@
 
 Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch automatische Tests abgedeckt (`npm test`, `npm run e2e`).
 
+## Hauptauftrag #20 – verbindliche Fassung vom 23.12.2026: offene Aufgaben
+
+Maßgeblich ist Issue #20 (Fassung 23.12.2026). Geändert: Die Academy wird mit dem ForHuman POS verbunden; Lagerbestand und Inventur bleiben. Unverändert: keine Arbeitszeiterfassung. Nichts gilt als fertig ohne Testnachweis. Kein Merge ohne Betreiberfreigabe.
+
+### Unabhängige Prüfung der PRs #43–#47 (23.12.2026, neu ausgeführt, Node 22.24)
+
+| PR | Commit | `npm test` | Browser-E2E (390×844) | Befund |
+|---|---|---|---|---|
+| main | 4c343dd | 164/164 | – | Ausgangsstand |
+| #43 Personalregistrierung | 6a7966c | 170/170 | CI grün | kein Fehler gefunden |
+| #44 METRO | 37e694e | 176/176 | CI grün | kein Fehler gefunden |
+| #45 HACCP-Prüfungen | 39f51d8 | 180/180 | CI grün | kein Fehler gefunden |
+| #46 Fotokontrolle, Schädlinge | b2984fa | 187/187 | CI grün (b2984fa) | CI-Fehler behoben: Chromes Testbild wurde von der Foto-Qualitätsprüfung zu Recht abgelehnt (`photo_quality`); Test nutzt jetzt ein realistisches fiktives Kamerabild. Qualitätsprüfung unverändert |
+| #47 Gesundheitspass, Checkliste | fc09f54 | 188/188 | CI grün (fc09f54) | CI-Fehler behoben: Test wartete auf alte Überschrift „Willkommen“. Eigener mobiler Test für die Checkliste fehlt noch |
+
+Geprüft wurden Testläufe und die Fehlerursachen, noch nicht jede Codezeile (Sicherheits- und Datenschutzprüfung je PR steht aus).
+
+### Offene Aufgaben je Abschnitt
+
+| Nr. | Bereich | Stand | Offen |
+|---|---|---|---|
+| 1 | POS-Anbindung | POS-Seite existiert (POS-PR #545, im Pilot-Stand, ausgeschaltet). Academy: Entwurfs-PR #52 (auf #51) mit Schritt 1–3: Verbindung je Gesellschaft (Schlüssel verschlüsselt), Filialzuordnung, Mitarbeiter-Abgleich mit Vorschau und Schutz vor Massensperre. `npm test` 212/212, Handy-Browsertest grün, gegen nachgebautes POS; unabhängige Prüfung: 5 × P1 behoben. Entwurf des Ganzen: PR #50 | Test gegen echtes POS/Testserver; automatischer Abgleich; Löschung nach 90 Tagen; Selbstregistrierung (#43) zu „Konto beantragen“; Schichtplan, Lagerbestand, Inventur-Vorschlag, Schulungsstand zurück; Freigaben/Gesundheitspass ans POS brauchen eigenen POS-Auftrag |
+| 2 | Franchise-Verwaltung | Entwurfs-PR #51 (auf #47): Gesellschaften über der Filiale, „ein Konto – eine Gesellschaft“ in der Datenbank erzwungen, Franchisenehmer-Admin, Zentralverwaltung des Betreibers. Artikel und Zählrhythmus pflegt nur die Zentrale (Entscheidung 23.12.). `npm test` 198/198, Browser-Kette grün; unabhängige Sicherheitsprüfung: 1 × P0, 1 × P1 behoben | Nachprüfung der Korrekturen; Leitung A kann Konto mit Rolle in Filiale B derselben Gesellschaft zurücksetzen (Altbestand); Betreiber-Vergleich nach Gesellschaft gruppieren; Tablet-Ansicht |
+| 3 | Personal und Schulungen | in PRs #43, #44, #45, #47 programmiert und getestet, nicht gemergt | Freigabe und Merge; Zertifikate als PDF; E-Mail-Erinnerungen (SMTP fehlt); mobiler Test Gesundheitspass |
+| 4 | HACCP | Temperatur, Reinigung, Kontrolllisten, Inventur, Warenverlust auf main; Schädlingsüberwachung in #46 | Schichtübergabe mit Verantwortlichen und Bestätigung als eigene Funktion prüfen/ergänzen; Grenzwerte und Reinigungsmittel fehlen fachlich |
+| 5 | KI-Fotokontrolle | #46: Pflichtfoto, lokale Qualitätsprüfung, Nachreinigung, Freigabe durch Leitung. KI-Anbindung nur als optionaler lokaler Adapter (`server/photo-vision.js`), nicht eingerichtet und nicht mit echten Fotos geprüft | Lokales KI-Modell auf dem Server einrichten, Erkennung mit echten Fotos aus Halle/NOVA prüfen, Fehlerquote dokumentieren. KI schlägt nur vor |
+| 6 | Technische Fertigstellung | Tests siehe oben; Backup/Restore-Skripte vorhanden | Code-Prüfung je PR, Datenschutz (Fotos, Gesundheitsnachweise, Löschfristen), Backup auf dem Server, Tablet-Ansicht, Serverinstallation, Pilot Halle und NOVA |
+
+### Fachlich zu bestätigen (nicht durch Programmierung lösbar)
+
+- HACCP-Grenzwerte (Temperaturen, Öl/TPM)
+- Verbrauchsfristen, u. a. mariniertes Fleisch
+- Rechtliche Arbeitssperren bei fehlendem Gesundheitspass / fehlender Folgebelehrung
+
+
 ## Umgesetzt und getestet
 
 - Rollen Admin / Filialleitung / Trainer / Mitarbeiter, Filialen Halle und Leuna, Filialtrennung serverseitig (Aufgaben, Probleme, Fotos, Berichte, Bestand, Öl)
