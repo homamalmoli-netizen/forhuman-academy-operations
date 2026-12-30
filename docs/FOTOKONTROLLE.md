@@ -51,11 +51,13 @@ in der Demo immer.
 
 - Die Schichtleitung (oder Leitung) bestätigt je Foto, dass keine Personen oder privaten Dinge zu sehen
   sind, und startet die Prüfung selbst. Nichts läuft automatisch.
-- Übertragen werden das Foto ohne Metadaten und der Name des Blickwinkels, keine Namen, keine Filiale.
+- Übertragen werden das Foto ohne Metadaten, der Name des Blickwinkels, die Kennungen von Installation und
+  Firma und die Benutzernummer der prüfenden Person (ohne Namen). Keine Filiale, keine Namen.
 - Mögliche Ergebnisse: Schmutz, Schädlingsspuren, unklar, nichts Sichtbares, private Inhalte.
 - Das Ergebnis ist nur ein Hinweis. Freigeben kann nur ein Mensch, nie die eigenen Fotos. Bei einem
   Verdacht muss die Freigabe begründet werden.
-- Jedes Foto wird höchstens einmal erfolgreich ausgewertet und bezahlt.
+- Je Foto höchstens zwei KI-Versuche; nach einem brauchbaren Ergebnis keiner mehr. Auch eine unbrauchbare oder
+  verlorene Antwort kostet. Während die KI prüft, kann der Vorgang nicht freigegeben werden.
 - Vor dem echten Einsatz: Datenschutz-Prüfung, Hinweis an die Mitarbeiter und Probe mit freigegebenen Testfotos.
   Aus Fotos folgt keine Aussage über Lebensmittelsicherheit oder Schädlingsfreiheit.
 

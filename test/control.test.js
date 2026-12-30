@@ -65,7 +65,8 @@ describe('Kopplung', () => {
     for (const p of ['/api/control/v1', '/api/control/v1/x', '/api/control/v1/health/', '/api/control/v1/../../me']) assert.notEqual((await zentrale(p, token())).status, 200);
   });
   test('Codes nur für den Betreiber', async () => {
-    for (const p of ['manager_halle', 'employee_halle']) { const u = await s.client().as(p); assert.equal((await u.get(C)).status, 403); assert.equal((await u.post(`${C}/1/code`)).status, 403); assert.equal((await u.req('DELETE', `${C}/1`)).status, 403); }
+    for (const p of ['manager_halle', 'employee_halle']) { const u = await s.client().as(p); assert.equal((await u.get(C)).status, 403); assert.equal((await u.post(`${C}/1/code`)).status, 403); assert.equal((await u.req('DELETE', `${C}/1`)).status, 403); assert.equal((await u.post('/api/control/ai-key/renew')).status, 403); }
+    assert.equal((await a.post('/api/control/ai-key/renew')).data.error, 'key_ok');
     assert.equal((await s.client().get(C)).status, 401); assert.equal((await a.post(`${C}/999/code`)).status, 404);
   });
   test('Code gilt einmal, Token gilt einmal, Name kommt zurück, nichts steht im Klartext', async () => {
@@ -87,6 +88,10 @@ describe('Kopplung', () => {
     const alt = await code(zwei), neu = await code(zwei); assert.equal((await zentrale(P, token(paar()), { code: alt })).status, 404);
     s.db.prepare("UPDATE control_pairing_codes SET expires_at = '2020-01-01T00:00:00.000Z'").run(); assert.equal((await zentrale(P, token(paar()), { code: neu })).status, 404); assert.equal((await stand(zwei)).code_valid_until, null);
     const c = await code(zwei); await a.patch(`/api/companies/${zwei}`, { active: false }); assert.equal((await zentrale(P, token(paar()), { code: c })).status, 404); assert.equal((await a.post(`${C}/${zwei}/code`)).data.error, 'company_inactive');
+  });
+  test('zehnmal gleichzeitig eingelöst: genau eine Kopplung; Übergröße ohne Wirkung', async () => {
+    await a.req('DELETE', `${C}/1`); const c = await code(); await zentrale(P, token(paar()), { code: c, x: 'x'.repeat(9000) }).catch(() => null); assert.equal((await stand()).coupled, false);
+    const r = await Promise.all(Array.from({ length: 10 }, () => zentrale(P, token(paar()), { code: c }))); assert.deepEqual(r.map((x) => x.status).sort(), [201, ...Array(9).fill(404)]);
   });
   test('falsche Token sperren die Zentrale nicht aus', async () => {
     let last; for (let i = 0; i < 25; i++) last = await zentrale(H, 'a.b.c'); assert.equal(last.status, 429); assert.equal((await zentrale(H, token())).status, 200);

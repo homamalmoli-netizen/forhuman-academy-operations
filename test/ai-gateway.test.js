@@ -53,7 +53,9 @@ test('Adresse: nur https ohne Zugangsdaten', () => {
 });
 test('Schlüsselpaar: bleibt nach Neustart gleich, privat nur verschlüsselt, falsches Geheimnis = keine KI', async () => {
   const { ai, make, db } = aufbau(), k = ai.publicKey(); assert.equal(make().publicKey(), k); assert.match(db.prepare('SELECT private_key_enc e FROM control_identity').get().e, /^v1:/);
-  const f = createAi({ db, installationId: 'inst-academy-1', url: URL_, secret: 'ein-anderes-geheimnis-fuer-tests-9876543210' }); assert.equal(f.publicKey(), null); await assert.rejects(f.photoVision(Buffer.from('x'), 'x', wer), code('nicht_eingerichtet'));
+  const f = createAi({ db, installationId: 'inst-academy-1', url: URL_, secret: 'ein-anderes-geheimnis-fuer-tests-9876543210', fetchImpl: async () => { throw new TypeError('netz'); } }); assert.equal(f.publicKey(), null); assert.equal(f.state(), 'key_unreadable'); assert.equal(f.photoVision.ready(1), false); await assert.rejects(f.photoVision(Buffer.from('x'), 'x', wer), code('nicht_eingerichtet'));
+  assert.equal(ai.renewKey(), null); assert.equal(ai.publicKey(), k); // lesbar: nie ersetzen
+  const n = f.renewKey(); assert.ok(n && n !== k); assert.equal(f.state(), 'ready'); assert.equal(await f.photoVision(Buffer.from('x'), 'x', wer).catch((e) => e.code), 'nicht_erreichbar');
 });
 test('kein direkter Weg zu einem KI-Anbieter im Programm', () => {
   const dir = new URL('../server/', import.meta.url);

@@ -122,6 +122,15 @@ export function registerControl({ route, db, needAdmin, HttpError, notFound, set
       return { code, expires_at };
     });
   });
+  route('POST', '/api/control/ai-key/renew', (ctx) => {
+    const u = needAdmin(ctx);
+    return tx(db, () => {
+      const key = ai.renewKey();
+      if (!key) throw new HttpError(409, 'key_ok', 'Der KI-Schlüssel ist lesbar oder die Verbindung ist nicht eingerichtet – nichts geändert');
+      audit(db, { actor: u.id, action: 'control_ai_key_renewed', entity: 'control' });
+      return { public_key: key };
+    });
+  });
   // Lösen geht auch bei ausgeschalteter Schnittstelle
   route('DELETE', '/api/control/couplings/:company', (ctx) => {
     const u = needAdmin(ctx), c = company(ctx.params.company);

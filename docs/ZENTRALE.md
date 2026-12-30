@@ -7,7 +7,7 @@ Die Academy bleibt eigenständig: Ist die Zentrale nicht erreichbar oder die KI 
 | Einstellung | Bedeutung |
 |---|---|
 | `CONTROL_INSTALLATION_ID`, `CONTROL_PUBLIC_KEY` | Zeigt die Zentrale nach „Schlüssel erzeugen“. Beide oder keine; eine falsche Angabe schaltet nur diese Verbindung ab. Nicht geheim. |
-| `POS_KEY_SECRET` | Vorhandenes Server-Geheimnis (mindestens 32 Zeichen). Verschlüsselt auch den eigenen KI-Schlüssel. Wird es geändert, ist die KI aus, bis das alte wieder gesetzt ist. |
+| `POS_KEY_SECRET` | Vorhandenes Server-Geheimnis (mindestens 32 Zeichen). Verschlüsselt auch den eigenen KI-Schlüssel. Wird es geändert, ist die KI aus, bis das alte wieder gesetzt oder ein neuer Schlüssel erzeugt ist (Knopf unter „ForHuman Zentrale“). |
 | `AI_GATEWAY_URL` | Adresse des KI-Gateways der Zentrale (nur https). Leer = keine KI. |
 
 Auf diesem Server liegt nie ein Schlüssel eines KI-Anbieters.
@@ -16,6 +16,12 @@ Auf diesem Server liegt nie ein Schlüssel eines KI-Anbieters.
 
 Leitung → Benutzer & Filialen → ForHuman Zentrale: je Gesellschaft einen Einmal-Code erzeugen (15 Minuten,
 einmal gültig) und in der Zentrale eingeben. Lösen geht jederzeit, danach auch in der Zentrale lösen.
+
+## Nach dem Einspielen einer Sicherung
+
+Die Sicherung enthält Kopplung und KI-Schlüssel (verschlüsselt). Stammt sie von **vor** der Einrichtung, fehlt beides:
+In der Zentrale die Kopplung lösen, hier einen neuen Code erzeugen und neu koppeln, dann „Verbindung prüfen“ und den
+neuen KI-Schlüssel übernehmen.
 
 ## Schnittstelle (`/api/control/v1`)
 

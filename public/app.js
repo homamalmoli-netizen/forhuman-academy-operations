@@ -2423,11 +2423,12 @@ function controlSection(d) {
   const when = (t) => new Date(t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
   const k = S.controlCode;
   if (k && !d.companies.some((c) => c.company_id === k.company && c.code_valid_until === k.expires_at)) S.controlCode = null;
-  const aiState = { ready: 'eingerichtet', control_off: 'wartet auf die Verbindung zur Zentrale', secret_missing: 'Server-Geheimnis POS_KEY_SECRET fehlt', url_missing: 'Adresse AI_GATEWAY_URL fehlt', url_invalid: 'Adresse AI_GATEWAY_URL ist ungültig (nur https)' }[d.ai.state];
+  const aiState = { ready: 'eingerichtet', control_off: 'wartet auf die Verbindung zur Zentrale', secret_missing: 'Server-Geheimnis POS_KEY_SECRET fehlt', key_unreadable: 'aus – der KI-Schlüssel ist nicht lesbar (Server-Geheimnis POS_KEY_SECRET geändert?)', url_missing: 'Adresse AI_GATEWAY_URL fehlt', url_invalid: 'Adresse AI_GATEWAY_URL ist ungültig (nur https)' }[d.ai.state];
   return `<h2 id="control">ForHuman Zentrale</h2>
     <p class="note">Verbindet eine Gesellschaft mit der ForHuman Zentrale. Die Academy läuft auch ohne Kopplung und ohne KI normal weiter.</p>
     ${d.available ? '' : `<p class="bad-text">${esc(d.setup_error ? `${d.setup_error}.` : 'Die Verbindung ist auf diesem Server noch nicht eingerichtet.')} Das macht, wer den Server betreut.</p>`}
     ${d.available ? `<p>KI auf diesem Server: ${esc(aiState)}</p>${d.ai.public_key ? `<details class="card"><summary>Öffentlicher KI-Schlüssel (nicht geheim, zum Vergleich in der Zentrale)</summary><p class="invite-code">${esc(d.ai.public_key)}</p></details>` : ''}` : ''}
+    ${d.ai.state === 'key_unreadable' ? `<details class="card"><summary>Neuen KI-Schlüssel erzeugen</summary><p>Nur wenn das alte Server-Geheimnis endgültig verloren ist. Danach den neuen Schlüssel in der Zentrale übernehmen.</p><form data-submit="control-key" class="form"><button class="secondary">Ja, neuen Schlüssel erzeugen</button></form></details>` : ''}
     ${d.companies.map((c) => `<section class="card control-card" data-company="${c.company_id}"><h3>${esc(c.company_name)} <span class="badge ${c.coupled ? 'ok' : 'warn'}">${c.coupled ? 'gekoppelt' : 'nicht gekoppelt'}</span></h3>
       ${c.coupled ? `<p>Gekoppelt seit ${esc(when(c.paired_at))}</p><details><summary>Kopplung lösen</summary><p>Die Zentrale erreicht diese Gesellschaft danach nicht mehr, und die KI ist für sie aus. Löse die Kopplung auch in der Zentrale.</p>
         <form data-submit="control-uncouple" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="control-uncouple">Ja, Kopplung lösen</button></form></details>`
@@ -3035,6 +3036,7 @@ document.addEventListener('submit', async (ev) => {
       case 'company-admin-remove': await api('DELETE', `/api/companies/${form.dataset.id}/admins/${form.dataset.user}`); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'control-code': { const r = await post(`/api/control/couplings/${form.dataset.id}/code`); S.controlCode = { company: Number(form.dataset.id), ...r }; break; }
       case 'control-uncouple': await api('DELETE', `/api/control/couplings/${form.dataset.id}`); S.controlCode = null; S.flash = { type: 'ok', text: 'Kopplung gelöst. Bitte auch in der Zentrale lösen.' }; break;
+      case 'control-key': await post('/api/control/ai-key/renew'); S.flash = { type: 'ok', text: 'Neuer KI-Schlüssel erzeugt. Bitte in der Zentrale übernehmen.' }; break;
       case 'control-refresh': break;
       case 'pos-conn': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { base_url: fd.base_url, ...(fd.key ? { key: fd.key } : {}), enabled: !!fd.enabled }); delete S.pos.stores[form.dataset.id]; delete S.pos.preview[form.dataset.id]; S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'pos-shifts-sync': { const r = await post(`/api/pos/connections/${form.dataset.id}/shifts/sync`); S.flash = { type: 'ok', text: `Schichtplan geholt: ${r.shifts} Schichten${r.skipped ? `, ${r.skipped} ohne Zuordnung übersprungen` : ''}` }; break; }

@@ -1509,7 +1509,9 @@ const MIGRATIONS = [
     created_by INTEGER NOT NULL REFERENCES users(id)
   );
   CREATE TABLE control_jti (jti TEXT PRIMARY KEY, at TEXT NOT NULL);
-  CREATE TABLE control_identity (id INTEGER PRIMARY KEY CHECK (id = 1), public_key TEXT NOT NULL, private_key_enc TEXT NOT NULL);`,
+  CREATE TABLE control_identity (id INTEGER PRIMARY KEY CHECK (id = 1), public_key TEXT NOT NULL, private_key_enc TEXT NOT NULL);
+  -- bezahlte oder unklare KI-Versuche je Foto
+  ALTER TABLE photo_control_evidence ADD COLUMN ai_tries INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function openDb(file = ':memory:') {

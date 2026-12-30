@@ -124,3 +124,24 @@ test('AI pre-check cannot release a photo; concern requires human justification;
   assert.equal((await l.post('/api/photo-controls/'+own+'/analyze',{slot:0,no_people:true})).status,403);
  }finally{await srv.close();}
 });
+
+test('AI attempts are limited per photo, refusals are free, no approval or lost finding while the AI is running',async()=>{
+ const {AiError}=await import('../server/ai-gateway.js');
+ let next,calls=0;const srv=await startServer({photoVision:async()=>{calls++;return next();}});
+ try{
+  const a=await srv.client().as('admin'),m=await srv.client().as('manager_halle'),e=await srv.client().as('employee_halle');
+  await a.req('PUT','/api/photo-controls/config',{branch:HALLE,enabled:true,views:2});
+  const p=(await m.post('/api/pest/points',{branch:HALLE,code:'AI-03',location:'Demo',kind:'monitor'})).data.id,r=(await e.post('/api/photo-controls/point/'+p)).data.id;
+  for(let i=0;i<2;i++)await e.req('POST',`/api/photo-controls/${r}/capture?slot=${i}&privacy=1`,undefined,{raw:{data:png(300+i),type:'image/png'}});
+  await e.post('/api/photo-controls/'+r+'/submit',{result:'clear'});
+  const run=(slot=0)=>m.post('/api/photo-controls/'+r+'/analyze',{slot,no_people:true}),ok={decision:'approved',no_people:true};
+  next=()=>{throw new AiError('budget_erschoepft');};for(let i=0;i<4;i++)assert.match((await run()).data.message,/Budget/);
+  next=()=>{throw new AiError('antwort_ungueltig');};for(let i=0;i<5;i++)assert.equal((await run()).status,409);
+  assert.equal(calls,6);assert.equal((await run()).data.error,'vision_tries');
+  let free;next=()=>new Promise(x=>{free=()=>x('possible_pest');});const waiting=run(1);while(!free)await new Promise(x=>setTimeout(x,5));
+  assert.equal((await m.post('/api/photo-controls/'+r+'/review',ok)).data.error,'vision_busy');
+  free();assert.equal((await waiting).data.result,'possible_pest');
+  assert.equal((await m.post('/api/photo-controls/'+r+'/review',ok)).data.error,'note');
+  assert.equal((await m.post('/api/photo-controls/'+r+'/review',{...ok,note:'Vor Ort geprüft'})).status,200);
+ }finally{await srv.close();}
+});

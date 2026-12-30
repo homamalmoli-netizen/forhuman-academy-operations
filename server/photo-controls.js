@@ -2,13 +2,14 @@ import {randomBytes} from 'node:crypto';
 import {writeFileSync,unlinkSync,existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tx,audit} from './db.js';
-import {VISION_RESULTS,aiText} from './ai-gateway.js';
+import {VISION_RESULTS,aiFree,aiText} from './ai-gateway.js';
 import {inspectPhoto} from './photo-quality.js';
 import {workGate} from './readiness.js';
 import {event as problemEvent} from './incidents.js';
 import {stationAccess} from './stations.js';
 
 // Endgültige Freigabe durch die Schichtleitung (Betreiber, 23.12.2026) – nie der eigenen Fotos
+const MAX_AI_TRIES=2; // je Foto: unbrauchbare oder verlorene Antworten kosten trotzdem
 const REVIEWERS=['shift_lead','manager','admin'];
 const label=(de,ar,en=de,tr=en)=>({de,ar,en,tr});
 const points={
@@ -168,7 +169,7 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
      audit(db,{actor:u.id,branch:r.branch_id,action:'photo_submit',entity:'photo_control',id:r.id,payload:{round:r.round,suspect:ctx.body.result==='suspect'}});return {ok:true};
    });
  });
- const visionBusy=new Set();
+ const visionBusy=new Map(); // Filiale → Vorgang, dessen Foto gerade geprüft wird
  route('POST','/api/photo-controls/:id/analyze',async ctx=>{
    const r=load(ctx.params.id),u=needUser(ctx);needBranch(ctx,r.branch_id,...REVIEWERS);
    if(r.owner_id===u.id)throw forbidden();
@@ -179,9 +180,12 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
    if(!e||e.purged_at||!existsSync(join(uploadDir,e.storage_key)))throw bad('photo_missing');
    if(e.ai_result)return {result:e.ai_result}; // Foto ist unveränderlich: nie zweimal bezahlen
    if(visionBusy.has(r.branch_id))throw conflict('vision_busy','Die KI prüft gerade ein anderes Foto dieser Filiale');
-   visionBusy.add(r.branch_id);let result;
+   if(e.ai_tries>=MAX_AI_TRIES)throw conflict('vision_tries','Für dieses Foto gab es schon zwei KI-Versuche. Bitte selbst prüfen.');
+   // Versuch vor dem Aufruf zählen: Auch ein Abbruch mittendrin kann bezahlt sein
+   const tries=n=>db.prepare('UPDATE photo_control_evidence SET ai_tries=ai_tries+? WHERE media_id=?').run(n,e.media_id);
+   tries(1);visionBusy.set(r.branch_id,r.id);let result;
    try{result=await photoVision(readFileSync(join(uploadDir,e.storage_key)),JSON.parse(r.slots)[slot].text.en,{branchId:r.branch_id,userId:u.id});}
-   catch(e2){throw conflict('vision_unavailable',aiText(e2?.code));}
+   catch(e2){if(aiFree(e2?.code))tries(-1);throw conflict('vision_unavailable',aiText(e2?.code));}
    finally{visionBusy.delete(r.branch_id);}
    if(!VISION_RESULTS.includes(result))throw conflict('vision_response');
    return tx(db,()=>{
@@ -194,6 +198,7 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
  route('POST','/api/photo-controls/:id/review',ctx=>{
    const r=load(ctx.params.id),u=needUser(ctx);needBranch(ctx,r.branch_id,...REVIEWERS);
    if(r.owner_id===u.id)throw forbidden();if(r.status!=='pending')throw conflict('photo_not_pending');
+   if(visionBusy.get(r.branch_id)===r.id)throw conflict('vision_busy','Die KI prüft gerade ein Foto dieses Vorgangs. Bitte kurz warten.');
    const decision=ctx.body.decision,note=String(ctx.body.note||'').trim().slice(0,500);
    if(!['approved','rework'].includes(decision))throw bad('decision');
    if(decision==='approved'&&(r.finding||ctx.body.no_people!==true))throw bad('photo_review','Verdacht erst klären / keine Personen bestätigen');
