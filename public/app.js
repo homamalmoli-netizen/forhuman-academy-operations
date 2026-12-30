@@ -1214,18 +1214,18 @@ async function viewPhotoControl(id){
    <button id="pc-take" class="primary" data-action="pc-take" data-id="${r.id}" data-slot="${next}" disabled>${esc(tr('pc_capture'))}</button></section>`:'';
  const photos=r.slots.map((s,i)=>{const e=r.evidence.find(x=>x.slot===i);return `<div class="card"><b>${esc(tr('pc_'+s.phase))} · ${esc(pcText(s.text))}</b>
    ${e&&!e.purged_at?`<img class="step-photo" src="/api/media/${e.media_id}" alt="${esc(pcText(s.text))}" loading="lazy"><small>${fmtTime(e.created_at)}</small>${e.ai_result?`<p class="badge warn">${esc(tr('pc_ai_'+e.ai_result))}</p>`:''}
-   ${isManager()&&!mine&&r.status==='pending'&&r.ai_status==='local_available'?`<form data-submit="pc-ai" data-id="${r.id}" data-slot="${i}" class="form"><label><input type="checkbox" name="no_people" required> ${esc(tr('pc_review_privacy'))}</label><button class="secondary">${esc(tr('pc_ai_run'))}</button></form>`:''}`:`<span class="badge warn">${esc(tr('pc_open'))}</span>`}</div>`;}).join('');
+   ${isShiftLead()&&!mine&&r.status==='pending'&&r.ai_status==='available'&&!e.ai_result?`<form data-submit="pc-ai" data-id="${r.id}" data-slot="${i}" class="form"><label><input type="checkbox" name="no_people" required> ${esc(tr('pc_review_privacy'))}</label><button class="secondary">${esc(tr('pc_ai_run'))}</button></form>`:''}`:`<span class="badge warn">${esc(tr('pc_open'))}</span>`}</div>`;}).join('');
  const submit=edit&&next<0?`<form data-submit="pc-submit" data-id="${r.id}" class="card form">
    <label><input type="radio" name="result" value="clear" required> ${esc(tr('pc_clear'))}</label>
    <label><input type="radio" name="result" value="suspect" required> ${esc(tr('pc_suspect'))}</label>
    <label>${esc(tr('note'))}<textarea name="note" maxlength="500"></textarea></label>
    <button class="primary">${esc(tr('pc_submit'))}</button></form>`:'';
- const review=isManager()&&!mine&&r.status==='pending'?`<form data-submit="pc-review" data-id="${r.id}" class="card form">
+ const review=isShiftLead()&&!mine&&r.status==='pending'?`<form data-submit="pc-review" data-id="${r.id}" class="card form">
    <label>${esc(tr('note'))}<textarea name="note" maxlength="500"></textarea></label>
    <label><input type="checkbox" name="no_people"> ${esc(tr('pc_review_privacy'))}</label>
    <button class="primary" value="approved" ${r.finding?'disabled':''}>${esc(tr('pc_approve'))}</button><button class="secondary" value="rework">${esc(tr('pc_reject'))}</button></form>`:'';
  render(seq,`<a class="back-link" href="#/photocontrols">${esc(tr('pc_title'))}</a><h1>${esc(pcText(r.title))}</h1><p>${esc(r.owner)} · ${r.work_date} · ${r.evidence.length}/${r.slots.length}</p>
-   <p class="badge warn">${esc(tr('pc_'+r.status))}</p><p class="note">${esc(tr(r.ai_status==='local_available'?'pc_ai_ready':'pc_ai'))}</p>${r.review_note?`<p class="banner">${esc(r.review_note)}</p>`:''}
+   <p class="badge warn">${esc(tr('pc_'+r.status))}</p><p class="note">${esc(tr(r.ai_status==='available'?'pc_ai_ready':'pc_ai'))}</p>${r.review_note?`<p class="banner">${esc(r.review_note)}</p>`:''}
    ${r.finding?`<p class="banner danger">${esc(tr('pc_suspect'))}: ${esc(r.finding)}</p>`:''}
    <a class="secondary block" href="#/problem/">${esc(tr('btn_problem'))}</a>
    ${camera}<div class="grid2">${photos}</div>${submit}${review}
@@ -2418,8 +2418,26 @@ async function mMissing() {
       return `<details class="card" ${open ? 'open' : ''}><summary><h2>${esc(g)} <small>${items.length}</small></h2></summary><ul class="plain miss-list">${items.map((x) => `<li><span class="badge ${sev[x.severity][0]}">${sev[x.severity][1]}</span> <b>${esc(x.item)}</b><br>${esc(x.need)}</li>`).join('')}</ul></details>`; }).join('') || '<p>Nichts offen.</p>'}`;
 }
 
+// ForHuman Zentrale: Kopplung je Gesellschaft. Der Einmal-Code steht nur im Speicher dieser Seite und verschwindet, sobald er abgelaufen, ersetzt oder benutzt ist.
+function controlSection(d) {
+  const when = (t) => new Date(t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+  const k = S.controlCode;
+  if (k && !d.companies.some((c) => c.company_id === k.company && c.code_valid_until === k.expires_at)) S.controlCode = null;
+  const aiState = { ready: 'eingerichtet', control_off: 'wartet auf die Verbindung zur Zentrale', secret_missing: 'Server-Geheimnis POS_KEY_SECRET fehlt', url_missing: 'Adresse AI_GATEWAY_URL fehlt', url_invalid: 'Adresse AI_GATEWAY_URL ist ungültig (nur https)' }[d.ai.state];
+  return `<h2 id="control">ForHuman Zentrale</h2>
+    <p class="note">Verbindet eine Gesellschaft mit der ForHuman Zentrale. Die Academy läuft auch ohne Kopplung und ohne KI normal weiter.</p>
+    ${d.available ? '' : `<p class="bad-text">${esc(d.setup_error ? `${d.setup_error}.` : 'Die Verbindung ist auf diesem Server noch nicht eingerichtet.')} Das macht, wer den Server betreut.</p>`}
+    ${d.available ? `<p>KI auf diesem Server: ${esc(aiState)}</p>${d.ai.public_key ? `<details class="card"><summary>Öffentlicher KI-Schlüssel (nicht geheim, zum Vergleich in der Zentrale)</summary><p class="invite-code">${esc(d.ai.public_key)}</p></details>` : ''}` : ''}
+    ${d.companies.map((c) => `<section class="card control-card" data-company="${c.company_id}"><h3>${esc(c.company_name)} <span class="badge ${c.coupled ? 'ok' : 'warn'}">${c.coupled ? 'gekoppelt' : 'nicht gekoppelt'}</span></h3>
+      ${c.coupled ? `<p>Gekoppelt seit ${esc(when(c.paired_at))}</p><details><summary>Kopplung lösen</summary><p>Die Zentrale erreicht diese Gesellschaft danach nicht mehr, und die KI ist für sie aus. Löse die Kopplung auch in der Zentrale.</p>
+        <form data-submit="control-uncouple" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="control-uncouple">Ja, Kopplung lösen</button></form></details>`
+        : d.available && c.active ? `${S.controlCode?.company === c.company_id ? `<p class="invite-code" data-testid="control-code">${esc(S.controlCode.code)}</p><p>Gilt nur einmal, bis ${esc(when(c.code_valid_until))}. In der Zentrale eingeben: Systeme → Verbindung → Koppeln.</p>` : ''}
+        <form data-submit="control-code" data-id="${c.company_id}" class="form"><button class="${S.controlCode?.company === c.company_id ? 'secondary' : 'primary'}" data-testid="control-code-create">${S.controlCode?.company === c.company_id ? 'Neuen Code erzeugen' : 'Einmal-Code erzeugen'}</button></form>` : ''}</section>`).join('')}
+    <form data-submit="control-refresh" class="form"><button class="secondary">Stand neu laden</button></form>`;
+}
+
 async function mUsers() {
-  const [users, branches, settings, companies, posConns] = await Promise.all([get('/api/admin/users'), get('/api/branches'), get('/api/admin/settings'), get('/api/companies'), get('/api/pos/connections')]);
+  const [users, branches, settings, companies, posConns, control] = await Promise.all([get('/api/admin/users'), get('/api/branches'), get('/api/admin/settings'), get('/api/companies'), get('/api/pos/connections'), get('/api/control/couplings')]);
   S.pos = S.pos || { stores: {}, preview: {}, invites: null };
   const roleName = { employee: 'Mitarbeiter', shift_lead: 'Schichtführer', trainer: 'Trainer', manager: 'Filialleitung' };
   const when = (t) => (t ? new Date(t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '–');
@@ -2447,6 +2465,7 @@ async function mUsers() {
       <label>Gesellschaft<select name="company_id">${companies.filter((c) => c.active).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label></div><button class="primary">Zuordnen</button></form>
     <form data-submit="company-new" class="form card"><h3>Neue Gesellschaft</h3><div class="grid2"><label>Name<input name="name" required minlength="2" maxlength="120"></label>
       <label>Art<select name="kind">${Object.entries(kindName).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label></div><button class="primary">${icon('add')} Anlegen</button></form>
+    ${controlSection(control)}
     <h2 id="pos">POS-Anbindung</h2>
     <p class="note">Die Academy holt Filialen und Mitarbeiter aus dem ForHuman POS. Der Schlüssel (fha_…) wird im POS unter Einstellungen › Academy-Schnittstelle erzeugt, hier nur verschlüsselt gespeichert und nie wieder angezeigt. Arbeitszeiten werden nicht übertragen.</p>
     ${S.pos.invites ? `<section class="card pos-invites"><h3>Neue Zugänge – Einladungscodes (nur jetzt sichtbar)</h3><table class="tbl"><thead><tr><th>Benutzer</th><th>Code</th></tr></thead><tbody>${S.pos.invites.map((i) => `<tr><td>${esc(i.username)}</td><td class="invite-code">${esc(i.invite_code)}</td></tr>`).join('')}</tbody></table><form data-submit="pos-invites-hide"><button class="secondary">Ausblenden</button></form></section>` : ''}
@@ -2551,7 +2570,7 @@ document.addEventListener('click', async (ev) => {
     if (A === 'sync-now') { await syncNow(true); return route(); }
     if (A === 'draft-discard') { if (!confirm(tr('draft_discard_q'))) return; await Drafts.deleteDraft(el.dataset.id); await refreshDrafts(); return route(); }
     if (A === 'driver-off') { await post(`/api/drivers/${el.dataset.id}/deactivate`, { branch: S.branch }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
-    if (A === 'logout') { await post('/api/logout'); S.me = null; S.pos = null; /* Einladungscodes und POS-Vorschau nicht im Speicher lassen */ location.hash = ''; return route(); }
+    if (A === 'logout') { await post('/api/logout'); S.me = null; S.pos = null; S.controlCode = null; /* Einladungscodes und POS-Vorschau nicht im Speicher lassen */ location.hash = ''; return route(); }
     if (A === 'set-shift') { S.shift = el.dataset.shift; localStorage.setItem('fh_shift', S.shift); S.photo = null; return route(); }
     if (A === 'speak') return speak(el.dataset.text);
     if (A === 'back') return history.back();
@@ -3014,6 +3033,9 @@ document.addEventListener('submit', async (ev) => {
       case 'branch-company': await api('PUT', `/api/branches/${Number(fd.branch_id)}/company`, { company_id: Number(fd.company_id) }); await loadMe(); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'company-admin-add': await api('PUT', `/api/companies/${form.dataset.id}/admins/${Number(fd.user_id)}`); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'company-admin-remove': await api('DELETE', `/api/companies/${form.dataset.id}/admins/${form.dataset.user}`); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'control-code': { const r = await post(`/api/control/couplings/${form.dataset.id}/code`); S.controlCode = { company: Number(form.dataset.id), ...r }; break; }
+      case 'control-uncouple': await api('DELETE', `/api/control/couplings/${form.dataset.id}`); S.controlCode = null; S.flash = { type: 'ok', text: 'Kopplung gelöst. Bitte auch in der Zentrale lösen.' }; break;
+      case 'control-refresh': break;
       case 'pos-conn': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { base_url: fd.base_url, ...(fd.key ? { key: fd.key } : {}), enabled: !!fd.enabled }); delete S.pos.stores[form.dataset.id]; delete S.pos.preview[form.dataset.id]; S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'pos-shifts-sync': { const r = await post(`/api/pos/connections/${form.dataset.id}/shifts/sync`); S.flash = { type: 'ok', text: `Schichtplan geholt: ${r.shifts} Schichten${r.skipped ? `, ${r.skipped} ohne Zuordnung übersprungen` : ''}` }; break; }
       case 'pos-stock-sync': { const r = await post(`/api/pos/connections/${form.dataset.id}/stock/sync`); S.flash = { type: 'ok', text: `Lagerbestand geholt: ${r.items} Artikel in ${r.branches} Filialen` }; break; }

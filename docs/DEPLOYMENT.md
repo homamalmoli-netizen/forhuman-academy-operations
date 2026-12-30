@@ -109,6 +109,7 @@ Datenbank-Migrationen laufen beim Start automatisch (Tabelle `schema_version`).
 
 ## POS-Anbindung (optional)
 
+- ForHuman Zentrale und KI (optional, ohne Einstellung aus): siehe `docs/ZENTRALE.md`
 - `POS_KEY_SECRET` (mindestens 32 zufällige Zeichen) als Umgebungsvariable setzen, z. B. `openssl rand -base64 48`. Damit wird der POS-Schlüssel (`fha_…`) verschlüsselt gespeichert. Ohne die Variable lässt sich kein Schlüssel speichern; die Academy läuft dann ohne POS weiter.
 - Das Geheimnis getrennt von der Datenbank sichern. Geht es verloren, muss im POS ein neuer Schlüssel erzeugt und in der Academy neu eingetragen werden.
 - Einrichten: Leitung › Benutzer & Filialen › POS-Anbindung (nur Betreiber). Nur `https`-Adressen. In der Demo (`DEMO_MODE=1`) ist die Anbindung abgeschaltet.

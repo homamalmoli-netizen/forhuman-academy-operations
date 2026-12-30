@@ -1495,6 +1495,21 @@ const MIGRATIONS = [
   CREATE TRIGGER pos_copies_user AFTER UPDATE OF active, pos_staff_ref, pos_company_id ON users
   WHEN NEW.active = 0 OR NEW.pos_staff_ref IS NULL OR OLD.pos_company_id IS NOT NEW.pos_company_id OR OLD.pos_staff_ref IS NOT NEW.pos_staff_ref
   BEGIN DELETE FROM pos_shifts WHERE user_id = OLD.id; END;`,
+  // ForHuman Zentrale: Kopplung je Gesellschaft (Einmal-Code nur als Fingerabdruck), benutzte Token-Nummern, eigenes Schlüsselpaar für KI-Aufrufe
+  `CREATE TABLE control_couplings (
+    company_id INTEGER PRIMARY KEY REFERENCES companies(id),
+    control_org TEXT NOT NULL,
+    control_company TEXT NOT NULL UNIQUE,
+    paired_at TEXT NOT NULL
+  );
+  CREATE TABLE control_pairing_codes (
+    company_id INTEGER PRIMARY KEY REFERENCES companies(id),
+    code_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES users(id)
+  );
+  CREATE TABLE control_jti (jti TEXT PRIMARY KEY, at TEXT NOT NULL);
+  CREATE TABLE control_identity (id INTEGER PRIMARY KEY CHECK (id = 1), public_key TEXT NOT NULL, private_key_enc TEXT NOT NULL);`,
 ];
 
 export function openDb(file = ':memory:') {
