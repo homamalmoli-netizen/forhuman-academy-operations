@@ -39,7 +39,14 @@ export function userFromToken(db, token) {
   if (!row) return null;
   const memberships = db.prepare(`SELECT m.branch_id, m.role, b.name AS branch_name, b.code AS branch_code
     FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ? AND b.active = 1`).all(row.id);
-  return { ...row, is_admin: !!row.is_admin, must_change_password: !!row.must_change_password, memberships };
+  // Gesellschafts-Admin (Franchisenehmer): Leitungsrechte in allen aktiven Filialen der eigenen Gesellschaft, nirgends sonst.
+  const company_ids = db.prepare('SELECT a.company_id FROM company_admins a JOIN companies c ON c.id = a.company_id WHERE a.user_id = ? AND c.active = 1').all(row.id).map((c) => c.company_id);
+  for (const cid of company_ids) {
+    for (const b of db.prepare('SELECT id, name, code FROM branches WHERE company_id = ? AND active = 1').all(cid)) {
+      if (!memberships.some((m) => m.branch_id === b.id && m.role === 'manager')) memberships.push({ branch_id: b.id, role: 'manager', branch_name: b.name, branch_code: b.code, via_company: true });
+    }
+  }
+  return { ...row, is_admin: !!row.is_admin, must_change_password: !!row.must_change_password, memberships, company_ids };
 }
 
 /** Rollen einer Person in einer Filiale. Admin hat überall alle Rechte. */

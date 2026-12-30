@@ -1300,6 +1300,218 @@ const MIGRATIONS = [
     done_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     PRIMARY KEY (user_id, module_id, module_version, step_index)
   );`,
+  // 31: Self-service registration and one-time email verification.
+  `CREATE TABLE staff_registrations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    display_name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    lang TEXT NOT NULL CHECK (lang IN ('de','ar','en','tr')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    verify_hash TEXT UNIQUE,
+    verify_expires TEXT,
+    verified_at TEXT,
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT,
+    employee_no TEXT UNIQUE COLLATE NOCASE,
+    branch_id INTEGER REFERENCES branches(id),
+    role TEXT,
+    user_id INTEGER UNIQUE REFERENCES users(id),
+    delivery_state TEXT CHECK (delivery_state IN ('sending','sent','failed')),
+    delivery_version INTEGER NOT NULL DEFAULT 0,
+    delivered_at TEXT
+  );
+  CREATE TABLE registration_rate (
+    key TEXT PRIMARY KEY,
+    window_start TEXT NOT NULL,
+    count INTEGER NOT NULL
+  );`,
+  // 32: Persönliche externe METRO-Schulungszuweisungen, isoliert von §43 und internen Prüfungen.
+  `CREATE TABLE metro_assignments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    assigned_by INTEGER NOT NULL REFERENCES users(id),
+    assigned_on TEXT NOT NULL,
+    due_on TEXT NOT NULL,
+    renewal_months INTEGER NOT NULL CHECK(renewal_months BETWEEN 1 AND 36),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    cancelled_at TEXT,
+    cancelled_by INTEGER REFERENCES users(id)
+  );
+  CREATE UNIQUE INDEX idx_metro_active ON metro_assignments(branch_id,user_id) WHERE cancelled_at IS NULL;`,
+  // 33: Strict photo evidence, separate review and rework rounds.
+  `CREATE TABLE photo_control_runs (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    occurrence_id INTEGER REFERENCES task_occurrences(id),
+    pest_point_id INTEGER REFERENCES pest_points(id),
+    work_date TEXT NOT NULL,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    round INTEGER NOT NULL DEFAULT 1,
+    slots TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','pending','rework','approved')),
+    finding TEXT,
+    submitted_at TEXT,
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT,
+    review_note TEXT,
+    CHECK((occurrence_id IS NULL) != (pest_point_id IS NULL))
+  );
+  CREATE UNIQUE INDEX photo_run_task ON photo_control_runs(occurrence_id) WHERE occurrence_id IS NOT NULL;
+  CREATE UNIQUE INDEX photo_run_pest ON photo_control_runs(pest_point_id,work_date) WHERE pest_point_id IS NOT NULL;
+  CREATE TABLE photo_control_evidence (
+    run_id INTEGER NOT NULL REFERENCES photo_control_runs(id),
+    round INTEGER NOT NULL,
+    slot INTEGER NOT NULL,
+    media_id INTEGER NOT NULL UNIQUE REFERENCES media(id),
+    digest TEXT NOT NULL,
+    quality TEXT NOT NULL,
+    ai_result TEXT,
+    ai_checked_at TEXT,
+    PRIMARY KEY(run_id,round,slot)
+  );
+  CREATE INDEX photo_control_digest ON photo_control_evidence(digest);
+  CREATE TABLE photo_control_reviews (
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES photo_control_runs(id),
+    round INTEGER NOT NULL,
+    reviewer_id INTEGER NOT NULL REFERENCES users(id),
+    decision TEXT NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );`,
+  // Gesellschaften (Franchise-Trennung, Hauptauftrag #20 Abschnitt 2): Ebene über der Filiale.
+  // Jede Filiale gehört genau einer Gesellschaft. Ein Konto darf nur in Filialen EINER Gesellschaft Rollen haben
+  // (wer in zwei Gesellschaften arbeitet, bekommt zwei Konten – wie im POS). Der Betreiber (is_admin) steht darüber.
+  `CREATE TABLE companies (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    kind TEXT NOT NULL DEFAULT 'own' CHECK (kind IN ('own','franchise')),
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  INSERT INTO companies (id, name) VALUES (1, 'Gesellschaft 1');
+  ALTER TABLE branches ADD COLUMN company_id INTEGER NOT NULL DEFAULT 1 REFERENCES companies(id);
+  CREATE TABLE company_admins (
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (company_id, user_id)
+  );
+  CREATE TRIGGER memberships_one_company BEFORE INSERT ON memberships
+  WHEN EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id
+               WHERE m.user_id = NEW.user_id AND b.company_id <> (SELECT company_id FROM branches WHERE id = NEW.branch_id))
+    OR EXISTS (SELECT 1 FROM company_admins a WHERE a.user_id = NEW.user_id AND a.company_id <> (SELECT company_id FROM branches WHERE id = NEW.branch_id))
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;
+  CREATE TRIGGER company_admins_one_company BEFORE INSERT ON company_admins
+  WHEN EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = NEW.user_id AND b.company_id <> NEW.company_id)
+    OR EXISTS (SELECT 1 FROM company_admins a WHERE a.user_id = NEW.user_id AND a.company_id <> NEW.company_id)
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;
+  CREATE TRIGGER memberships_one_company_upd BEFORE UPDATE OF user_id, branch_id ON memberships
+  WHEN EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id
+               WHERE m.user_id = NEW.user_id AND m.rowid <> OLD.rowid AND b.company_id <> (SELECT company_id FROM branches WHERE id = NEW.branch_id))
+    OR EXISTS (SELECT 1 FROM company_admins a WHERE a.user_id = NEW.user_id AND a.company_id <> (SELECT company_id FROM branches WHERE id = NEW.branch_id))
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;
+  CREATE TRIGGER company_admins_one_company_upd BEFORE UPDATE OF user_id, company_id ON company_admins
+  WHEN EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = NEW.user_id AND b.company_id <> NEW.company_id)
+    OR EXISTS (SELECT 1 FROM company_admins a WHERE a.user_id = NEW.user_id AND a.rowid <> OLD.rowid AND a.company_id <> NEW.company_id)
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;
+  CREATE TRIGGER branches_company_move BEFORE UPDATE OF company_id ON branches
+  WHEN NEW.company_id <> OLD.company_id AND (
+    EXISTS (SELECT 1 FROM memberships m JOIN memberships o ON o.user_id = m.user_id AND o.branch_id <> m.branch_id JOIN branches ob ON ob.id = o.branch_id WHERE m.branch_id = OLD.id AND ob.company_id <> NEW.company_id)
+    OR EXISTS (SELECT 1 FROM memberships m JOIN company_admins a ON a.user_id = m.user_id WHERE m.branch_id = OLD.id AND a.company_id <> NEW.company_id))
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;`,
+  // POS-Anbindung Schritt 1–3 (Hauptauftrag #20 Abschnitt 1): Verbindung je Gesellschaft, Filial- und Mitarbeiter-Zuordnung.
+  // Bewusst KEINE Arbeitszeit-, Lohn- oder Kontaktfelder – das POS liefert sie nicht und die Academy speichert sie nicht.
+  `CREATE TABLE pos_connections (
+    company_id INTEGER PRIMARY KEY REFERENCES companies(id),
+    base_url TEXT NOT NULL,
+    key_enc TEXT,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    role_map TEXT NOT NULL DEFAULT '{}',
+    last_ok_at TEXT, last_error TEXT, last_sync_at TEXT,
+    updated_by INTEGER REFERENCES users(id),
+    updated_at TEXT NOT NULL
+  );
+  ALTER TABLE branches ADD COLUMN pos_store_id INTEGER;
+  CREATE UNIQUE INDEX branches_pos_store ON branches(company_id, pos_store_id) WHERE pos_store_id IS NOT NULL;
+  ALTER TABLE users ADD COLUMN pos_company_id INTEGER REFERENCES companies(id);
+  ALTER TABLE users ADD COLUMN pos_staff_ref TEXT;
+  ALTER TABLE users ADD COLUMN pos_deactivated_at TEXT;
+  CREATE UNIQUE INDEX users_pos_ref ON users(pos_company_id, pos_staff_ref) WHERE pos_staff_ref IS NOT NULL;`,  // POS-Anbindung Schritt 4–7: Schichtplan (Soll, Lesekopie), Lagerbestand (Lesekopie), Zählvorschläge (Ausgang), Schulungsstand (Zeitpunkt).
+  // Keine Ist-Arbeitszeiten, keine Pausen, keine Preise, keine Lieferanten – das POS liefert sie nicht und hier gibt es dafür keine Spalte.
+  `CREATE TABLE pos_shifts (
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    position TEXT,
+    fetched_at TEXT NOT NULL
+  );
+  CREATE INDEX pos_shifts_branch ON pos_shifts(branch_id, starts_at);
+  CREATE TABLE pos_stock (
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    pos_item_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT,
+    unit TEXT NOT NULL,
+    quantity INTEGER NOT NULL,
+    counted INTEGER NOT NULL,
+    stock_version INTEGER NOT NULL,
+    min_quantity INTEGER,
+    on_order INTEGER NOT NULL DEFAULT 0,
+    reorder_quantity INTEGER NOT NULL DEFAULT 0,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (branch_id, pos_item_id)
+  );
+  CREATE TABLE pos_count_proposals (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    external_id TEXT NOT NULL UNIQUE,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','rejected')),
+    pos_id INTEGER,
+    error TEXT,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    sent_at TEXT
+  );
+  ALTER TABLE pos_connections ADD COLUMN last_training_at TEXT;`,
+  // POS-Lesekopien gehören zur Gesellschaft, zur POS-Filiale und zur verknüpften Person. Ändert sich eines davon, verschwinden sie in derselben
+  // Transaktion (Trigger – gilt für jeden Weg, auch künftige): Gesellschaftswechsel oder neue POS-Zuordnung der Filiale, abgeschaltete oder
+  // umgezogene Verbindung, gesperrte oder entknüpfte Person. Zählvorschläge tragen die Gesellschaft und sind nur für sie sichtbar.
+  `ALTER TABLE pos_count_proposals ADD COLUMN company_id INTEGER REFERENCES companies(id);
+  UPDATE pos_count_proposals SET company_id = (SELECT company_id FROM branches WHERE id = pos_count_proposals.branch_id);
+  CREATE TRIGGER pos_copies_branch AFTER UPDATE OF company_id, pos_store_id ON branches
+  WHEN OLD.company_id IS NOT NEW.company_id OR OLD.pos_store_id IS NOT NEW.pos_store_id
+  BEGIN DELETE FROM pos_shifts WHERE branch_id = OLD.id; DELETE FROM pos_stock WHERE branch_id = OLD.id; END;
+  CREATE TRIGGER pos_copies_connection AFTER UPDATE OF enabled, base_url, key_enc ON pos_connections
+  WHEN NEW.enabled = 0 OR OLD.base_url IS NOT NEW.base_url OR NEW.key_enc IS NULL
+  BEGIN DELETE FROM pos_shifts WHERE company_id = OLD.company_id; DELETE FROM pos_stock WHERE branch_id IN (SELECT id FROM branches WHERE company_id = OLD.company_id); END;
+  CREATE TRIGGER pos_copies_user AFTER UPDATE OF active, pos_staff_ref, pos_company_id ON users
+  WHEN NEW.active = 0 OR NEW.pos_staff_ref IS NULL OR OLD.pos_company_id IS NOT NEW.pos_company_id OR OLD.pos_staff_ref IS NOT NEW.pos_staff_ref
+  BEGIN DELETE FROM pos_shifts WHERE user_id = OLD.id; END;`,
+  // ForHuman Zentrale: Kopplung je Gesellschaft (Einmal-Code nur als Fingerabdruck), benutzte Token-Nummern, eigenes Schlüsselpaar für KI-Aufrufe
+  `CREATE TABLE control_couplings (
+    company_id INTEGER PRIMARY KEY REFERENCES companies(id),
+    control_org TEXT NOT NULL,
+    control_company TEXT NOT NULL UNIQUE,
+    paired_at TEXT NOT NULL
+  );
+  CREATE TABLE control_pairing_codes (
+    company_id INTEGER PRIMARY KEY REFERENCES companies(id),
+    code_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES users(id)
+  );
+  CREATE TABLE control_jti (jti TEXT PRIMARY KEY, at TEXT NOT NULL);
+  CREATE TABLE control_identity (id INTEGER PRIMARY KEY CHECK (id = 1), public_key TEXT NOT NULL, private_key_enc TEXT NOT NULL);
+  -- bezahlte oder unklare KI-Versuche je Foto
+  ALTER TABLE photo_control_evidence ADD COLUMN ai_tries INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function openDb(file = ':memory:') {

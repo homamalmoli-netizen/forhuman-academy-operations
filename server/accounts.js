@@ -3,7 +3,7 @@
 // betriebliche Folgebelehrung; privat gespeichert, Prüfung durch die Leitung. METRO ersetzt §43 nicht.
 import { randomBytes, createHash } from 'node:crypto';
 import { tx, audit } from './db.js';
-import { hashPassword, verifyPassword, createSession, rolesIn, can } from './auth.js';
+import { hashPassword, verifyPassword, createSession, rolesIn, can, loginAllowed, loginFailed, loginSucceeded } from './auth.js';
 import { berlinDate } from './app.js';
 import { openTrainings } from './inventory.js';
 import { HANDBOOK_VERSION } from './handbook.js';
@@ -21,18 +21,36 @@ function newCode() {
 
 export const CERT_TYPES = { ifsg43: 'Belehrung nach §43 Infektionsschutzgesetz', metro_hygiene: 'METRO-Hygieneschulung', ifsg_followup: 'Betriebliche Folgebelehrung (§43)', other: 'Sonstiger Nachweis' };
 const DEFAULT_LINKS = {
-  ifsg43: { text: 'Die Erstbelehrung nach §43 IfSG erfolgt beim zuständigen Gesundheitsamt bzw. einer beauftragten Stelle. Bescheinigung fotografieren und hier hochladen. Der Betreiber kann hier den offiziellen Link seines Gesundheitsamts hinterlegen.', url: '' },
-  metro_hygiene: { text: 'Teilnahmebescheinigung der METRO-Hygieneschulung hochladen. Hinweis: Die METRO-Schulung ersetzt die Belehrung nach §43 IfSG nicht.', url: '' },
+  ifsg43: { text: 'Die Erstbelehrung nach §43 IfSG erfolgt beim zuständigen Gesundheitsamt bzw. einer beauftragten Stelle. Bescheinigung fotografieren und hier hochladen. Bereits vorhandene Bescheinigung hochladen; keine neue Erstbelehrung nur wegen eines Filialwechsels. Zuständigkeit nach Wohnort bzw. Vorgaben des Gesundheitsamts prüfen.', url: '' },
+  metro_hygiene: { text: 'Teilnahmebescheinigung der METRO-Hygieneschulung hochladen. Hinweis: Die METRO-Schulung ersetzt die Belehrung nach §43 IfSG nicht.', url: 'https://www.metro.de/wissen/etraining/haccp' },
 };
 
-export function certLinks(db) {
-  try { return { ...DEFAULT_LINKS, ...JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'cert_links'").get()?.value || '{}') }; } catch { return DEFAULT_LINKS; }
+// Amtliche Einstiegsseiten: Halle bietet Online-Belehrung an, die Gemeinde-Seite
+// für den Saalekreis verlinkt den durch das Gesundheitsamt angebotenen Online-Dienst.
+const LOCAL_IFSG_LINKS = {
+  halle: { url: 'https://halle.de/serviceportal/dienstleistungen/leistung/belehrung-und-bescheinigung-nach-43-i-v-m-42-infektionsschutzgesetz-ehem-gesundheitszeugnis/383569749', authority: 'Gesundheitsamt Halle (Saale)' },
+  leuna: { url: 'https://www.muecheln.de/dienstleistung/anzeigen/id/383569749/bescheinigung-nach-dem-infektionsschutzgesetz-f%C3%BCr-t%C3%A4tigkeiten-mit-lebensmitteln-beantragen.html', authority: 'Gesundheitsamt Saalekreis' },
+};
+const readJson = (value) => { try { return JSON.parse(value || '{}') || {}; } catch { return {}; } };
+export function certLinks(db, branchId = null) {
+  const saved = readJson(db.prepare("SELECT value FROM settings WHERE key = 'cert_links'").get()?.value);
+  const local = LOCAL_IFSG_LINKS[db.prepare('SELECT code FROM branches WHERE id = ?').get(branchId)?.code] || {};
+  const override = branchId == null ? {} : readJson(db.prepare("SELECT value FROM branch_settings WHERE branch_id = ? AND key = 'ifsg_link'").get(branchId)?.value);
+  return {
+    ifsg43: { ...DEFAULT_LINKS.ifsg43, ...saved.ifsg43, ...local, ...override, authority: override.url || (!Object.hasOwn(override, 'url') && saved.ifsg43?.url) ? null : local.authority,
+      // Leere Filial-URL setzt den amtlichen Standard; bisherige globale Sonderlinks bleiben bis zur Filialkonfiguration erhalten.
+      url: override.url || (Object.hasOwn(override, 'url') ? local.url : saved.ifsg43?.url || local.url) || '' },
+    metro_hygiene: { ...DEFAULT_LINKS.metro_hygiene, ...saved.metro_hygiene },
+  };
 }
 
 export function certStatus(db, userId, branchId, type, today = berlinDate()) {
-  const rows = db.prepare('SELECT * FROM certificates WHERE user_id = ? AND type = ? ORDER BY id DESC').all(userId, type);
+  // §43-Nachweis muss für die jeweilige Betriebsstätte einsehbar und geprüft sein.
+  const rows = db.prepare(`SELECT c.*, m.purged_at FROM certificates c LEFT JOIN media m ON m.id=c.media_id
+    WHERE c.user_id = ? AND c.type = ? AND (? <> 'ifsg43' OR c.branch_id = ?) ORDER BY c.id DESC`)
+    .all(userId, type, type, branchId).filter(r => type !== 'ifsg43' || (r.media_id && !r.purged_at));
   const approved = rows.find((r) => r.status === 'approved' && (!r.valid_until || r.valid_until >= today));
-  if (approved) return { state: 'approved', id: approved.id, issued_on: approved.issued_on, valid_until: approved.valid_until };
+  if (approved) return { state: 'approved', id: approved.id, issued_on: approved.issued_on, valid_until: approved.valid_until, ...(type === 'ifsg43' ? { media_id: approved.media_id } : {}) };
   const expired = rows.find((r) => r.status === 'approved' && r.valid_until && r.valid_until < today);
   if (rows[0]?.status === 'pending') return { state: 'pending', id: rows[0].id };
   if (rows[0]?.status === 'rejected') return { state: 'rejected', id: rows[0].id, review_note: rows[0].review_note };
@@ -40,7 +58,7 @@ export function certStatus(db, userId, branchId, type, today = berlinDate()) {
   return { state: 'missing' };
 }
 
-function issueInvite(db, userId, purpose, by) {
+export function issueInvite(db, userId, purpose, by) {
   db.prepare('UPDATE invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(new Date().toISOString(), userId); // alte Codes ungültig
   const code = newCode();
   const expires = new Date(Date.now() + INVITE_DAYS * 86400e3).toISOString();
@@ -53,6 +71,8 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     if (actor.is_admin) return true;
     const t = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(targetId);
     if (!t || t.is_admin) return false;
+    // Gesellschafts-Admins (Franchisenehmer) verwaltet nur der Betreiber – sonst könnte eine Filialleitung deren Konto per Reset übernehmen
+    if (db.prepare('SELECT 1 FROM company_admins WHERE user_id = ?').get(targetId)) return false;
     const tb = db.prepare('SELECT branch_id, role FROM memberships WHERE user_id = ?').all(targetId);
     if (tb.some((m) => m.role === 'manager')) return false; // Filialleitungen verwaltet nur der Betreiber
     return tb.some((m) => can(actor, m.branch_id, 'manager'));
@@ -109,8 +129,10 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     const id = Number(ctx.params.id);
     if (!manageable(u, id) || id === u.id) throw new HttpError(403, 'forbidden', 'Keine Berechtigung');
     const active = ctx.body.active ? 1 : 0;
+    // Vom POS gesperrt (fehlt dort): nur der Betreiber darf wieder freigeben. Manuelle Sperre hat Vorrang vor dem Abgleich.
+    if (active && !u.is_admin && db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_deactivated_at IS NOT NULL').get(id)) throw new HttpError(403, 'pos_locked', 'Dieses Konto wurde durch den POS-Abgleich gesperrt. Freigabe nur durch die Zentrale.');
     tx(db, () => {
-      db.prepare('UPDATE users SET active = ? WHERE id = ?').run(active, id);
+      db.prepare('UPDATE users SET active = ?, pos_deactivated_at = NULL WHERE id = ?').run(active, id);
       if (!active) {
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
         db.prepare('UPDATE invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(new Date().toISOString(), id);
@@ -138,21 +160,29 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
 
   // Einladung/Reset einlösen: eigenes Passwort setzen und anmelden (öffentlich)
   route('POST', '/api/invite/redeem', (ctx) => {
+    const key = 'invite|' + ctx.ip;
+    if (!loginAllowed(key)) throw new HttpError(429, 'rate_limited', 'Zu viele Versuche. Bitte 15 Minuten warten.');
     const code = String(ctx.body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const pw = String(ctx.body.password || '');
-    if (code.length !== 12) throw bad('code', 'Code prüfen (12 Zeichen)');
-    if (pw.length < 10) throw bad('password', 'Passwort mindestens 10 Zeichen');
-    const inv = db.prepare('SELECT * FROM invites WHERE code_hash = ?').get(sha(code));
-    if (!inv || inv.used_at || inv.expires_at < new Date().toISOString()) throw new HttpError(400, 'invalid_code', 'Code ungültig oder abgelaufen – bitte die Leitung um einen neuen Code bitten');
-    const user = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(inv.user_id);
-    if (!user) throw new HttpError(400, 'invalid_code', 'Konto ist deaktiviert');
-    return tx(db, () => {
+    if (code.length !== 12) { loginFailed(key); throw bad('code', 'Code prüfen (12 Zeichen)'); }
+    if (pw.length < 10 || pw.length > 256) throw bad('password', 'Passwort 10–256 Zeichen');
+    const result = tx(db, () => {
+      const inv = db.prepare('SELECT * FROM invites WHERE code_hash = ?').get(sha(code));
+      if (!inv || inv.used_at || inv.expires_at <= new Date().toISOString()) {
+        loginFailed(key);
+        throw new HttpError(400, 'invalid_code', 'Code ungültig oder abgelaufen – bitte die Leitung um einen neuen Code bitten');
+      }
+      const user = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(inv.user_id);
+      if (!user) { loginFailed(key); throw new HttpError(400, 'invalid_code', 'Code ungültig oder abgelaufen'); }
       db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(hashPassword(pw), user.id);
       db.prepare('UPDATE invites SET used_at = ? WHERE id = ?').run(new Date().toISOString(), inv.id);
-      ctx.setCookie(createSession(db, user.id));
+      const session = createSession(db, user.id);
       audit(db, { actor: user.id, action: 'redeem_' + inv.purpose, entity: 'user', id: user.id });
-      return { ok: true, username: user.username };
+      return { session, username: user.username };
     });
+    loginSucceeded(key);
+    ctx.setCookie(result.session);
+    return { ok: true, username: result.username };
   });
 
   route('POST', '/api/password', (ctx) => {
@@ -179,7 +209,7 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     return {
       name: u.display_name, ifsg43: certStatus(db, u.id, branchId, 'ifsg43'), metro_hygiene: certStatus(db, u.id, branchId, 'metro_hygiene'),
       handbook_confirmed: !!handbook?.employee_confirmed_at, open_trainings: openTrainings(db, branchId).filter((o) => o.user_id === u.id).length,
-      links: certLinks(db), certificates: db.prepare('SELECT * FROM certificates WHERE user_id = ? ORDER BY id DESC').all(u.id).map(certView),
+      links: certLinks(db, branchId), certificates: db.prepare('SELECT * FROM certificates WHERE user_id = ? ORDER BY id DESC').all(u.id).map(certView),
     };
   });
 
@@ -188,11 +218,16 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     const b = ctx.body;
     const branchId = needBranch(ctx, b.branch);
     if (!['ifsg43', 'metro_hygiene', 'other'].includes(b.type)) throw bad('type', 'Art des Nachweises wählen');
-    const date = (v) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+    const date = (v) => {
+      if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+      const d = new Date(v + 'T12:00:00Z');
+      return Number.isFinite(d.getTime()) && d.toISOString().slice(0,10) === v ? v : null;
+    };
     if (!date(b.issued_on)) throw bad('issued_on', 'Ausstellungsdatum angeben');
     if (b.issued_on > berlinDate()) throw bad('issued_on', 'Datum liegt in der Zukunft');
+    if (b.valid_until && (!date(b.valid_until) || b.valid_until < b.issued_on)) throw bad('valid_until', 'Gültiges Ablaufdatum ab Ausstellungsdatum angeben');
     const m = db.prepare('SELECT * FROM media WHERE id = ?').get(Number(b.media_id));
-    if (!m || m.uploaded_by !== u.id || m.purpose !== 'certificate' || m.branch_id !== branchId) throw bad('media', 'Bitte den Nachweis fotografieren oder als PDF hochladen');
+    if (!m || m.purged_at || m.uploaded_by !== u.id || m.purpose !== 'certificate' || m.branch_id !== branchId) throw bad('media', 'Bitte den Nachweis fotografieren oder als PDF hochladen');
     const id = Number(db.prepare('INSERT INTO certificates (user_id, branch_id, type, issued_on, valid_until, media_id, note, uploaded_by) VALUES (?,?,?,?,?,?,?,?)')
       .run(u.id, branchId, b.type, b.issued_on, date(b.valid_until), m.id, String(b.note || '').slice(0, 200) || null, u.id).lastInsertRowid);
     notify(db, branchId, 'certificate', `Neuer Nachweis zur Prüfung: ${CERT_TYPES[b.type]} – ${u.display_name}`, `cert:${id}`);
@@ -208,8 +243,8 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     return {
       pending: db.prepare("SELECT * FROM certificates WHERE branch_id = ? AND status = 'pending' ORDER BY id").all(branchId).map(certView),
       people: people.map((p) => ({ ...p, ifsg43: certStatus(db, p.id, branchId, 'ifsg43'), metro_hygiene: certStatus(db, p.id, branchId, 'metro_hygiene'),
-        last_followup: db.prepare("SELECT issued_on FROM certificates WHERE user_id = ? AND type = 'ifsg_followup' ORDER BY issued_on DESC LIMIT 1").get(p.id)?.issued_on ?? null })),
-      links: certLinks(db),
+        last_followup: db.prepare("SELECT issued_on FROM certificates WHERE user_id = ? AND branch_id = ? AND type = 'ifsg_followup' AND status = 'approved' ORDER BY issued_on DESC LIMIT 1").get(p.id, branchId)?.issued_on ?? null })),
+      links: certLinks(db, branchId),
     };
   });
 
@@ -223,9 +258,12 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     const status = ctx.body.status === 'approved' ? 'approved' : ctx.body.status === 'rejected' ? 'rejected' : null;
     if (!status) throw bad('status');
     const note = String(ctx.body.note || '').trim();
+    if (status === 'approved' && !db.prepare('SELECT 1 FROM media WHERE id=? AND purged_at IS NULL').get(c.media_id)) throw bad('media', 'Nachweis nicht mehr verfügbar – erneut hochladen');
     if (status === 'rejected' && note.length < 2) throw bad('note', 'Grund für die Ablehnung angeben');
-    db.prepare('UPDATE certificates SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ?').run(status, u.id, new Date().toISOString(), note || null, c.id);
-    audit(db, { actor: u.id, branch: branchId, action: 'review_certificate', entity: 'certificate', id: c.id, payload: { status } });
+    tx(db, () => {
+      if (!db.prepare("UPDATE certificates SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ? AND status = 'pending'").run(status, u.id, new Date().toISOString(), note || null, c.id).changes) throw new HttpError(409,'reviewed','Bereits geprüft');
+      audit(db, { actor: u.id, branch: branchId, action: 'review_certificate', entity: 'certificate', id: c.id, payload: { status } });
+    });
     return { ok: true };
   });
 
@@ -235,7 +273,9 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     const branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin');
     const userId = Number(ctx.body.user_id);
     if (!db.prepare('SELECT 1 FROM memberships WHERE user_id = ? AND branch_id = ?').get(userId, branchId)) throw bad('user');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(ctx.body.issued_on || '') || ctx.body.issued_on > berlinDate()) throw bad('issued_on', 'Datum der Belehrung angeben');
+    if (u.id === userId) throw new HttpError(403, 'self_review', 'Eigene Belehrung dokumentiert eine andere Leitung');
+    const issued = new Date(String(ctx.body.issued_on || '') + 'T12:00:00Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ctx.body.issued_on || '') || !Number.isFinite(issued.getTime()) || issued.toISOString().slice(0, 10) !== ctx.body.issued_on || ctx.body.issued_on > berlinDate()) throw bad('issued_on', 'Datum der Belehrung angeben');
     const id = Number(db.prepare("INSERT INTO certificates (user_id, branch_id, type, issued_on, status, note, uploaded_by, reviewed_by, reviewed_at) VALUES (?,?,'ifsg_followup',?,'approved',?,?,?,?)")
       .run(userId, branchId, ctx.body.issued_on, String(ctx.body.note || '').slice(0, 200) || null, u.id, u.id, new Date().toISOString()).lastInsertRowid);
     audit(db, { actor: u.id, branch: branchId, action: 'followup_instruction', entity: 'user', id: userId, payload: { date: ctx.body.issued_on } });
@@ -244,15 +284,24 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
 
   route('PUT', '/api/admin/cert-links', (ctx) => {
     const a = needAdmin(ctx);
+    const branchId = ctx.body.branch == null ? null : needBranch(ctx, ctx.body.branch, 'admin');
     const clean = {};
     for (const k of ['ifsg43', 'metro_hygiene']) {
       const v = ctx.body[k] || {};
       const url = String(v.url || '').trim();
-      if (url && !/^https:\/\/[^\s]+$/.test(url)) throw bad('url', 'Nur https-Links');
+      if (url) {
+        let parsed;
+        try { parsed = new URL(url); } catch { throw bad('url', 'Nur gültige HTTPS-Links'); }
+        if (parsed.protocol !== 'https:' || parsed.username || parsed.password || /\s/.test(url) || url.length > 2000) throw bad('url', 'Nur HTTPS-Links ohne Zugangsdaten');
+      }
       clean[k] = { text: String(v.text || DEFAULT_LINKS[k].text).slice(0, 500), url };
     }
-    db.prepare("INSERT INTO settings (key, value) VALUES ('cert_links', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(JSON.stringify(clean));
-    audit(db, { actor: a.id, action: 'cert_links', entity: 'settings', payload: clean });
+    if (branchId != null) {
+      db.prepare("INSERT INTO branch_settings (branch_id, key, value) VALUES (?, 'ifsg_link', ?) ON CONFLICT (branch_id, key) DO UPDATE SET value=excluded.value").run(branchId, JSON.stringify(clean.ifsg43));
+      const saved = readJson(db.prepare("SELECT value FROM settings WHERE key='cert_links'").get()?.value);
+      db.prepare("INSERT INTO settings (key, value) VALUES ('cert_links', ?) ON CONFLICT (key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ ...saved, metro_hygiene: clean.metro_hygiene }));
+    } else db.prepare("INSERT INTO settings (key, value) VALUES ('cert_links', ?) ON CONFLICT (key) DO UPDATE SET value=excluded.value").run(JSON.stringify(clean));
+    audit(db, { actor: a.id, branch: branchId, action: 'cert_links', entity: 'settings', payload: clean });
     return { ok: true };
   });
 

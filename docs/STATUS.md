@@ -262,3 +262,10 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Protokoll (audit_log) ohne Namen/E-Mail der Unterzeichner; keine Migration
 - Tests: test/office-sign.test.js (gegen nachgebaute Office-Schnittstelle, fiktive Daten)
 - Offen: braucht Office-PR #94 im Betrieb und einen dort erzeugten Schlüssel (System „academy“)
+
+## Verbindung zur ForHuman Zentrale und KI-Vorprüfung (30.12.2026, Entwurf)
+- Baut auf #53 auf. Kopplung je Gesellschaft per Einmal-Code, Zustandsmeldung, eigenes Schlüsselpaar; Einzelheiten `docs/ZENTRALE.md`
+- KI nur über das Gateway der Zentrale; der lokale Weg (Ollama) aus #46 ist entfernt. Erste Funktion: Vorprüfung von Pflichtfotos als Hinweis
+- Freigabe von Pflichtfotos jetzt auch durch die Schichtleitung (Entscheidung Betreiber 23.12.2026), nie der eigenen Fotos
+- Migration am Ende der Liste; Tests: `test/control.test.js`, `test/ai-gateway.test.js`, `test/photo-controls.test.js`
+- Offen: Gegenstück in der Zentrale (Funktion `foto_kontrolle`), Probe mit laufender Zentrale, Datenschutz-Prüfung vor echten Fotos

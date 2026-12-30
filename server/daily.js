@@ -1,3 +1,4 @@
+import {photoConfig,approvedPhotos} from './photo-controls.js';
 // Tägliche Inventur (Früh-/Spätschicht mit Frist), Schädlingskontrolle, Mitarbeiter-Handbuch und Einarbeitungsbestätigung.
 import { tx, audit } from './db.js';
 import { berlinDate } from './app.js';
@@ -69,7 +70,7 @@ function meatReport(db, branchId, count) {
   });
 }
 
-export function registerDaily({ route, db, needUser, needBranch, HttpError, bad, can, notify }) {
+export function registerDaily({ route, db, needUser, needBranch, HttpError, bad, can, notify, uploadDir }) {
   // --- Tägliche Inventur ---
   route('GET', '/api/daily', (ctx) => {
     needUser(ctx);
@@ -160,8 +161,10 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
       .map((i) => ({ ...i, rhythm: i.daily_count ? 'daily' : 'weekly' }));
   });
   route('PUT', '/api/items/:id/rhythm', (ctx) => {
+    // Zählrhythmus ist eine Eigenschaft des Artikels (gilt für alle Gesellschaften) → nur Zentrale (Betreiberentscheidung 23.12.2026)
     const u = needUser(ctx);
-    const branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin');
+    if (!u.is_admin) throw new HttpError(403, 'forbidden', 'Nur die Zentrale ändert den Zählrhythmus');
+    const branchId = needBranch(ctx, ctx.body.branch, 'admin');
     const rhythm = ctx.body.rhythm;
     if (!['daily', 'weekly'].includes(rhythm)) throw bad('rhythm', 'täglich oder wöchentlich');
     const item = db.prepare('SELECT id, name FROM items WHERE id = ? AND active = 1').get(Number(ctx.params.id));
@@ -187,6 +190,12 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     if (missing.length) throw bad('pest_incomplete', `Noch nicht kontrolliert: ${missing.join(', ')}`);
     const findings = PEST_AREAS.filter((a) => given.get(a).finding);
     const infestation = findings.length > 0;
+    // A warning must remain reportable immediately. The routine 'no findings'
+    // document requires today's personal, approved photo run once activated.
+    if(!infestation&&photoConfig(db,branchId).enabled){
+      const runs=db.prepare("SELECT r.* FROM photo_control_runs r JOIN task_occurrences o ON o.id=r.occurrence_id JOIN task_templates t ON t.id=o.template_id WHERE r.branch_id=? AND r.owner_id=? AND r.work_date=? AND t.action='pest_check' AND r.status='approved'").all(branchId,u.id,berlinDate());
+      if(!runs.some(r=>approvedPhotos(db,r,uploadDir)))throw new HttpError(409,'photo_control_required','Erst heutige Schädlings-Fotokontrolle freigeben lassen');
+    }
     let media = null;
     if (ctx.body.media_id != null) {
       const m = db.prepare('SELECT * FROM media WHERE id = ?').get(Number(ctx.body.media_id));

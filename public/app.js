@@ -3,6 +3,7 @@ import { icon, ICONS } from './icons.js';
 import { t, LANG_NAMES, SPEECH, RTL } from './i18n.js';
 import { classifyCode } from '/shared/codes.js';
 import * as Drafts from './drafts.js';
+import {openPhotoCamera,capturePhoto,stopPhotoCamera} from './photo-controls.js';
 
 const $app = document.getElementById('app');
 const S = {
@@ -78,7 +79,7 @@ function shell(content, { tabs = true } = {}) {
   const r = location.hash;
   // Zwei Bereiche in einer App: Aufgaben und Akademie (dazu „Mehr“ und für Leitung „Leitung“)
   const ACADEMY_ROUTES = ['#/academy', '#/train', '#/final', '#/texam', '#/learn', '#/exam', '#/help', '#/handbook', '#/welcome', '#/allergens', '#/chem', '#/sop'];
-  const TASK_ROUTES = ['#/shift', '#/tasks', '#/task', '#/cleaning', '#/timer', '#/control', '#/drive', '#/taskhelp', '#/problem', '#/pest', '#/drafts', '#/report', '#/hold', '#/waste', '#/quality', '#/devices', '#/myproblems'];
+  const TASK_ROUTES = ['#/photocontrols','#/shift', '#/tasks', '#/task', '#/cleaning', '#/timer', '#/control', '#/drive', '#/taskhelp', '#/problem', '#/pest', '#/drafts', '#/report', '#/hold', '#/waste', '#/quality', '#/devices', '#/myproblems'];
   const active = (href) => (href === '#/academy' ? ACADEMY_ROUTES : href === '#/shift' ? TASK_ROUTES : [href]).some((x) => r.startsWith(x)) || (href === '#/shift' && (r === '' || r === '#/'));
   const tab = (href, ic, label) => `<a href="${href}" class="tab ${active(href) ? 'on' : ''}">${icon(ic)}<span>${esc(label)}</span></a>`;
   // Zusätzliche Links nur in der Seitenleiste (Computer/Tablet); unten auf dem Handy bleiben 4–5 Punkte
@@ -101,6 +102,7 @@ function shell(content, { tabs = true } = {}) {
         <button class="icon-btn" data-action="logout" title="${esc(tr('logout'))}" aria-label="${esc(tr('logout'))}">${icon('logout')}</button>
       </div></header>` : '';
   document.body.classList.toggle('with-side', !!nav);
+  stopPhotoCamera();
   $app.innerHTML = `${demo}${off}${head}${sync}<main id="main" tabindex="-1">${flash}${content}</main>${nav}`;
   // Balken und Fortschrittsring per Skript setzen (die Sicherheitsrichtlinie erlaubt keine style-Attribute im HTML)
   $app.querySelectorAll('[data-w]').forEach((el) => { el.style.width = Math.max(0, Math.min(100, Number(el.dataset.w) || 0)) + '%'; });
@@ -149,15 +151,24 @@ function viewStart() {
         <label>${esc(tr('password'))}<input name="password" type="password" autocomplete="current-password" required></label>
         <button class="primary">${esc(tr('login'))}</button>
       </form></section>`;
-  const inviteForm = `<details class="card"><summary>${icon('lock')} ${esc(tr('invite_login'))}</summary>
-      <form data-submit="redeem" class="form"><label>${esc(tr('invite_code'))}<input name="code" autocomplete="one-time-code" required placeholder="XXXX-XXXX-XXXX"></label>
+  const activationCode = /^#\/activate\/([A-Z2-9-]{14})$/.exec(location.hash)?.[1] || '';
+  const verifyToken = /^#\/verify-registration\/([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1] || '';
+  const registration = S.config.registration_enabled ? `<details class="card"><summary>${icon('user')} ${esc(tr('registration_personal'))}</summary>
+    <form data-submit="self-registration" class="form"><p>${esc(tr('registration_intro'))}</p>
+      <label>${esc(tr('registration_name'))}<input name="name" autocomplete="name" maxlength="80" minlength="2" required></label>
+      <label>${esc(tr('registration_email'))}<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+      <button class="primary">${esc(tr('registration_send'))}</button></form></details>` : '';
+  const verification = verifyToken ? `<section class="card"><h2>${esc(tr('registration_verify'))}</h2><form data-submit="verify-registration" class="form">
+    <button class="primary">${esc(tr('registration_verify'))}</button></form></section>` : '';
+  const inviteForm = `<details class="card" ${activationCode ? 'open' : ''}><summary>${icon('lock')} ${esc(tr('invite_login'))}</summary>
+      <form data-submit="redeem" class="form"><label>${esc(tr('invite_code'))}<input name="code" autocomplete="one-time-code" required placeholder="XXXX-XXXX-XXXX" value="${esc(activationCode)}"></label>
         <label>${esc(tr('new_password'))}<input name="password" type="password" autocomplete="new-password" minlength="10" required></label>
         <label>${esc(tr('repeat_password'))}<input name="password2" type="password" autocomplete="new-password" minlength="10" required></label>
         <button class="primary">${esc(tr('set_password'))}</button></form></details>`;
   shell(`<div class="start">
       <div class="hero"><img src="/logo-192.png" alt="" width="84" height="84"><h1>ForHuman Fried Chicken</h1><p>${esc(tr('app_name'))}</p></div>
       <section class="card"><h2>${icon('lang')} ${esc(tr('choose_lang'))}</h2><div class="lang-grid">${langs}</div></section>
-      ${demo}${inviteForm}</div>`, { tabs: false });
+      ${verification}${demo}${registration}${inviteForm}</div>`, { tabs: false });
 }
 
 // --- Mitarbeiter: eine Aufgabe pro Bildschirm -----------------------------------------
@@ -197,7 +208,7 @@ function taskCard(n) {
         ${materialBox(n)}
         ${checklistBox(n)}
         ${n.measure_unit ? `<label class="value-input">${esc(tr('enter_value'))}<span><input id="value" inputmode="decimal" type="number" step="0.1" aria-label="${esc(tr('enter_value'))}"> ${esc(n.measure_unit)}</span></label>` : ''}
-        ${n.photo_pair ? `${photoField('before', tr('photo_before'))}${photoField('evidence', tr('photo_after'))}` : n.requires_photo ? photoField('evidence', tr('photo_required')) : ''}
+        ${n.photo_control ? `<section class="card"><b>${esc(tr('pc_required'))}</b><p>${esc(tr('pc_'+n.photo_control.status))} · ${n.photo_control.slots.length} ${icon('camera')}</p><button class="primary block" data-action="pc-start" data-id="${n.id}">${icon('camera')} ${esc(tr('pc_title'))}</button></section>` : n.photo_pair ? `${photoField('before', tr('photo_before'))}${photoField('evidence', tr('photo_after'))}` : n.requires_photo ? photoField('evidence', tr('photo_required')) : ''}
         <div class="actions">
           ${canSpeak() ? `<button class="act" data-action="speak" data-text="${esc(sayText)}">${icon('speak')}<span>${esc(tr('btn_speak'))}</span></button>` : ''}
           <a class="act" href="#/taskhelp/${n.id}">${icon('book')}<span>${esc(tr('btn_guide_task'))}</span></a>
@@ -210,7 +221,7 @@ function taskCard(n) {
           ${n.link === 'oil_check' || n.link === 'oil_change' ? `<a class="act" href="#/oil">${icon('oil')}<span>${esc(tr('tab_oil'))}</span></a>` : ''}
           <a class="act warn" href="#/problem/${n.id}">${icon('warn')}<span>${esc(tr('btn_problem'))}</span></a>
         </div>
-        <button class="done-btn ${n.checklist && (S.checked?.[n.id] || []).length < n.checklist.steps.length ? 'waiting' : ''}" data-action="complete" data-id="${n.id}">${icon('check')}<span>${esc(tr('btn_done'))}</span></button>
+        <button class="done-btn ${n.checklist && (S.checked?.[n.id] || []).length < n.checklist.steps.length ? 'waiting' : ''}" data-action="complete" data-id="${n.id}" ${n.photo_control && n.photo_control.status !== 'approved' ? 'disabled' : ''}>${icon('check')}<span>${esc(tr('btn_done'))}</span></button>
       </article>`;
 }
 
@@ -234,7 +245,7 @@ async function viewShift() {
   let body;
   const n = d.next;
   if (!n) {
-    body = `<section class="card center done-card">${icon('check', 'huge ok')}<h2>${esc(tr('all_done'))}</h2>${d.problems ? `<p>${esc(tr('problem_open_wait'))}</p>` : ''}</section>`;
+    body = d.photo_pending ? '' : `<section class="card center done-card">${icon('check', 'huge ok')}<h2>${esc(tr('all_done'))}</h2>${d.problems ? `<p>${esc(tr('problem_open_wait'))}</p>` : ''}</section>`;
   } else {
     S.current = n;
     body = `${taskCard(n)}
@@ -257,7 +268,7 @@ async function viewShift() {
   const tools = `<div class="tool-row">${tool('#/cleaning', 'spray', tr('tab_cleaning'))}${tool('#/controls', 'box', tr('control_lists'))}${tool('#/timer', 'history', tr('tab_timer'))}${drv.driver ? tool('#/drive', 'car', tr('drive_title')) : ''}${tool('#/report', 'warn', tr('report_hub'))}</div>`;
   const myProb = myp.length ? `<a class="banner warn-banner" href="#/myproblems">${icon('warn')} ${esc(tr('my_problems'))}: <b>${myp.length}</b></a>` : '';
   const topProg = d.total ? `<div class="shift-prog"><span class="sp-txt"><b>${d.done}</b> ${esc(tr('of'))} ${d.total} ${esc(tr('done_short'))}</span><span class="bar"><i data-w="${pct}"></i></span><span class="sp-pct">${pct}%</span></div>` : '';
-  render(__seq, `<div class="segs">${shiftBtns}</div>${topProg}${myProb}${body}${periods}${controls}${tools}${presence}${trainings}${progress}${blocked}`);
+  render(__seq, `<div class="segs">${shiftBtns}</div>${topProg}${myProb}${d.photo_pending ? `<a class="banner" href="#/photocontrols">${esc(tr('pc_wait'))} (${d.photo_pending})</a>` : ''}${body}${periods}${controls}${tools}${presence}${trainings}${progress}${blocked}`);
 }
 
 // --- Ware sperren, Kontrollstellen, Produktqualität (Mitarbeiter) ----------------------------------
@@ -265,7 +276,7 @@ function viewReportHub() {
   const b = (href, ic, label) => `<a class="big-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
   shell(`<a class="back-link" href="#/shift">${icon('back')} ${esc(tr('tab_tasks'))}</a><h1 class="page-title">${icon('warn')} ${esc(tr('report_hub'))}</h1>
     <div class="persona-grid more-grid">${b('#/problem/', 'warn', tr('btn_problem'))}${b('#/devices', 'settings', tr('device_defect'))}${b('#/hold', 'lock', tr('hold_title'))}
-      ${b('#/waste', 'trash', tr('waste_title'))}${b('#/quality', 'star', tr('quality_title'))}${b('#/pestpoints', 'bug', tr('pest_points'))}</div>`);
+      ${b('#/waste', 'trash', tr('waste_title'))}${b('#/quality', 'star', tr('quality_title'))}${b('#/pestpoints', 'bug', tr('pest_points'))}${b('#/photocontrols', 'camera', tr('pc_title'))}</div>`);
 }
 async function viewHold() {
   const __seq = renderSeq;
@@ -283,12 +294,12 @@ async function viewHold() {
 async function viewPestPoints() {
   const __seq = renderSeq;
   let pts;
-  try { pts = await get(`/api/pest/points?branch=${S.branch}`); } catch (e) { return render(__seq, errorBox(e)); }
+  let cfg; try { [pts,cfg] = await Promise.all([get(`/api/pest/points?branch=${S.branch}`),get(`/api/photo-controls/config?branch=${S.branch}`)]); } catch (e) { return render(__seq, errorBox(e)); }
   render(__seq, `<a class="back-link" href="#/shift">${icon('back')} ${esc(tr('tab_tasks'))}</a><h1 class="page-title">${icon('bug')} ${esc(tr('pest_points'))}</h1>
     <p class="note">${esc(tr('pest_points_intro'))}</p>
     ${pts.map((p) => `<form data-submit="pest-point" data-id="${p.id}" class="card form"><b>${esc(p.code)} · ${esc(p.location)}</b><small>${p.last_at ? `${esc(tr('last'))}: ${fmtTime(p.last_at)} · ${esc(tr('pr_' + p.last_result))}` : ''}</small>
       <div class="yn-opts">${['ok', 'activity', 'damaged', 'missing'].map((r) => `<label class="option"><input type="radio" name="result" value="${r}" ${r === 'ok' ? 'checked' : ''}><span>${esc(tr('pr_' + r))}</span></label>`).join('')}</div>
-      ${photoField('problem', tr('take_photo'))}<input name="note" maxlength="300" placeholder="${esc(tr('note'))}"><button class="primary">${esc(tr('save'))}</button></form>`).join('') || `<p class="note">${esc(tr('pest_points_none'))}</p>`}`);
+      ${cfg.enabled ? `<button type="button" class="secondary" data-action="pc-point" data-id="${p.id}">${icon('camera')} ${esc(tr('pc_required'))}</button>` : ''}${photoField('problem', tr('take_photo'))}<input name="note" maxlength="300" placeholder="${esc(tr('note'))}"><button class="primary">${esc(tr('save'))}</button></form>`).join('') || `<p class="note">${esc(tr('pest_points_none'))}</p>`}`);
 }
 async function viewQuality() {
   const __seq = renderSeq;
@@ -402,10 +413,10 @@ function nextLesson(areas) {
 }
 async function viewHome() {
   const __seq = renderSeq;
-  let areas = [], certs = [], tasks = null;
+  let areas = [], certs = [], tasks = null, metro = null;
   try {
-    [areas, certs, tasks] = await Promise.all([get(`/api/train?${qs({ branch: S.branch, lang: S.lang })}`), get(`/api/train/certificates?lang=${S.lang}`),
-      get(`/api/tasks/overview?${qs({ branch: S.branch, lang: S.lang })}`).catch(() => null)]);
+    [areas, certs, tasks, metro] = await Promise.all([get(`/api/train?${qs({ branch: S.branch, lang: S.lang })}`), get(`/api/train/certificates?lang=${S.lang}`),
+      get(`/api/tasks/overview?${qs({ branch: S.branch, lang: S.lang })}`).catch(() => null), get(`/api/metro?branch=${S.branch}`).catch(() => null)]);
   } catch (e) { return render(__seq, errorBox(e)); }
   const levels = areas.flatMap((a) => a.levels);
   const cert = levels.filter((l) => l.state === 'certified').length;
@@ -432,6 +443,7 @@ async function viewHome() {
       <span class="nc-btn">${esc(tr('start_lesson'))} ${icon('chev', 'rtl-flip')}</span></span></a>
     <div class="tile-grid">
       ${tile('#/train', 'school', tr('tab_academy'), tr('tile_academy_sub'))}
+      ${tile('#/welcome', 'shield', tr('health_title'), metro?.assignment ? tr('metro_' + metro.assignment.state) : tr('metro_resources'), '', metro?.assignment && metro.assignment.state !== 'complete' ? 1 : 0)}
       ${tile('#/tasks/daily', 'clip', tr('tab_tasks'), daily ? `${daily.length - tOpen} ${tr('tasks_done_of')} ${daily.length}` : tr('academy_first'), '', tOpen)}
       ${tile('#/train', 'shield', tr('exams'), `${ready} ${tr('exams_ready')}`)}
       ${tile('#/train/certs', 'award', tr('certificates'), certs[0] ? certs[0].title : tr('tile_certs_sub'), 'gold')}
@@ -463,7 +475,7 @@ async function viewAcademy() {
   const tile = (href, ic, label) => `<a class="big-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
   render(__seq, `<h1 class="page-title">${icon('school')} ${esc(tr('tab_academy'))}</h1>${first}
     <div class="persona-grid more-grid">${tile('#/train', 'school', tr('train_areas'))}${tile('#/final', 'award', tr('final_exam'))}${tile('#/learn', 'star', tr('courses'))}${tile('#/handbook', 'book', tr('handbook'))}
-      ${tile('#/help', 'help', tr('help_title'))}${tile('#/allergens', 'book', tr('allergens_title'))}${tile('#/chem', 'spray', tr('cleaning_agents'))}${tile('#/welcome', 'user', tr('welcome'))}</div>`);
+      ${tile('#/help', 'help', tr('help_title'))}${tile('#/allergens', 'book', tr('allergens_title'))}${tile('#/chem', 'spray', tr('cleaning_agents'))}${tile('#/welcome', 'shield', tr('health_title'))}</div>`);
 }
 
 // --- Sperre: Einarbeitung / Hygiene-Check ---------------------------------------------------
@@ -819,7 +831,7 @@ async function viewLearn() {
       <p><b>${esc(levelLabel(st.level.level))}</b> · ${st.level.certified}/${st.level.total} ${esc(tr('my_stations'))}</p></section>
     <a class="primary block" href="#/train">${icon('school')} ${esc(tr('train_areas'))}</a>
     <a class="secondary block" href="#/help">${icon('book')} ${esc(tr('help_title'))}</a>
-    <a class="secondary block" href="#/welcome">${icon('user')} ${esc(tr('welcome'))} & Nachweise</a>
+    <a class="secondary block" href="#/welcome">${icon('shield')} ${esc(tr('health_title'))}</a>
     <a class="secondary block" href="#/handbook">${icon('book')} ${esc(tr('handbook'))}</a>
     <h2>${icon('store')} ${esc(tr('my_stations'))}</h2>
     <div class="course-list">${st.stations.map((x) => `<div class="course">${icon(x.icon, 'big')}<div><b>${esc(x.name)}</b>${x.sop_id ? `<small><a href="#/sop/${x.sop_id}">${esc(tr('btn_guide'))} →</a></small>` : ''}</div>
@@ -921,6 +933,9 @@ async function viewTrainModule(id) {
         ${m.unlocked && m.state !== 'certified' && k < m.steps_total ? (done ? `<span class="badge ok">${icon('check')} ${esc(tr('step_learned'))}</span>`
           : `<button class="secondary block step-btn" data-action="train-step" data-id="${m.id}" data-i="${k}">${icon('check')} ${esc(tr('step_learn_btn'))}</button>`) : ''}</li>`; }).join('')}</ol>
       ${canSpeak() ? `<div class="actions"><button class="act" data-action="speak" data-text="${esc(m.steps.join('. '))}">${icon('speak')}<span>${esc(tr('btn_speak'))}</span></button></div>` : ''}
+      ${m.haccp_notes?.length ? `<section class="card"><h2>${esc(tr('haccp_study'))}</h2><ul class="plain">${m.haccp_notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul>
+        ${canSpeak() ? `<button class="secondary" data-action="speak" data-text="${esc(m.haccp_notes.join('. '))}">${icon('speak')} ${esc(tr('btn_speak'))}</button>` : ''}</section>` : ''}
+      ${m.haccp_required && !m.haccp_active ? `<div class="banner">${esc(tr('haccp_questions_missing'))}</div>` : ''}
       ${m.learned && m.state !== 'certified' ? `<p class="badge ok">${icon('check')} ${esc(tr('learned_done'))}</p>` : ''}
       ${m.open_points.length ? `<div class="banner">${icon('warn')} <b>${esc(tr('open_points'))}:</b><ul>${m.open_points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
       ${m.state === 'needs_practical' ? `<div class="banner">${icon('shield')} ${esc(tr('practical_hint'))}</div>` : ''}
@@ -1174,6 +1189,50 @@ async function viewDaily(shift) {
     <a class="secondary block" href="#/problem/">${icon('warn')} ${esc(tr('btn_problem'))}</a>`);
 }
 
+// --- Strict camera evidence -------------------------------------------------------------
+const pcText=o=>o?.[S.lang]||o?.en||o?.de||'';
+async function photoControlList(){
+ const [cfg,runs]=await Promise.all([get(`/api/photo-controls/config?branch=${S.branch}`),get(`/api/photo-controls?branch=${S.branch}`)]);
+ return `<h1 class="page-title">${icon('camera')} ${esc(tr('pc_title'))}</h1>
+   <p class="note">${esc(tr('pc_ai'))}</p>
+   ${S.me.is_admin?`<form data-submit="pc-config" class="card form"><p>${esc(tr('pc_activation_note'))}</p>
+     <label>${esc(tr('pc_views'))}<input type="number" min="2" max="4" name="views" value="${cfg.views}" required></label>
+     <button class="primary">${esc(tr('pc_activate'))}</button></form>`:''}
+   ${!cfg.enabled?`<p class="banner">${esc(tr('pc_disabled'))}</p>`:''}
+   <ul class="plain task-list">${runs.map(r=>`<li><a class="task-row" href="#/photocontrols/${r.id}">${icon('camera','big')}<div><b>${esc(pcText(r.title))}</b><small>${esc(r.owner)} · ${r.work_date} · ${r.evidence.length}/${r.slots.length}</small></div><span class="badge ${r.status==='approved'?'ok':'warn'}">${esc(tr('pc_'+r.status))}</span></a></li>`).join('')||'<li>–</li>'}</ul>`;
+}
+async function viewPhotoControls(){
+ const seq=renderSeq;try{render(seq,await photoControlList());}catch(e){render(seq,errorBox(e));}
+}
+async function viewPhotoControl(id){
+ const seq=renderSeq;let r;try{r=await get('/api/photo-controls/'+id);}catch(e){return render(seq,errorBox(e));}
+ const mine=Number(S.me.id)===r.owner_id,edit=mine&&['open','rework'].includes(r.status);
+ const next=r.slots.findIndex((s,i)=>!r.evidence.some(e=>e.slot===i));
+ const camera=edit&&next>=0?`<section class="card form"><h2>${esc(tr('pc_'+r.slots[next].phase))} · ${esc(pcText(r.slots[next].text))}</h2>
+   <label><input id="pc-privacy" type="checkbox"> ${esc(tr('pc_privacy'))}</label><button class="secondary" data-action="pc-open-camera">${icon('camera')} ${esc(tr('pc_camera'))}</button>
+   <video id="pc-video" hidden class="step-video" autoplay muted playsinline></video>
+   <button id="pc-take" class="primary" data-action="pc-take" data-id="${r.id}" data-slot="${next}" disabled>${esc(tr('pc_capture'))}</button></section>`:'';
+ const photos=r.slots.map((s,i)=>{const e=r.evidence.find(x=>x.slot===i);return `<div class="card"><b>${esc(tr('pc_'+s.phase))} · ${esc(pcText(s.text))}</b>
+   ${e&&!e.purged_at?`<img class="step-photo" src="/api/media/${e.media_id}" alt="${esc(pcText(s.text))}" loading="lazy"><small>${fmtTime(e.created_at)}</small>${e.ai_result?`<p class="badge warn">${esc(tr('pc_ai_'+e.ai_result))}</p>`:''}
+   ${isShiftLead()&&!mine&&r.status==='pending'&&r.ai_status==='available'&&!e.ai_result?`<form data-submit="pc-ai" data-id="${r.id}" data-slot="${i}" class="form"><label><input type="checkbox" name="no_people" required> ${esc(tr('pc_review_privacy'))}</label><button class="secondary">${esc(tr('pc_ai_run'))}</button></form>`:''}`:`<span class="badge warn">${esc(tr('pc_open'))}</span>`}</div>`;}).join('');
+ const submit=edit&&next<0?`<form data-submit="pc-submit" data-id="${r.id}" class="card form">
+   <label><input type="radio" name="result" value="clear" required> ${esc(tr('pc_clear'))}</label>
+   <label><input type="radio" name="result" value="suspect" required> ${esc(tr('pc_suspect'))}</label>
+   <label>${esc(tr('note'))}<textarea name="note" maxlength="500"></textarea></label>
+   <button class="primary">${esc(tr('pc_submit'))}</button></form>`:'';
+ const review=isShiftLead()&&!mine&&r.status==='pending'?`<form data-submit="pc-review" data-id="${r.id}" class="card form">
+   <label>${esc(tr('note'))}<textarea name="note" maxlength="500"></textarea></label>
+   <label><input type="checkbox" name="no_people"> ${esc(tr('pc_review_privacy'))}</label>
+   <button class="primary" value="approved" ${r.finding?'disabled':''}>${esc(tr('pc_approve'))}</button><button class="secondary" value="rework">${esc(tr('pc_reject'))}</button></form>`:'';
+ render(seq,`<a class="back-link" href="#/photocontrols">${esc(tr('pc_title'))}</a><h1>${esc(pcText(r.title))}</h1><p>${esc(r.owner)} · ${r.work_date} · ${r.evidence.length}/${r.slots.length}</p>
+   <p class="badge warn">${esc(tr('pc_'+r.status))}</p><p class="note">${esc(tr(r.ai_status==='available'?'pc_ai_ready':'pc_ai'))}</p>${r.review_note?`<p class="banner">${esc(r.review_note)}</p>`:''}
+   ${r.finding?`<p class="banner danger">${esc(tr('pc_suspect'))}: ${esc(r.finding)}</p>`:''}
+   <a class="secondary block" href="#/problem/">${esc(tr('btn_problem'))}</a>
+   ${camera}<div class="grid2">${photos}</div>${submit}${review}
+   ${isManager()&&r.status!=='approved'?`<details class="card"><summary>${esc(tr('pc_reset'))}</summary><form data-submit="pc-reset" data-id="${r.id}" class="form"><label>${esc(tr('note'))}<input name="note" required maxlength="500"></label><label>${esc(tr('assigned_to'))} (ID)<input name="owner_id" inputmode="numeric" type="number" min="1" value="${r.owner_id}" required></label><button class="secondary">${esc(tr('pc_reset'))}</button></form></details>`:''}
+   ${mine&&r.status==='approved'?`<a class="primary block" href="${r.occurrence_id?'#/task/'+r.occurrence_id:'#/pestpoints'}">${esc(tr('pc_task_back'))}</a>`:''}`);
+}
+
 // --- Schädlingskontrolle ------------------------------------------------------------------
 async function viewPest() {
   const __seq = renderSeq;
@@ -1209,18 +1268,45 @@ function viewPassword() {
 // --- Willkommen & Nachweise --------------------------------------------------------------
 async function viewWelcome() {
   const __seq = renderSeq;
-  let w;
-  try { w = await get(`/api/welcome?branch=${S.branch}`); } catch (e) { return render(__seq, errorBox(e)); }
-  const stBadge = (st) => `<span class="badge ${st.state === 'approved' ? 'ok' : st.state === 'pending' ? 'warn' : 'change'}">${esc(tr('st_' + st.state))}</span>`;
-  const item = (label, st, link) => `<li class="welcome-item ${st.state}"><div><b>${esc(label)}</b> ${stBadge(st)}${st.review_note ? `<br><small class="bad-text">${esc(st.review_note)}</small>` : ''}
-    ${st.state !== 'approved' && link ? `<p class="note">${esc(link.text)}${link.url ? ` <a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(tr('official_link'))} →</a>` : ''}</p>` : ''}</div></li>`;
-  render(__seq, `<h1 class="page-title">${icon('user')} ${esc(tr('welcome'))}, ${esc(w.name)}</h1>
-    <section class="card"><h2>${esc(tr('welcome_steps'))}</h2><ul class="plain welcome-list">
-      ${item(tr('cert_ifsg43'), w.ifsg43, w.links.ifsg43)}${item(tr('cert_metro'), w.metro_hygiene, w.links.metro_hygiene)}
-      <li class="welcome-item"><div><b>${esc(tr('handbook'))}</b> <span class="badge ${w.handbook_confirmed ? 'ok' : 'warn'}">${esc(w.handbook_confirmed ? tr('st_approved') : tr('st_missing'))}</span> <a href="#/handbook">→</a></div></li>
-      <li class="welcome-item"><div><b>${esc(tr('open_trainings'))}</b> <span class="badge ${w.open_trainings ? 'warn' : 'ok'}">${w.open_trainings}</span> <a href="#/learn">→</a></div></li></ul>
-      <p class="note">METRO-Hygieneschulung ersetzt die Belehrung nach §43 IfSG nicht.</p></section>
-    <form data-submit="certificate" class="form card"><h2>${icon('camera')} ${esc(tr('cert_upload'))}</h2>
+  let w, metro, r;
+  try { [w, metro, r] = await Promise.all([get(`/api/welcome?branch=${S.branch}`),get(`/api/metro?branch=${S.branch}`),get(`/api/readiness/me?branch=${S.branch}`)]); } catch (e) { return render(__seq, errorBox(e)); }
+  const stBadge = (state) => `<span class="badge ${state === 'approved' ? 'ok' : state === 'pending' ? 'warn' : 'change'}">${esc(tr('st_' + state))}</span>`;
+  const required = r.items.filter(i => i.blocking);
+  const completed = required.filter(i => i.ok).length;
+  const actions = { academy: '#/train', onboarding: '#/handbook', trainings: '#/learn' };
+  const labels = { academy: 'health_academy', ifsg43: 'health_pass', employer_instruction: 'ready_employer_instruction', onboarding: 'ready_onboarding', trainings: 'ready_trainings', annual_hygiene: 'health_annual' };
+  const healthLink = w.links.ifsg43;
+  render(__seq, `<h1 class="page-title">${icon('shield')} ${esc(tr('health_title'))}, ${esc(w.name)}</h1>
+    <section class="card"><h2>${esc(tr('health_pass'))}</h2>
+      <p>${stBadge(w.ifsg43.state)}${w.ifsg43.issued_on ? ' · ' + esc(tr('issued_on')) + ' ' + esc(w.ifsg43.issued_on) : ''}</p>
+      ${w.ifsg43.review_note ? `<p class="bad-text">${esc(w.ifsg43.review_note)}</p>` : ''}
+      <p>${esc(tr('health_existing'))}</p>
+      ${healthLink.url ? `<a class="secondary block" href="${esc(healthLink.url)}" target="_blank" rel="noopener noreferrer">${icon('link')} ${esc(tr('health_apply'))}${healthLink.authority ? ' · ' + esc(healthLink.authority) : ''}</a>` : `<p class="note">${esc(tr('health_no_link'))}</p>`}
+      <p class="note">${esc(tr('health_authority'))}</p>
+      ${healthLink.text ? `<p class="note">${esc(healthLink.text)}</p>` : ''}
+      <button class="primary block" type="button" data-action="health-upload" data-type="ifsg43">${icon('camera')} ${esc(tr('cert_upload'))} (Foto/PDF)</button>
+      <p class="note">${esc(tr('health_review'))}</p>
+      <a href="https://www.gesetze-im-internet.de/ifsg/__43.html" target="_blank" rel="noopener noreferrer">§43 IfSG</a></section>
+    <section class="card"><h2>${esc(tr('health_checklist'))}</h2>
+      <div class="progress"><span>${completed} / ${required.length} ${esc(tr('health_done'))}</span><progress max="${required.length || 1}" value="${completed}"></progress></div>
+      <ul class="plain welcome-list">${r.items.map(i => `<li class="welcome-item"><div><b>${esc(tr(labels[i.key]))}</b> ${stBadge(i.ok ? 'approved' : i.state === 'approved' ? 'expired' : i.state || 'missing')}
+        ${i.key === 'annual_hygiene' ? `<small> · ${esc(tr('health_internal'))}</small>` : ''}
+        ${i.key === 'academy' ? `<small> · ${i.academy.done}/${i.academy.total}</small>` : ''}
+        ${i.issued_on ? `<p class="note">${esc(tr('issued_on'))}: ${esc(i.issued_on)}</p>` : ''}
+        ${i.due_on ? `<p class="note">${esc(tr('health_next'))}: ${esc(i.due_on)}</p>` : ''}
+        ${i.key === 'employer_instruction' && !i.ok ? `<p class="note">${esc(tr('health_contact_lead'))}</p>` : ''}
+        ${actions[i.key] && !i.ok ? `<a class="secondary small" href="${actions[i.key]}">${esc(tr('health_open'))}</a>` : ''}
+        </div></li>`).join('')}</ul>
+      <p class="note">${esc(tr('health_followup'))}</p>
+      ${r.ready && !r.released ? `<p class="banner">${esc(tr('wait_release'))}</p>` : ''}
+      ${!r.ready && r.released ? `<p class="banner">${esc(tr('health_recheck'))}</p>` : ''}
+    </section>
+    <section class="card"><h2>${esc(tr('metro_course'))}</h2>
+      ${metro.assignment ? `<p><span class="badge ${metro.assignment.state==='complete'?'ok':'warn'}">${esc(tr('metro_' + metro.assignment.state))}</span> ${metro.assignment.overdue ? esc(tr('metro_overdue')) : ''}</p>
+        <p>${esc(tr('metro_due'))}: ${esc(metro.assignment.due_on)}${metro.assignment.expires_on ? ' · '+esc(tr('metro_expiry'))+': '+esc(metro.assignment.expires_on):''}</p>` : `<p>${esc(tr('metro_unassigned'))}</p>`}
+      <p class="note">${esc(tr('metro_proof_required'))}</p>
+      <ul class="plain">${Object.entries(metro.resources).filter(([,url])=>url).map(([k,url])=>`<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(tr('metro_link_'+k))}</a></li>`).join('')}</ul></section>
+    <form data-submit="certificate" id="health-upload" class="form card"><h2>${icon('camera')} ${esc(tr('cert_upload'))}</h2>
       <label>Art<select name="type" required><option value="ifsg43">${esc(tr('cert_ifsg43'))}</option><option value="metro_hygiene">${esc(tr('cert_metro'))}</option><option value="other">${esc(tr('cert_other'))}</option></select></label>
       <div class="grid2"><label>${esc(tr('issued_on'))}<input name="issued_on" type="date" required></label><label>${esc(tr('valid_until_opt'))}<input name="valid_until" type="date"></label></div>
       ${photoField('certificate', tr('cert_upload') + ' (Foto/PDF)')}
@@ -1234,7 +1320,7 @@ function viewMore() {
   const b = (href, ic, label) => `<a class="big-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
   render(__seq, `<h1 class="page-title">${icon('dash')} ${esc(tr('tab_more'))}</h1><div class="persona-grid more-grid">
     ${b('#/goods', 'scan', tr('tab_goods'))}${b('#/daily/early', 'sun', tr('daily_inventory') + ' ' + tr('early_shift'))}${b('#/daily/late', 'moon', tr('daily_inventory') + ' ' + tr('late_shift'))}
-    ${b('#/inventory', 'box', tr('inventory'))}${b('#/oil', 'oil', tr('tab_oil'))}${b('#/marinade', 'prep', tr('marinade'))}${b('#/pest', 'bug', tr('pest_check'))}
+    ${b('#/inventory', 'box', tr('inventory'))}${b('#/oil', 'oil', tr('tab_oil'))}${b('#/marinade', 'prep', tr('marinade'))}${b('#/pest', 'bug', tr('pest_check'))}${b('#/photocontrols', 'camera', tr('pc_title'))}
     ${b('#/controls', 'box', tr('control_lists'))}${b('#/problem/', 'warn', tr('btn_problem'))}${b('#/drive', 'car', tr('drive_title'))}${b('#/drafts', 'cloud', tr('drafts_title'))}</div>`);
 }
 
@@ -1385,7 +1471,7 @@ async function viewOil() {
 // --- Leitung ----------------------------------------------------------------------------
 function manageNav(active) {
   const items = [['ops', 'dash', 'Betreiber-Übersicht'], ['dayreport', 'report', 'Tagesbericht'], ['dashboard', 'dash', 'Übersicht'], ['positions', 'store', 'Positionsplan'], ['observe', 'eye', 'Stationscheck'], ['stations', 'star', 'Stationen & Stufen'],
-    ['staff', 'lock', 'Mitarbeiter & Zugänge'], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Störungen'], ['haccp', 'thermo', 'HACCP & Sperren'], ['inspect', 'shield', 'Inspektion'], ['pestctl', 'bug', 'Schädlingskontrolle'], ['devices', 'settings', 'Wartung & Geräte'], ['waste', 'trash', 'Warenverlust'], ['prices', 'box', 'Einkaufspreise'], ['retrain', 'school', 'Nachschulung'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
+    ['staff', 'lock', 'Mitarbeiter & Zugänge' + (S.me.registration_pending ? ' (' + S.me.registration_pending + ')' : '')], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Störungen'], ['haccp', 'thermo', 'HACCP & Sperren'], ['inspect', 'shield', 'Inspektion'], ['pestctl', 'bug', 'Schädlingskontrolle'], ['photocontrols','camera',tr('pc_title')], ['devices', 'settings', 'Wartung & Geräte'], ['waste', 'trash', 'Warenverlust'], ['prices', 'box', 'Einkaufspreise'], ['retrain', 'school', 'Nachschulung'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
     ['readiness', 'shield', 'Einarbeitung & Hygiene'], ['chem', 'spray', 'Reinigungsmittel'], ['controls', 'box', 'Kontrolllisten'], ['reorder', 'box', 'Nachbestellliste'], ['lager', 'report', 'Lagerbestand & Reichweite'], ['academy', 'school', 'Schulungsbereiche'], ['drivers', 'car', 'Fahrer & Fahrzeuge'], ['training', 'school', 'Schulung & Freigaben'], ['stock', 'box', 'Bestand & Codes'], ['oil', 'oil', 'Öl-Grenzwerte'], ['audit', 'history', 'Protokoll']];
   if (S.me.is_admin) items.push(['standards', 'star', 'Sollvorgaben Produkte'], ['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['media', 'camera', 'Medien (Fotos & Videos)'], ['materials', 'clean', 'Material'], ['missing', 'warn', 'Fehlende Unterlagen'], ['users', 'user', 'Benutzer & Filialen'], ['sign', 'edit', 'Digitale Unterschrift']);
   const allowed = { dashboard: true, staffing: isShiftLead(), week: isShiftLead(), daily: isShiftLead(), onboarding: isTrainer(), positions: isShiftLead(), observe: isTrainer(), stations: isShiftLead() || isTrainer(), training: isTrainer() || isManager() };
@@ -1395,7 +1481,7 @@ function manageNav(active) {
     ['Team & Schulung', 'user', ['staff', 'staffing', 'positions', 'observe', 'stations', 'onboarding', 'readiness', 'training', 'retrain', 'academy', 'certs', 'drivers']],
     ['Aufgaben & Inhalte', 'list', ['templates', 'sops', 'media', 'materials', 'standards', 'recipes', 'products', 'missing']],
     ['Ware & Bestellung', 'box', ['daily', 'controls', 'reorder', 'lager', 'stock', 'prices', 'waste']],
-    ['Hygiene & Geräte', 'shield', ['haccp', 'pestctl', 'inspect', 'chem', 'devices', 'oil']],
+    ['Hygiene & Geräte', 'shield', ['haccp', 'pestctl', 'photocontrols', 'inspect', 'chem', 'devices', 'oil']],
     ['Einstellungen', 'settings', ['users', 'sign']],
   ];
   const byKey = Object.fromEntries(visible.map((x) => [x[0], x]));
@@ -1412,7 +1498,7 @@ function manageNav(active) {
 async function viewManage(sub = 'dashboard', arg) {
   const __seq = renderSeq;
   try {
-    const fn = { haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, lager: mLager, order: mOrder, tpl: mTpl, materials: mMaterials, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers, sign: mSign }[sub] || mDashboard;
+    const fn = { photocontrols: photoControlList, haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, lager: mLager, order: mOrder, tpl: mTpl, materials: mMaterials, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers, sign: mSign }[sub] || mDashboard;
     const html = await fn(arg);
     render(__seq, `${manageNav(sub)}<div class="manage">${html}</div>`);
   } catch (e) { render(__seq, `${manageNav(sub)}${errorBox(e)}`); }
@@ -1530,8 +1616,8 @@ async function mChem() {
 async function mReadiness() {
   const d = await get(`/api/readiness?branch=${S.branch}`);
   const label = { clothes: 'Kleidung', shoes: 'Schuhe', hair: 'Haare', beard: 'Bart', nails: 'Nägel', no_polish: 'Nagellack/künstliche Nägel', jewelry: 'Schmuck', hands: 'Hände', wounds: 'Wunden', no_ban: 'mögliches Tätigkeitsverbot', private_items: 'private Gegenstände', rules: 'Regeln' };
-  const short = { ifsg43: '§43', employer_instruction: 'AG-Belehrung', onboarding: 'Einweisung', trainings: 'Schulungen', annual_hygiene: 'Hygiene 12 M.' };
-  return `<h1>${icon('shield')} Einarbeitung & Hygiene</h1>
+  const short = { academy: 'Akademie', ifsg43: '§43', employer_instruction: 'AG-Belehrung', onboarding: 'Einweisung', trainings: 'Schulungen', annual_hygiene: 'Hygiene 12 M.' };
+  return `<h1>${icon('shield')} Einarbeitung & Hygiene</h1><a class="secondary block" href="#/manage/certs">Gesundheitspässe und Folgebelehrungen prüfen</a>
     <p class="note">Reguläre Aufgaben und Kontrolllisten erst nach Freigabe. Lernen, Handbuch und Nachweise bleiben offen. Belehrung nach §43 IfSG vor erster Tätigkeit (höchstens 3 Monate alt), Arbeitgeberbelehrung bei Aufnahme und alle 2 Jahre. Kein Rechtsrat – Fristen bitte mit Fachberatung bestätigen.</p>
     <form data-submit="readiness-settings" class="form card inline"><label class="check"><input type="checkbox" name="gate_release" ${d.gate_release ? 'checked' : ''}> Sperre bis Freigabe</label>
       <label class="check"><input type="checkbox" name="gate_hygiene" ${d.gate_hygiene ? 'checked' : ''}> Hygiene-Check vor jeder Schicht</label>
@@ -1544,7 +1630,7 @@ async function mReadiness() {
       <div class="row">${p.can_clear ? '<button class="primary" value="cleared">Geklärt – darf arbeiten</button>' : ''}<button class="danger" value="blocked">Heute nicht mit Lebensmitteln</button></div></form>`).join('') || '<p class="note">Keine offenen Rückfragen.</p>'}
     <h2>Mitarbeiter</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Name</th>${Object.values(short).map((x) => `<th>${x}</th>`).join('')}<th>Freigabe</th></tr></thead><tbody>
     ${d.people.map((p) => `<tr><td>${esc(p.display_name)}</td>${p.items.map((i) => `<td class="${i.ok ? 'ok-cell' : ''}">${i.ok ? '✓' : i.blocking ? '✗' : '–'}</td>`).join('')}
-      <td>${p.released ? `✓ <small>${esc(p.release.released_name)}</small><form data-submit="revoke" data-user="${p.id}" class="inline"><input name="note" placeholder="Grund" aria-label="Grund"><button class="small">entziehen</button></form>`
+      <td>${p.released ? `${p.ready ? '✓' : '<span class="badge change">Nachprüfung nötig</span>'} <small>${esc(p.release.released_name)}</small><form data-submit="revoke" data-user="${p.id}" class="inline"><input name="note" placeholder="Grund" aria-label="Grund"><button class="small">entziehen</button></form>`
         : p.ready ? `<form data-submit="release" data-user="${p.id}" class="inline"><label class="check"><input type="checkbox" name="prior_activity"> früher rechtzeitig aufgenommen</label><input name="note" placeholder="Notiz" aria-label="Notiz"><button class="small primary">freigeben</button></form>` : '<small>noch nicht bereit</small>'}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -1673,11 +1759,23 @@ async function academyEditor(id) {
 
 async function mStaff() {
   const list = await get(`/api/staff?branch=${S.branch}`);
+  const registrations = S.me.is_admin ? await get('/api/admin/registrations') : [];
+  const registrationPanel = S.me.is_admin ? `<section class="card"><h2>Selbstregistrierung (${registrations.length})</h2>
+    ${registrations.length ? registrations.map((r) => `<article class="card"><h3>${esc(r.display_name)}</h3><p>${esc(r.email)} · ${fmtTime(r.created_at)}</p>
+      <p>${r.verified_at ? 'E-Mail bestätigt' : 'E-Mail noch nicht bestätigt'} · ${esc({sent:'E-Mail an Versand übergeben',failed:'E-Mail-Versand fehlgeschlagen',sending:'Versand läuft'}[r.delivery_state] || '–')}</p>
+      ${r.status === 'approved' ? `<p>Mitarbeiternummer: <b>${esc(r.employee_no)}</b> · Passwort noch nicht gesetzt</p>
+        <form data-submit="registration-resend" data-id="${r.id}"><button class="secondary">Aktivierungslink erneut senden</button></form>` :
+        `<form data-submit="registration-approve" data-id="${r.id}" class="form"><label>Mitarbeiternummer<input name="employee_no" required pattern="[A-Za-z0-9._-]{3,40}" maxlength="40"></label>
+          <label>Filiale<select name="branch" required><option value="">Bitte auswählen</option>${S.me.branches.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>
+          <label>Rolle<select name="role"><option value="employee">Mitarbeiter</option><option value="shift_lead">Schichtführer</option><option value="trainer">Trainer</option><option value="manager">Filialleitung</option></select></label>
+          ${r.verified_at ? '<button class="primary">Freigeben & Aktivierungslink senden</button>' : '<p class="note">Freigabe erst nach E-Mail-Bestätigung.</p>'}</form>
+        <form data-submit="registration-reject" data-id="${r.id}"><button class="secondary">Antrag ablehnen</button></form>`}</article>`).join('') : '<p>Keine offenen Anträge.</p>'}</section>` : '';
   const inv = S.lastInvite; S.lastInvite = null;
   const roleBox = (p, r, label) => `<label class="check"><input type="checkbox" data-change="staff-role" value="${r}" ${p.roles.includes(r) ? 'checked' : ''} ${p.roles.includes('manager') && !S.me.is_admin ? 'disabled' : ''}> ${label}</label>`;
   const st = { approved: 'ok', pending: 'warn' };
   return `<h1>${icon('lock')} Mitarbeiter & Zugänge</h1>
     <p class="note">Jeder Mitarbeiter bekommt einen eigenen Zugang – keine Sammelkonten. Statt eines Passworts erhält die Person einen Einladungscode (7 Tage gültig) und legt ihr Passwort selbst fest.</p>
+    ${registrationPanel}
     ${inv ? `<section class="card invite-card"><h2>${icon('lock')} Einladungscode für ${esc(inv.name || inv.username || '')}</h2><p class="invite-code">${esc(inv.invite_code)}</p>
       <p class="note">Benutzer: <b>${esc(inv.username || '')}</b> · gültig bis ${fmtTime(inv.expires_at)}. Persönlich übergeben. Anmeldung: Startseite → „Mit Einladungscode anmelden“. Der Code wird nicht noch einmal angezeigt.</p></section>` : ''}
     <form data-submit="staff-new" class="form card"><h2>${icon('add')} Neuer Mitarbeiter</h2><div class="grid2">
@@ -1694,11 +1792,20 @@ async function mStaff() {
 }
 
 async function mCerts() {
-  const d = await get(`/api/certificates?branch=${S.branch}`);
+  const [d, metro, assigned, checklists] = await Promise.all([get(`/api/certificates?branch=${S.branch}`),get(`/api/metro?branch=${S.branch}`),get(`/api/metro/assignments?branch=${S.branch}`),get(`/api/readiness?branch=${S.branch}`)]);
+  const followup = (id) => checklists.people.find(p => p.id === id)?.items.find(i => i.key==='employer_instruction');
   const lbl = { approved: ['bestätigt', 'ok'], pending: ['in Prüfung', 'warn'], missing: ['fehlt', 'change'], rejected: ['abgelehnt', 'change'], expired: ['abgelaufen', 'change'] };
   const b = (st) => `<span class="badge ${lbl[st.state][1]}">${lbl[st.state][0]}</span>${st.valid_until ? `<br><small>bis ${new Date(st.valid_until).toLocaleDateString('de-DE')}</small>` : ''}`;
-  return `<h1>${icon('shield')} Nachweise: §43 IfSG & METRO-Hygieneschulung</h1>
+  return `<h1>${icon('shield')} Gesundheitspässe & Nachweise</h1>
+    <a class="secondary block" href="#/manage/readiness">Persönliche Checklisten der Mitarbeiter</a>
+    ${d.links.ifsg43.url ? `<a class="secondary block" href="${esc(d.links.ifsg43.url)}" target="_blank" rel="noopener noreferrer">Gesundheitszeugnis beantragen${d.links.ifsg43.authority ? ' · ' + esc(d.links.ifsg43.authority) : ''}</a>` : ''}
     <p class="note">Gesetzliche Tätigkeitsvoraussetzung: Belehrung nach §43 IfSG vor der ersten Tätigkeit mit Lebensmitteln. Die METRO-Schulung ersetzt sie nicht. Folgebelehrungen durch den Betrieb hier dokumentieren. Fristen bitte mit Ihrem Fachberater festlegen.</p>
+    <section class="card"><h2>METRO-Schulung zuweisen</h2><form data-submit="metro-assign" class="form">
+      <label>Mitarbeiter<select name="user_id" required><option value="">Bitte auswählen</option>${d.people.filter(p=>!assigned.some(a=>a.user_id===p.id)).map(p=>`<option value="${p.id}">${esc(p.display_name)}</option>`).join('')}</select></label>
+      <label>Frist<input type="date" name="due_on" required></label><label>Wiederholung (Monate)<input type="number" name="renewal_months" min="1" max="36" required></label>
+      <button class="primary">Persönlich zuweisen</button></form>
+      ${assigned.map(a=>`<article class="card"><b>${esc(a.display_name)}</b><p>${esc(tr('metro_'+a.state))} · Frist ${esc(a.due_on)} · ${a.renewal_months} Monate ${a.expires_on?' · Ablauf '+esc(a.expires_on):''} ${a.overdue?' · <strong>Überfällig</strong>':''}</p>
+        <form data-submit="metro-cancel" data-id="${a.id}"><button class="secondary">Zuweisung aufheben</button></form></article>`).join('') || '<p>Keine Zuweisungen</p>'}</section>
     <h2>Zur Prüfung (${d.pending.length})</h2>
     ${d.pending.map((c) => `<form data-submit="cert-review" data-id="${c.id}" class="card form"><h3>${esc(c.user)} · ${esc(c.type_label)}</h3>
       <p>Ausgestellt ${esc(c.issued_on || '–')}${c.valid_until ? ' · gültig bis ' + esc(c.valid_until) : ''} · hochgeladen ${fmtTime(c.uploaded_at)}</p>
@@ -1706,12 +1813,15 @@ async function mCerts() {
       <label>Notiz (Pflicht bei Ablehnung)<input name="note"></label>
       <div class="row"><button class="danger" name="act" value="rejected">Ablehnen</button><button class="primary" name="act" value="approved">Bestätigen</button></div></form>`).join('') || '<p class="note">Nichts zu prüfen.</p>'}
     <h2>Übersicht</h2><table class="tbl"><thead><tr><th>Mitarbeiter</th><th>§43 IfSG</th><th>METRO</th><th>Letzte Folgebelehrung</th></tr></thead><tbody>
-    ${d.people.map((p) => `<tr><td>${esc(p.display_name)}</td><td>${b(p.ifsg43)}</td><td>${b(p.metro_hygiene)}</td>
-      <td>${p.last_followup ? new Date(p.last_followup).toLocaleDateString('de-DE') : '–'}<form data-submit="cert-followup" data-user="${p.id}" class="inline"><input name="issued_on" type="date" required aria-label="Datum"><button class="small">eintragen</button></form></td></tr>`).join('')}</tbody></table>
-    ${S.me.is_admin ? `<h2>Hinweise & offizielle Links (Betreiber)</h2><form data-submit="cert-links" class="form card">
-      <label>§43: Hinweistext<textarea name="ifsg_text" rows="2">${esc(d.links.ifsg43.text)}</textarea></label><label>§43: Link (https)<input name="ifsg_url" value="${esc(d.links.ifsg43.url)}"></label>
+    ${d.people.map((p) => `<tr><td>${esc(p.display_name)}</td><td>${b(p.ifsg43)}${p.ifsg43.media_id ? `<br><a href="/api/media/${p.ifsg43.media_id}" target="_blank" rel="noopener noreferrer">Nachweis ansehen</a>` : ''}</td><td>${b(p.metro_hygiene)}</td>
+      <td>${p.last_followup ? esc(p.last_followup) : '–'}${followup(p.id)?.due_on ? `<br><span class="badge ${followup(p.id).ok ? 'ok' : 'change'}">Fällig bis ${esc(followup(p.id).due_on)}</span>` : ''}<form data-submit="cert-followup" data-user="${p.id}" class="inline"><input name="issued_on" type="date" required aria-label="Datum"><button class="small">eintragen</button></form></td></tr>`).join('')}</tbody></table>
+    ${S.me.is_admin ? `<h2>Hinweise & offizielle Links (Betreiber, aktuelle Filiale; METRO global)</h2><form data-submit="cert-links" class="form card">
+      <label>§43: Hinweistext<textarea name="ifsg_text" rows="2">${esc(d.links.ifsg43.text)}</textarea></label><label>§43: Link für diese Filiale (https; leer = Standard)<input name="ifsg_url" value="${esc(d.links.ifsg43.url)}"></label>
       <label>METRO: Hinweistext<textarea name="metro_text" rows="2">${esc(d.links.metro_hygiene.text)}</textarea></label><label>METRO: Link (https)<input name="metro_url" value="${esc(d.links.metro_hygiene.url)}"></label>
-      <button class="primary">Speichern</button></form>` : ''}`;
+      <button class="primary">Speichern</button></form>
+      <form data-submit="metro-resources" class="form card"><h3>Weitere externe METRO-Ressourcen</h3>
+      ${['checklist','training','cleaning'].map(k=>`<label>${esc(tr('metro_link_'+k))}<input name="${k}" type="url" value="${esc(metro.resources[k])}"></label>`).join('')}
+      <button class="primary">Links speichern</button></form>` : ''}`;
 }
 
 async function mStaffing(arg) {
@@ -2195,7 +2305,7 @@ async function mTraining() {
 
 async function mStock() {
   const [stock, unknown, items, rhythm] = await Promise.all([get(`/api/stock?branch=${S.branch}`), get(`/api/goods/unknown?branch=${S.branch}`), get('/api/items'), get(`/api/items/rhythm?branch=${S.branch}`)]);
-  const rRow = (i) => `<tr><td>${esc(i.name)}</td><td>${esc(i.category)}</td><td><select data-change="item-rhythm" data-id="${i.id}" aria-label="Zählrhythmus ${esc(i.name)}">
+  const rRow = (i) => `<tr><td>${esc(i.name)}</td><td>${esc(i.category)}</td><td><select data-change="item-rhythm" data-id="${i.id}" aria-label="Zählrhythmus ${esc(i.name)}" ${S.me.is_admin ? '' : 'disabled title="Nur die Zentrale"'}>
     <option value="daily" ${i.rhythm === 'daily' ? 'selected' : ''}>täglich (Früh + Spät)</option><option value="weekly" ${i.rhythm === 'weekly' ? 'selected' : ''}>nur wöchentlich</option></select></td></tr>`;
   return `<h1>${icon('box')} Bestand & Codes</h1>
     <h2>Zählrhythmus</h2><p class="note">„Täglich“ steht auf der Tagesinventur (Frühschicht und Spätschicht). Die Wocheninventur zählt immer alle Artikel – auch die nur wöchentlich gezählten wie Saucen und Marinaden.</p>
@@ -2204,9 +2314,9 @@ async function mStock() {
     <h2>Nachbestellliste</h2><ul class="plain">${stock.filter((s) => s.below_min).map((s) => `<li>${esc(s.name)}: ${s.qty} / min. ${s.min_qty} ${esc(s.unit)}${s.metro_article_no ? ' · METRO ' + esc(s.metro_article_no) : ''}</li>`).join('') || '<li>Nichts nachzubestellen.</li>'}</ul>
     <h2>Unbekannte Codes zuordnen</h2>${unknown.map((u) => `<form data-submit="assign-code" data-id="${u.id}" class="inline card"><code>${esc(u.code)}</code> <small>${esc(u.kind)}</small>
       <select name="item_id" required><option value="">Artikel wählen</option>${items.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</select><button class="small primary">Zuordnen</button></form>`).join('') || '<p>Keine offenen Codes.</p>'}
-    <h2>Neuer Artikel</h2><form data-submit="item-new" class="form"><div class="grid2"><label>Name<input name="name" required></label><label>Einheit<input name="unit" required placeholder="kg, L, Stück"></label>
+    ${S.me.is_admin ? `<h2>Neuer Artikel</h2><form data-submit="item-new" class="form"><div class="grid2"><label>Name<input name="name" required></label><label>Einheit<input name="unit" required placeholder="kg, L, Stück"></label>
       <label>METRO-Artikelnummer (vom Beleg/Etikett)<input name="metro_article_no"></label><label>Mindestbestand<input name="min_qty" type="number" step="0.01" min="0"></label>
-      <label class="check"><input type="checkbox" name="needs_temperature"> Temperatur bei Annahme Pflicht</label></div><button class="primary">${icon('add')} Anlegen</button></form>
+      <label class="check"><input type="checkbox" name="needs_temperature"> Temperatur bei Annahme Pflicht</label></div><button class="primary">${icon('add')} Anlegen</button></form>` : '<p class="note">Neue Artikel und den Zählrhythmus pflegt nur die Zentrale.</p>'}
     <h2>METRO-Beleg erfassen</h2><p class="note">Beleg wird als Foto/PDF gespeichert, Belegnummer verhindert Doppelerfassung. Automatische Texterkennung und METRO-Schnittstelle sind nicht eingebaut (keine verifizierte Schnittstelle).</p>
     <form data-submit="receipt-doc" class="form"><label>Belegnummer<input name="receipt_no" required></label>${photoField('receipt', 'Beleg fotografieren / PDF')}<button class="primary">Speichern</button></form>`;
 }
@@ -2334,8 +2444,31 @@ async function mSign() {
       <td>${e.status === 'unterschrieben' ? `<a class="small" href="/api/office-sign/pdf?id=${esc(e.id)}">PDF</a>` : e.status === 'versendet' ? `<button class="small" data-action="office-sign-withdraw" data-id="${esc(e.id)}">Zurückziehen</button>` : ''}</td></tr>`).join('')}</table></div>` : '<p class="note">Noch nichts gesendet.</p>'}`;
 }
 
+// ForHuman Zentrale: Kopplung je Gesellschaft. Der Einmal-Code steht nur im Speicher dieser Seite und verschwindet, sobald er abgelaufen, ersetzt oder benutzt ist.
+function controlSection(d) {
+  const when = (t) => new Date(t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+  const k = S.controlCode;
+  if (k && !d.companies.some((c) => c.company_id === k.company && c.code_valid_until === k.expires_at)) S.controlCode = null;
+  const aiState = { ready: 'eingerichtet', control_off: 'wartet auf die Verbindung zur Zentrale', secret_missing: 'Server-Geheimnis POS_KEY_SECRET fehlt', key_unreadable: 'aus – der KI-Schlüssel ist nicht lesbar (Server-Geheimnis POS_KEY_SECRET geändert?)', url_missing: 'Adresse AI_GATEWAY_URL fehlt', url_invalid: 'Adresse AI_GATEWAY_URL ist ungültig (nur https)' }[d.ai.state];
+  return `<h2 id="control">ForHuman Zentrale</h2>
+    <p class="note">Verbindet eine Gesellschaft mit der ForHuman Zentrale. Die Academy läuft auch ohne Kopplung und ohne KI normal weiter.</p>
+    ${d.available ? '' : `<p class="bad-text">${esc(d.setup_error ? `${d.setup_error}.` : 'Die Verbindung ist auf diesem Server noch nicht eingerichtet.')} Das macht, wer den Server betreut.</p>`}
+    ${d.available ? `<p>KI auf diesem Server: ${esc(aiState)}</p>${d.ai.public_key ? `<details class="card"><summary>Öffentlicher KI-Schlüssel (nicht geheim, zum Vergleich in der Zentrale)</summary><p class="invite-code">${esc(d.ai.public_key)}</p></details>` : ''}` : ''}
+    ${d.ai.state === 'key_unreadable' ? `<details class="card"><summary>Neuen KI-Schlüssel erzeugen</summary><p>Nur wenn das alte Server-Geheimnis endgültig verloren ist. Danach den neuen Schlüssel in der Zentrale übernehmen.</p><form data-submit="control-key" class="form"><button class="secondary">Ja, neuen Schlüssel erzeugen</button></form></details>` : ''}
+    ${d.companies.map((c) => `<section class="card control-card" data-company="${c.company_id}"><h3>${esc(c.company_name)} <span class="badge ${c.coupled ? 'ok' : 'warn'}">${c.coupled ? 'gekoppelt' : 'nicht gekoppelt'}</span></h3>
+      ${c.coupled ? `<p>Gekoppelt seit ${esc(when(c.paired_at))}</p><details><summary>Kopplung lösen</summary><p>Die Zentrale erreicht diese Gesellschaft danach nicht mehr, und die KI ist für sie aus. Löse die Kopplung auch in der Zentrale.</p>
+        <form data-submit="control-uncouple" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="control-uncouple">Ja, Kopplung lösen</button></form></details>`
+        : d.available && c.active ? `${S.controlCode?.company === c.company_id ? `<p class="invite-code" data-testid="control-code">${esc(S.controlCode.code)}</p><p>Gilt nur einmal, bis ${esc(when(c.code_valid_until))}. In der Zentrale eingeben: Systeme → Verbindung → Koppeln.</p>` : ''}
+        <form data-submit="control-code" data-id="${c.company_id}" class="form"><button class="${S.controlCode?.company === c.company_id ? 'secondary' : 'primary'}" data-testid="control-code-create">${S.controlCode?.company === c.company_id ? 'Neuen Code erzeugen' : 'Einmal-Code erzeugen'}</button></form>` : ''}</section>`).join('')}
+    <form data-submit="control-refresh" class="form"><button class="secondary">Stand neu laden</button></form>`;
+}
+
 async function mUsers() {
-  const [users, branches, settings] = await Promise.all([get('/api/admin/users'), get('/api/branches'), get('/api/admin/settings')]);
+  const [users, branches, settings, companies, posConns, control] = await Promise.all([get('/api/admin/users'), get('/api/branches'), get('/api/admin/settings'), get('/api/companies'), get('/api/pos/connections'), get('/api/control/couplings')]);
+  S.pos = S.pos || { stores: {}, preview: {}, invites: null };
+  const roleName = { employee: 'Mitarbeiter', shift_lead: 'Schichtführer', trainer: 'Trainer', manager: 'Filialleitung' };
+  const when = (t) => (t ? new Date(t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '–');
+  const kindName = { own: 'Eigene Gesellschaft', franchise: 'Franchisenehmer' };
   const bn = Object.fromEntries(branches.map((b) => [b.id, b.name]));
   return `<h1>${icon('user')} Benutzer & Filialen</h1><table class="tbl"><thead><tr><th>Name</th><th>Benutzer</th><th>Rollen</th></tr></thead><tbody>
     ${users.map((u) => `<tr><td>${esc(u.display_name)}</td><td>${esc(u.username)}</td><td>${u.is_admin ? 'Admin' : u.memberships.map((m) => `${esc(bn[m.branch_id])}: ${esc(m.role)}`).join(', ')}</td></tr>`).join('')}</tbody></table>
@@ -2345,7 +2478,47 @@ async function mUsers() {
       <label>Rolle<select name="role"><option value="employee">Mitarbeiter</option><option value="shift_lead">Schichtführer</option><option value="trainer">Trainer</option><option value="manager">Filialleitung</option></select></label></div>
       <button class="primary">${icon('add')} Anlegen</button></form>
     <h2>Datenschutz</h2><form data-submit="settings" class="form"><label>Fotos aufbewahren (Tage, 30–3650)<input name="photo_retention_days" type="number" min="30" max="3650" value="${esc(settings.photo_retention_days)}"></label><button class="primary">Speichern</button></form>
-    <h2>Neue Filiale</h2><form data-submit="branch-new" class="form"><div class="grid2"><label>Kürzel<input name="code" required pattern="[a-z0-9-]{2,30}"></label><label>Name<input name="name" required></label></div><button class="primary">${icon('add')} Anlegen</button></form>`;
+    <h2>Neue Filiale</h2><form data-submit="branch-new" class="form"><div class="grid2"><label>Kürzel<input name="code" required pattern="[a-z0-9-]{2,30}"></label><label>Name<input name="name" required></label>
+      <label>Gesellschaft<select name="company_id" required>${companies.filter((c) => c.active).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label></div><button class="primary">${icon('add')} Anlegen</button></form>
+    <h2 id="companies">Gesellschaften & Franchisenehmer</h2>
+    <p class="note">Jede Filiale gehört zu genau einer Gesellschaft. Ein Konto hat nur in einer Gesellschaft Rollen; wer in zwei Gesellschaften arbeitet, braucht zwei Konten. Der Betreiber sieht alle.</p>
+    ${companies.map((c) => `<section class="card company-card" data-company="${c.id}"><h3>${esc(c.name)} <span class="badge ${c.active ? 'ok' : 'warn'}">${esc(kindName[c.kind])}${c.active ? '' : ' · deaktiviert'}</span></h3>
+      <p>Filialen: ${c.branches.length ? c.branches.map((b) => esc(b.name)).join(', ') : '–'} · Mitarbeiter: ${c.staff}</p>
+      <p>Admins der Gesellschaft: ${c.admins.length ? c.admins.map((a) => `${esc(a.display_name)} (${esc(a.username)}) <form data-submit="company-admin-remove" data-id="${c.id}" data-user="${a.id}" class="inline"><button class="link" aria-label="Entfernen">✕</button></form>`).join(', ') : '–'}</p>
+      <form data-submit="company-update" data-id="${c.id}" class="form"><div class="grid2"><label>Name<input name="name" required minlength="2" maxlength="120" value="${esc(c.name)}"></label>
+        <label>Art<select name="kind">${Object.entries(kindName).map(([k, v]) => `<option value="${k}" ${k === c.kind ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label></div><button class="secondary">Speichern</button></form>
+      <form data-submit="company-admin-add" data-id="${c.id}" class="form"><label>Admin hinzufügen<select name="user_id" required><option value="">– Person wählen –</option>${users.filter((u) => !u.is_admin && u.active && !c.admins.some((a) => a.id === u.id)).map((u) => `<option value="${u.id}">${esc(u.display_name)} (${esc(u.username)})</option>`).join('')}</select></label><button class="secondary">${icon('add')} Hinzufügen</button></form></section>`).join('')}
+    <form data-submit="branch-company" class="form card"><h3>Filiale einer Gesellschaft zuordnen</h3><div class="grid2"><label>Filiale<select name="branch_id">${branches.map((b) => `<option value="${b.id}">${esc(b.name)} (${esc(b.company_name)})</option>`).join('')}</select></label>
+      <label>Gesellschaft<select name="company_id">${companies.filter((c) => c.active).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label></div><button class="primary">Zuordnen</button></form>
+    <form data-submit="company-new" class="form card"><h3>Neue Gesellschaft</h3><div class="grid2"><label>Name<input name="name" required minlength="2" maxlength="120"></label>
+      <label>Art<select name="kind">${Object.entries(kindName).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label></div><button class="primary">${icon('add')} Anlegen</button></form>
+    ${controlSection(control)}
+    <h2 id="pos">POS-Anbindung</h2>
+    <p class="note">Die Academy holt Filialen und Mitarbeiter aus dem ForHuman POS. Der Schlüssel (fha_…) wird im POS unter Einstellungen › Academy-Schnittstelle erzeugt, hier nur verschlüsselt gespeichert und nie wieder angezeigt. Arbeitszeiten werden nicht übertragen.</p>
+    ${S.pos.invites ? `<section class="card pos-invites"><h3>Neue Zugänge – Einladungscodes (nur jetzt sichtbar)</h3><table class="tbl"><thead><tr><th>Benutzer</th><th>Code</th></tr></thead><tbody>${S.pos.invites.map((i) => `<tr><td>${esc(i.username)}</td><td class="invite-code">${esc(i.invite_code)}</td></tr>`).join('')}</tbody></table><form data-submit="pos-invites-hide"><button class="secondary">Ausblenden</button></form></section>` : ''}
+    ${posConns.map((c) => { const stores = S.pos.stores[c.company_id], pre = S.pos.preview[c.company_id];
+      return `<section class="card pos-card" data-company="${c.company_id}"><h3>${esc(c.company_name)} <span class="badge ${c.enabled ? 'ok' : 'warn'}">${c.enabled ? 'eingeschaltet' : 'ausgeschaltet'}</span></h3>
+      ${c.secret_ready ? '' : '<p class="bad-text">Auf dem Server fehlt POS_KEY_SECRET. Ohne das kann kein Schlüssel gespeichert werden.</p>'}
+      <p>Letzter erfolgreicher Abruf: ${esc(when(c.last_ok_at))} · Letzter Abgleich: ${esc(when(c.last_sync_at))} · Verknüpfte Mitarbeiter: ${c.linked_staff}${c.last_error ? `<br><span class="bad-text">Letzter Fehler: ${esc(c.last_error)}</span>` : ''}</p>
+      <form data-submit="pos-conn" data-id="${c.company_id}" class="form"><div class="grid2"><label>POS-Adresse (https://…)<input name="base_url" type="url" required value="${esc(c.base_url)}" placeholder="https://kasse.example"></label>
+        <label>Schlüssel ${c.key_set ? '(gespeichert – leer lassen, um ihn zu behalten)' : '(fha_…)'}<input name="key" type="password" autocomplete="off" ${c.key_set ? '' : 'required'}></label></div>
+        <label class="check"><input type="checkbox" name="enabled" ${c.enabled ? 'checked' : ''}> Anbindung einschalten</label><button class="primary">Speichern</button></form>
+      ${c.key_set ? `<form data-submit="pos-test" data-id="${c.company_id}" class="form"><button class="secondary">Verbindung testen und POS-Filialen laden</button></form>` : ''}
+      ${c.key_set && c.enabled ? `<p class="muted small">Weitere Daten aus dem POS (nur wenn dort eingeschaltet). Das POS führt – hier entstehen nur Lesekopien, Zählungen gehen als Vorschlag.</p>
+      <form data-submit="pos-shifts-sync" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="pos-shifts-sync">Schichtplan holen</button></form>
+      <form data-submit="pos-stock-sync" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="pos-stock-sync">Lagerbestand holen</button></form>
+      <form data-submit="pos-training-push" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="pos-training-push">Schulungsstand ans POS melden</button></form>` : ''}
+      ${stores ? c.branches.map((b) => `<form data-submit="pos-store" data-id="${b.id}" class="form"><label>${esc(b.name)} ↔ POS-Filiale<select name="pos_store_id"><option value="">– keine –</option>${stores.map((s) => `<option value="${s.id}" ${s.id === b.pos_store_id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label><button class="secondary">Zuordnen</button></form>`).join('')
+        : `<p>Zugeordnete Filialen: ${c.branches.filter((b) => b.pos_store_id != null).map((b) => esc(b.name)).join(', ') || '–'}</p>`}
+      ${c.enabled ? `<form data-submit="pos-staff-preview" data-id="${c.company_id}" class="form"><button class="secondary">Mitarbeiter-Abgleich prüfen</button></form>` : ''}
+      ${pre ? `<form data-submit="pos-staff-sync" data-id="${c.company_id}" class="form pos-sync"><h3>Abgleich</h3><p>Wird aktualisiert: ${pre.update} · Wird wieder freigegeben: ${pre.reactivate} · Wird gesperrt (fehlt im POS oder ohne zugeordnete Filiale): ${pre.lock} von ${pre.linked_active} · Neue ohne zugeordnete Filiale: ${pre.no_branch}</p>
+        ${pre.protected ? `<p class="note">Nicht angefasst: ${pre.protected} Betreiber-/Admin-Konto(en).</p>` : ''}
+        ${pre.conflicts.length ? `<p class="bad-text">Übersprungen, weil das Konto Rollen in einer anderen Gesellschaft hat (Konto-Nr. ${pre.conflicts.map((n) => esc(n)).join(', ')}). Bitte dort klären.</p>` : ''}
+        ${pre.role_changes.length ? `<p><b>Rollen ändern sich:</b></p><ul class="plain">${pre.role_changes.map((r) => `<li>${esc(r.name)}: ${esc(roleName[r.from] || '–')} → ${esc(roleName[r.to])}</li>`).join('')}</ul>` : ''}
+        ${pre.fresh.length ? `<p>Neu im POS – bitte je Person wählen:</p>${pre.fresh.map((f) => `<label>${esc(f.name)} · ${esc(roleName[f.role])}<select name="p:${esc(f.staff_ref)}"><option value="skip">Jetzt nicht</option><option value="create">Neues Konto anlegen</option>${pre.unlinked.map((u) => `<option value="${u.id}">Vorhandenes Konto: ${esc(u.display_name)} (${esc(u.username)})</option>`).join('')}</select></label>`).join('')}` : '<p>Keine neuen Personen.</p>'}
+        ${pre.lock > 0 && (pre.lock === pre.linked_active || (pre.lock > 3 && pre.lock * 2 > pre.linked_active)) ? '<label class="check"><input type="checkbox" name="confirm_mass_lock" required> Ich habe im POS und bei der Filialzuordnung geprüft, dass diese Konten gesperrt werden sollen</label>' : ''}
+        <button class="primary">Jetzt abgleichen</button></form>
+        ${pre.pos_roles.length ? `<form data-submit="pos-roles" data-id="${c.company_id}" class="form"><h3>Rollen-Zuordnung POS → Academy</h3><p class="note">Ohne Zuordnung behalten vorhandene Konten ihre Rollen; neue Konten werden Mitarbeiter.</p>${pre.pos_roles.map((r) => `<label>POS-Rolle „${esc(r)}“<select name="r:${esc(r)}"><option value="">nicht zuordnen</option>${Object.entries(roleName).map(([k, v]) => `<option value="${k}" ${pre.role_map[r] === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>`).join('')}<button class="secondary">Zuordnung speichern</button></form>` : ''}` : ''}</section>`; }).join('')}`;
 }
 
 // --- Router ----------------------------------------------------------------------------
@@ -2364,6 +2537,7 @@ async function route() {
     case 'waste': return viewWaste();
     case 'report': return viewReportHub();
     case 'hold': return viewHold();
+    case 'photocontrols': return b ? viewPhotoControl(b) : viewPhotoControls();
     case 'pestpoints': return viewPestPoints();
     case 'quality': return b ? viewQualityCheck(b) : viewQuality();
     case 'devices': return b ? viewDeviceDefect(b) : viewDevices();
@@ -2424,10 +2598,25 @@ document.addEventListener('click', async (ev) => {
     if (A === 'sync-now') { await syncNow(true); return route(); }
     if (A === 'draft-discard') { if (!confirm(tr('draft_discard_q'))) return; await Drafts.deleteDraft(el.dataset.id); await refreshDrafts(); return route(); }
     if (A === 'driver-off') { await post(`/api/drivers/${el.dataset.id}/deactivate`, { branch: S.branch }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
-    if (A === 'logout') { await post('/api/logout'); S.me = null; location.hash = ''; return route(); }
+    if (A === 'logout') { await post('/api/logout'); S.me = null; S.pos = null; S.controlCode = null; /* Einladungscodes und POS-Vorschau nicht im Speicher lassen */ location.hash = ''; return route(); }
     if (A === 'set-shift') { S.shift = el.dataset.shift; localStorage.setItem('fh_shift', S.shift); S.photo = null; return route(); }
     if (A === 'speak') return speak(el.dataset.text);
     if (A === 'back') return history.back();
+    if (A==='pc-start'||A==='pc-point') {
+      const r=await post(`/api/photo-controls/${A==='pc-start'?'task':'point'}/${el.dataset.id}`);
+      location.hash='#/photocontrols/'+r.id;return;
+    }
+    if(A==='pc-open-camera'){
+      if(!document.getElementById('pc-privacy')?.checked)throw Error(tr('pc_privacy'));
+      const video=document.getElementById('pc-video');
+      try{await openPhotoCamera(video);if(video.isConnected){video.hidden=false;document.getElementById('pc-take').disabled=false;}}catch{throw Error(tr('pc_camera_error'));}return;
+    }
+    if(A==='pc-take'){
+      if(!document.getElementById('pc-privacy')?.checked)throw Error(tr('pc_privacy'));
+      el.disabled=true;
+      try{const photo=await capturePhoto(document.getElementById('pc-video'));stopPhotoCamera();await api('POST',`/api/photo-controls/${el.dataset.id}/capture?slot=${el.dataset.slot}&privacy=1`,photo,'image/png');return route();}
+      catch(e){stopPhotoCamera();showError(e);return;}
+    }
     if (A === 'complete') { el.disabled = true; return completeTask(el.dataset.id); }
     if (A === 'learn-step') { await post(`/api/courses/${el.dataset.id}/progress`, { lang: el.dataset.lang, step: Number(el.dataset.step) }); return route(); }
     if (A === 'camera-scan') return startCameraScan();
@@ -2448,6 +2637,7 @@ document.addEventListener('click', async (ev) => {
     if (A === 'train-step') { const r = await post(`/api/train/modules/${el.dataset.id}/steps/${el.dataset.i}/done`, { branch: S.branch }); if (r.learned) S.flash = { type: 'ok', text: tr('learned_ok') }; return route(); }
     if (A === 'final-start') { const r = await post('/api/train/final/start', { branch: S.branch, lang: S.lang }); location.hash = `#/final/exam/${r.attempt_id}`; return; }
     if (A === 'train-start') { const r = await post(`/api/train/modules/${el.dataset.id}/start`, { branch: S.branch, lang: S.lang }); location.hash = `#/texam/${r.attempt_id}`; return; }
+    if (A === 'health-upload') { const f = document.getElementById('health-upload'); if (f) { f.elements.type.value = el.dataset.type; f.scrollIntoView({ behavior: 'smooth', block: 'start' }); f.elements.issued_on.focus({ preventScroll: true }); } return; }
     if (A === 'staff-reset') { const r = await post(`/api/staff/${el.dataset.id}/reset`); S.lastInvite = { name: el.dataset.name, ...r }; S.flash = { type: 'ok', text: 'Neuer Code erstellt – altes Passwort ist ungültig.' }; return route(); }
     if (A === 'staff-active') { await post(`/api/staff/${el.dataset.id}/active`, { active: el.dataset.val === '1' }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (A === 'presence') { await post('/api/presence', { branch: S.branch, shift: S.shift }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
@@ -2545,6 +2735,25 @@ document.addEventListener('submit', async (ev) => {
   const hashBefore = location.hash;
   try {
     switch (kind) {
+      case 'self-registration':
+        await post('/api/registration', { name: fd.name, email: fd.email, lang: S.lang });
+        S.flash = { type: 'ok', text: tr('registration_received') }; break;
+      case 'verify-registration': {
+        const token = location.hash.split('/')[2];
+        await post('/api/registration/verify', { token });
+        history.replaceState(null, '', location.pathname);
+        S.flash = { type: 'ok', text: tr('registration_verified') }; return route();
+      }
+      case 'registration-approve':
+      case 'registration-resend': {
+        const r = await post(`/api/admin/registrations/${form.dataset.id}/${kind === 'registration-approve' ? 'approve' : 'resend'}`, fd);
+        await loadMe();
+        S.flash = { type: r.mail_sent ? 'ok' : 'error', text: r.mail_sent ? 'Aktivierungslink an Versand übergeben.' : 'Konto freigegeben, Versand fehlgeschlagen. Bitte erneut senden.' }; break;
+      }
+      case 'registration-reject':
+        if (!confirm('Mitarbeiterantrag wirklich ablehnen?')) return;
+        await post(`/api/admin/registrations/${form.dataset.id}/reject`); await loadMe();
+        S.flash = { type: 'ok', text: 'Antrag abgelehnt.' }; break;
       case 'login': await post('/api/login', fd); await loadMe(); location.hash = '#/shift'; break;
       case 'redeem':
         if (fd.password !== fd.password2) throw new ApiError(400, { message: tr('passwords_differ') });
@@ -2559,6 +2768,9 @@ document.addEventListener('submit', async (ev) => {
         const r = await post('/api/staff', { branch: S.branch, username: fd.username, display_name: fd.display_name, role: fd.role });
         S.lastInvite = { name: fd.display_name, ...r }; S.flash = { type: 'ok', text: 'Konto angelegt – Einladungscode weitergeben.' }; break;
       }
+      case 'metro-assign': await post('/api/metro/assignments',{branch:S.branch,user_id:Number(fd.user_id),due_on:fd.due_on,renewal_months:Number(fd.renewal_months)}); S.flash={type:'ok',text:tr('saved')}; break;
+      case 'metro-cancel': if(!confirm('METRO-Zuweisung aufheben?')) return; await post(`/api/metro/assignments/${form.dataset.id}/cancel`); S.flash={type:'ok',text:tr('saved')}; break;
+      case 'metro-resources': await api('PUT','/api/admin/metro-resources',fd); S.flash={type:'ok',text:tr('saved')}; break;
       case 'cert-review': await post(`/api/certificates/${form.dataset.id}/review`, { status: submitter?.value, note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'cert-followup': await post('/api/certificates/followup', { branch: S.branch, user_id: Number(form.dataset.user), issued_on: fd.issued_on }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'office-sign-send': {
@@ -2575,7 +2787,7 @@ document.addEventListener('submit', async (ev) => {
           : { type: 'ok', text: 'Gesendet. Die Person bekommt eine E-Mail mit dem Link zum Unterschreiben.' };
         break;
       }
-      case 'cert-links': await api('PUT', '/api/admin/cert-links', { ifsg43: { url: fd.ifsg_url, text: fd.ifsg_text }, metro_hygiene: { url: fd.metro_url, text: fd.metro_text } }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'cert-links': await api('PUT', '/api/admin/cert-links', { branch: S.branch, ifsg43: { url: fd.ifsg_url, text: fd.ifsg_text }, metro_hygiene: { url: fd.metro_url, text: fd.metro_text } }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'problem': {
         const body = { description: fd.description, category: fd.category, priority: fd.critical ? 'critical' : 'normal', media_id: S.photo?.purpose === 'problem' ? S.photo.id : undefined };
         if (form.dataset.task) await post(`/api/tasks/${form.dataset.task}/problem`, body); else await post('/api/problems', { ...body, branch: S.branch });
@@ -2714,6 +2926,11 @@ document.addEventListener('submit', async (ev) => {
       }
       case 'count': { const r = await post('/api/stock/count', { branch: S.branch, item_id: Number(form.dataset.item), counted: fd.counted }); S.flash = { type: 'ok', text: `Inventur gebucht (Differenz ${r.diff})` }; break; }
       case 'hold': await post('/api/holds', { branch: S.branch, item_id: fd.item_id || null, item_name: fd.item_name, qty: fd.qty, source: fd.source, reason: fd.reason, media_id: S.photo?.purpose === 'evidence' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: 'warn', text: tr('hold_done') }; return route();
+      case 'pc-reset': await post(`/api/photo-controls/${form.dataset.id}/reset`,{owner_id:Number(fd.owner_id),note:fd.note});S.flash={type:'ok',text:tr('saved')};break;
+      case 'pc-ai': await post(`/api/photo-controls/${form.dataset.id}/analyze`,{slot:Number(form.dataset.slot),no_people:!!fd.no_people});S.flash={type:'ok',text:tr('saved')};break;
+      case 'pc-config': await api('PUT','/api/photo-controls/config',{branch:S.branch,enabled:true,views:Number(fd.views)});S.flash={type:'ok',text:tr('saved')};break;
+      case 'pc-submit': await post(`/api/photo-controls/${form.dataset.id}/submit`,{result:fd.result,note:fd.note});S.flash={type:'ok',text:tr('pc_pending')};break;
+      case 'pc-review': await post(`/api/photo-controls/${form.dataset.id}/review`,{decision:submitter.value,note:fd.note,no_people:!!fd.no_people});S.flash={type:'ok',text:tr('saved')};break;
       case 'pest-point': await post(`/api/pest/points/${form.dataset.id}/check`, { result: fd.result, note: fd.note, media_id: S.photo?.purpose === 'problem' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: fd.result === 'ok' ? 'ok' : 'error', text: fd.result === 'ok' ? tr('saved') : tr('problem_sent') }; return route();
       case 'quality-check': await post('/api/quality/checks', { branch: S.branch, standard_id: Number(form.dataset.id), result: fd.result, deviation: fd.deviation, correction: fd.correction, media_id: S.photo?.purpose === 'evidence' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: 'ok', text: tr('saved') }; location.hash = '#/quality'; return;
       case 'hold-decide': await post(`/api/holds/${form.dataset.id}/decide`, { decision: submitter?.value, correction: fd.correction }); S.flash = { type: 'ok', text: tr('saved') }; break;
@@ -2854,6 +3071,29 @@ document.addEventListener('submit', async (ev) => {
       case 'product-new': await post('/api/products', { branch: S.branch, name_de: fd.name_de, station_id: fd.station_id || null }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'settings': await api('PUT', '/api/admin/settings', { photo_retention_days: Number(fd.photo_retention_days) }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'branch-new': await post('/api/admin/branches', fd); await loadMe(); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'company-new': await post('/api/companies', { name: fd.name, kind: fd.kind }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'company-update': await api('PATCH', `/api/companies/${form.dataset.id}`, { name: fd.name, kind: fd.kind }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'branch-company': await api('PUT', `/api/branches/${Number(fd.branch_id)}/company`, { company_id: Number(fd.company_id) }); await loadMe(); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'company-admin-add': await api('PUT', `/api/companies/${form.dataset.id}/admins/${Number(fd.user_id)}`); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'company-admin-remove': await api('DELETE', `/api/companies/${form.dataset.id}/admins/${form.dataset.user}`); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'control-code': { const r = await post(`/api/control/couplings/${form.dataset.id}/code`); S.controlCode = { company: Number(form.dataset.id), ...r }; break; }
+      case 'control-uncouple': await api('DELETE', `/api/control/couplings/${form.dataset.id}`); S.controlCode = null; S.flash = { type: 'ok', text: 'Kopplung gelöst. Bitte auch in der Zentrale lösen.' }; break;
+      case 'control-key': await post('/api/control/ai-key/renew'); S.flash = { type: 'ok', text: 'Neuer KI-Schlüssel erzeugt. Bitte in der Zentrale übernehmen.' }; break;
+      case 'control-refresh': break;
+      case 'pos-conn': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { base_url: fd.base_url, ...(fd.key ? { key: fd.key } : {}), enabled: !!fd.enabled }); delete S.pos.stores[form.dataset.id]; delete S.pos.preview[form.dataset.id]; S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'pos-shifts-sync': { const r = await post(`/api/pos/connections/${form.dataset.id}/shifts/sync`); S.flash = { type: 'ok', text: `Schichtplan geholt: ${r.shifts} Schichten${r.skipped ? `, ${r.skipped} ohne Zuordnung übersprungen` : ''}` }; break; }
+      case 'pos-stock-sync': { const r = await post(`/api/pos/connections/${form.dataset.id}/stock/sync`); S.flash = { type: 'ok', text: `Lagerbestand geholt: ${r.items} Artikel in ${r.branches} Filialen` }; break; }
+      case 'pos-training-push': { const r = await post(`/api/pos/connections/${form.dataset.id}/training/push`); S.flash = { type: 'ok', text: `Schulungsstand gemeldet: ${r.sent} Personen${r.unknown ? `, ${r.unknown} im POS unbekannt` : ''}` }; break; }
+      case 'pos-test': { const r = await post(`/api/pos/connections/${form.dataset.id}/test`); S.pos.stores[form.dataset.id] = r.stores; S.flash = { type: 'ok', text: `Verbindung steht. POS-Filialen: ${r.stores.length}` }; break; }
+      case 'pos-store': await api('PUT', `/api/branches/${form.dataset.id}/pos-store`, { pos_store_id: fd.pos_store_id === '' ? null : Number(fd.pos_store_id) }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'pos-staff-preview': S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); break;
+      case 'pos-staff-sync': {
+        const picks = Object.entries(fd).filter(([k]) => k.startsWith('p:')).map(([k, v]) => [k.slice(2), v]);
+        const r = await post(`/api/pos/connections/${form.dataset.id}/staff/sync`, { create: picks.filter(([, v]) => v === 'create').map(([k]) => k), links: picks.filter(([, v]) => /^\d+$/.test(v)).map(([k, v]) => ({ staff_ref: k, user_id: Number(v) })), confirm_mass_lock: !!fd.confirm_mass_lock });
+        delete S.pos.preview[form.dataset.id]; if (r.invites.length) S.pos.invites = [...(S.pos.invites || []), ...r.invites]; // noch nicht notierte Codes bleiben stehen
+        S.flash = { type: 'ok', text: `Abgleich fertig: ${r.created} neu, ${r.linked} zugeordnet, ${r.updated} aktualisiert, ${r.locked} gesperrt, ${r.reactivated} wieder freigegeben` }; break; }
+      case 'pos-roles': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { role_map: Object.fromEntries(Object.entries(fd).filter(([k, v]) => k.startsWith('r:') && v).map(([k, v]) => [k.slice(2), v])) }); S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'pos-invites-hide': S.pos.invites = null; break;
     }
     if (location.hash === hashBefore) route(); // sonst rendert der hashchange-Handler
     if (S.flash) window.scrollTo(0, 0); // Meldung oben sichtbar machen
