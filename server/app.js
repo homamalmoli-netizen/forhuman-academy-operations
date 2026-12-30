@@ -159,7 +159,7 @@ function stockOf(db, branchId) {
 
 function parseCookies(h = '') {
   const out = {};
-  for (const p of h.split(';')) { const i = p.indexOf('='); if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()); }
+  for (const p of h.split(';')) { const i = p.indexOf('='); if (i > 0) { try { out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()); } catch { /* unlesbares Cookie zählt nicht */ } } }
   return out;
 }
 
@@ -1252,7 +1252,8 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   }
 
   return async function handler(req, res) {
-    const url = new URL(req.url, 'http://local');
+    let url;
+    try { url = new URL(req.url, 'http://local'); } catch { res.writeHead(400, { ...SEC_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end('{"error":"bad_request","message":"Ungültige Anfrage"}'); }
     const cookies = parseCookies(req.headers.cookie);
     const token = cookies.fh_session;
     const ctx = {
