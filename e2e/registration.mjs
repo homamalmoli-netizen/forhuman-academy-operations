@@ -33,6 +33,8 @@ try {
   await admin.locator('[data-persona=admin]').click();
   await admin.locator('header.top').waitFor();
   await admin.goto(srv.base + '/#/manage/staff');
+  const step = admin.locator('form[data-submit=registration-pos]');
+  await step.locator('[name=branch]').selectOption('2'); await step.locator('button').click();
   const app = admin.locator('form[data-submit=registration-approve]');
   await app.locator('[name=employee_no]').fill('0217');
   await app.locator('[name=branch]').selectOption('2');

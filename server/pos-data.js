@@ -290,7 +290,9 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
       const b = posBranch(branchId), me = db.prepare('SELECT id, pos_company_id, pos_staff_ref FROM users WHERE id = ?').get(userId);
       if (!me?.pos_staff_ref || me.pos_company_id !== b.company_id) return 'pos_not_linked';
       const lines = db.prepare('SELECT pos_item_id, counted AS quantity, stock_version FROM daily_count_pos_lines WHERE count_id = ? ORDER BY pos_item_id').all(countId);
-      return (await proposeCount(b, me, lines, `ac-${b.id}-daily-${countId}`)).status;
+      // Tag, Schicht und Zeitpunkt der Abgabe statt nur der laufenden Nummer: Nach dem Einspielen einer Sicherung wiederholen sich Nummern, und das POS hielte die neue Zählung für eine alte
+      const c = db.prepare('SELECT work_date, shift, submitted_at FROM daily_counts WHERE id = ?').get(countId);
+      return (await proposeCount(b, me, lines, `ac-${b.id}-daily-${c.work_date}-${c.shift}-${Date.parse(c.submitted_at).toString(36)}`)).status;
     } catch (e) { return e instanceof HttpError ? e.code : 'pos_error'; }
   }
   /** Offene Vorschläge (POS war nicht erreichbar) noch einmal senden – gleicher Schlüssel, nie doppelt */

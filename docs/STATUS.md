@@ -264,8 +264,25 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Offen: braucht Office-PR #94 im Betrieb und einen dort erzeugten Schlüssel (System „academy“)
 
 ## Verbindung zur ForHuman Zentrale und KI-Vorprüfung (30.12.2026, Entwurf)
-- Baut auf #53 auf. Kopplung je Gesellschaft per Einmal-Code, Zustandsmeldung, eigenes Schlüsselpaar; Einzelheiten `docs/ZENTRALE.md`
+- Kopplung je Gesellschaft per Einmal-Code, Zustandsmeldung, eigenes Schlüsselpaar; Einzelheiten `docs/ZENTRALE.md`
 - KI nur über das Gateway der Zentrale; der lokale Weg (Ollama) aus #46 ist entfernt. Erste Funktion: Vorprüfung von Pflichtfotos als Hinweis
 - Freigabe von Pflichtfotos jetzt auch durch die Schichtleitung (Entscheidung Betreiber 23.12.2026), nie der eigenen Fotos
 - Migration am Ende der Liste; Tests: `test/control.test.js`, `test/ai-gateway.test.js`, `test/photo-controls.test.js`
-- Offen: Gegenstück in der Zentrale (Funktion `foto_kontrolle`), Probe mit laufender Zentrale, Datenschutz-Prüfung vor echten Fotos
+- Gegenstück in der Zentrale ist dort eingeführt. Offen: echte KI, Datenschutz-Prüfung vor echten Fotos
+
+## Gemeinsamer Stand (31.12.2026, Entwurf)
+Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 auf dem Hauptstand zusammen und ergänzt, was der Betreiber am 23.12.2026 entschieden hatte.
+
+| Bereich (Hauptauftrag #20) | Technisch | Nachweis |
+|---|---|---|
+| 1 POS-Anbindung | fertig | `test/pos-*.test.js`, `e2e/pos-sync.mjs`, `e2e/kasse-inventur.mjs`; Probe gegen die echte POS-Software lokal |
+| 2 Franchise-Verwaltung | fertig | `test/trennung.test.js`: jeder Weg mit fremder Filiale, fremden Konten und Nummern; `test/companies.test.js` |
+| 3 Personal und Schulungen | fertig | `test/registration.test.js`, `metro`, `haccp-exam`, `health-checklist`, `account-expiry` |
+| 4 HACCP | fertig | Kontrollen, Reinigung, Schädlinge, Schichtübergabe; Grenzwerte bleiben leer bis zur fachlichen Freigabe |
+| 5 KI-Fotokontrolle | fertig, KI aus | `test/ai-gateway.test.js`, `e2e/zentrale.mjs`; Freigabe nur durch einen Menschen |
+| 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Handy und Tablet `e2e/tablet.mjs` |
+
+**Fachlich offen (blockiert den echten Betrieb, nicht die Programmierung):** HACCP-Grenzwerte, Verbrauchsfristen, rechtliche
+Arbeitssperren, Datenschutz-Prüfung mit Hinweis an die Mitarbeiter, echte Medien und Herstellerunterlagen.
+**Nicht getestet:** echte Handys mit Kamera, POS-Testserver im Netz (dort Zugangsschutz vor der App), echte KI.
+
