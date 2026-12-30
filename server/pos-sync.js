@@ -42,6 +42,14 @@ export function normalizeBaseUrl(value, allowLocalHttp = false) {
 
 const usernameFrom = (first, last) => (`${first}.${last}`.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^[.-]+|[.-]+$/g, '').slice(0, 30) || 'mitarbeiter');
 
+/** Mitarbeiter legt nur das POS an (Betreiberentscheidung 23.12.2026) – gilt, sobald die Anbindung der Gesellschaft eingeschaltet ist. */
+export function posLeads(db, branchId, HttpError) {
+  if (db.prepare('SELECT 1 FROM branches b JOIN pos_connections k ON k.company_id = b.company_id WHERE b.id = ? AND k.enabled = 1').get(branchId))
+    throw new HttpError(409, 'pos_leads', 'Diese Gesellschaft ist mit der Kasse verbunden. Neue Mitarbeiter bitte im POS anlegen; danach „Mitarbeiter-Abgleich“ oder den Antrag der Person zuordnen.');
+}
+/** Kennzeichen der zu sperrenden Konten: Die Bestätigung gilt nur für genau die gesehene Liste. */
+const lockToken = (ids) => createHash('sha256').update([...ids].sort((a, b) => a - b).join(',')).digest('hex').slice(0, 24);
+
 export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, pos = {} }) {
   const secret = pos.secret, allowLocalHttp = !!pos.allowLocalHttp, doFetch = pos.fetch || globalThis.fetch;
   const company = (id) => { const c = db.prepare('SELECT id, name, active FROM companies WHERE id = ?').get(Number(id)); if (!c) throw notFound(); return c; };
@@ -49,7 +57,7 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
   const roleMap = (c) => { try { const m = JSON.parse(c?.role_map || '{}'); return m && typeof m === 'object' ? m : {}; } catch { return {}; } };
   const view = (c) => {
     const k = conn(c.id);
-    return { company_id: c.id, company_name: c.name, base_url: k?.base_url || '', key_set: !!k?.key_enc, enabled: !!k?.enabled, role_map: roleMap(k), last_ok_at: k?.last_ok_at || null, last_error: k?.last_error || null, last_sync_at: k?.last_sync_at || null,
+    return { company_id: c.id, company_name: c.name, base_url: k?.base_url || '', key_set: !!k?.key_enc, enabled: !!k?.enabled, role_map: roleMap(k), last_ok_at: k?.last_ok_at || null, last_error: k?.last_error || null, last_sync_at: k?.last_sync_at || null, auto_sync: k ? !!k.auto_sync : true, auto_at: k?.auto_at || null, auto_note: k?.auto_note || null,
       secret_ready: !!cipherKey(secret),
       branches: db.prepare('SELECT id, name, pos_store_id FROM branches WHERE company_id = ? AND active = 1 ORDER BY name').all(c.id),
       linked_staff: db.prepare('SELECT COUNT(*) AS n FROM users WHERE pos_company_id = ? AND active = 1').get(c.id).n };
@@ -92,6 +100,7 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     const base = b.base_url !== undefined ? normalizeBaseUrl(b.base_url, allowLocalHttp) : old?.base_url;
     if (!base) throw bad('base_url', 'POS-Adresse muss mit https:// beginnen (nur Adresse, ohne Pfad)');
     if (b.enabled !== undefined && typeof b.enabled !== 'boolean') throw bad('enabled');
+    if (b.auto_sync !== undefined && typeof b.auto_sync !== 'boolean') throw bad('auto_sync');
     let keyEnc = old?.key_enc || null;
     if (b.key !== undefined && b.key !== '') {
       if (typeof b.key !== 'string' || !/^fha_[A-Za-z0-9_-]{16,200}$/.test(b.key)) throw bad('key', 'Schlüssel hat nicht die Form fha_…');
@@ -105,7 +114,8 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     db.prepare(`INSERT INTO pos_connections (company_id, base_url, key_enc, enabled, role_map, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)
       ON CONFLICT(company_id) DO UPDATE SET base_url = excluded.base_url, key_enc = excluded.key_enc, enabled = excluded.enabled, role_map = excluded.role_map, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
       .run(c.id, base, keyEnc, enabled, JSON.stringify(rm), u.id, now());
-    audit(db, { actor: u.id, action: 'pos_connection', entity: 'company', id: c.id, payload: { enabled: !!enabled, key_changed: b.key !== undefined && b.key !== '', url_changed: !old || base !== old.base_url } });
+    if (b.auto_sync !== undefined) db.prepare('UPDATE pos_connections SET auto_sync = ? WHERE company_id = ?').run(b.auto_sync ? 1 : 0, c.id);
+    audit(db, { actor: u.id, action: 'pos_connection', entity: 'company', id: c.id, payload: { enabled: !!enabled, auto_sync: b.auto_sync, key_changed: b.key !== undefined && b.key !== '', url_changed: !old || base !== old.base_url } });
     return view(c);
   });
 
@@ -182,7 +192,7 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
   route('GET', '/api/pos/connections/:company/staff', async (ctx) => {
     needAdmin(ctx); const c = company(ctx.params.company);
     const p = await staffPlan(c.id);
-    return { update: p.update.length, lock: p.lock.length, no_branch: p.no_branch, linked_active: p.linked_active, protected: p.protected.length, conflicts: p.conflicts,
+    return { update: p.update.length, lock: p.lock.length, lock_token: lockToken(p.lock), no_branch: p.no_branch, linked_active: p.linked_active, protected: p.protected.length, conflicts: p.conflicts,
       reactivate: p.update.filter((a) => a.reactivate).length, pos_roles: p.pos_roles, role_map: p.role_map,
       // Rollenwechsel je Person sichtbar machen (auch Hochstufung zur Leitung), bevor abgeglichen wird
       role_changes: p.update.filter((a) => a.role_from !== a.role_to).map((a) => ({ user_id: a.user_id, name: name(a) || a.old_name, from: a.role_from, to: a.role_to })),
@@ -193,13 +203,15 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
           AND NOT EXISTS (SELECT 1 FROM memberships m2 JOIN branches b2 ON b2.id = m2.branch_id WHERE m2.user_id = u.id AND b2.company_id <> ?) ORDER BY u.display_name`).all(c.id, c.id) };
   });
 
-  route('POST', '/api/pos/connections/:company/staff/sync', async (ctx) => {
-    const actor = needAdmin(ctx), c = company(ctx.params.company), b = ctx.body;
+  route('POST', '/api/pos/connections/:company/staff/sync', (ctx) => { const actor = needAdmin(ctx); return syncStaff(company(ctx.params.company), actor.id, ctx.body); });
+  /** actorId null = automatischer Abgleich: verknüpft und legt nichts an, bestätigt keine Massensperre */
+  async function syncStaff(c, actorId, b = {}) {
     const links = Array.isArray(b.links) ? b.links : [], create = b.create === 'all' ? 'all' : (Array.isArray(b.create) ? b.create.map(String) : []);
     if (links.length > 500 || (create !== 'all' && create.length > 500)) throw bad('size');
     const p = await staffPlan(c.id);
     // Schutz vor Massensperre (falscher Schlüssel-Umfang, leere Liste, fehlende Filialzuordnung): nur mit ausdrücklicher Bestätigung
     const mass = p.lock.length > 0 && (p.lock.length === p.linked_active || (p.lock.length > 3 && p.lock.length * 2 > p.linked_active));
+    if (mass && b.confirm_mass_lock === true && b.lock_token !== lockToken(p.lock)) throw new HttpError(409, 'mass_lock_changed', 'Die Liste der zu sperrenden Konten hat sich seit der Vorschau geändert. Bitte neu prüfen.');
     if (mass && b.confirm_mass_lock !== true) throw new HttpError(409, 'mass_lock', `Der Abgleich würde ${p.lock.length} von ${p.linked_active} Konten sperren. Bitte im POS und bei der Filialzuordnung prüfen und ausdrücklich bestätigen.`);
     const freshByRef = new Map(p.fresh.map((a) => [a.staff_ref, a]));
     const out = { created: 0, linked: 0, updated: 0, locked: 0, reactivated: 0, invites: [] };
@@ -234,9 +246,9 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
         const base = usernameFrom(a.first, a.last); let username = base, n = 1;
         while (username.length < 3 || taken.has(username)) username = `${base}${++n}`;
         taken.add(username);
-        const id = Number(db.prepare('INSERT INTO users (username, display_name, password_hash, created_by, pos_company_id, pos_staff_ref) VALUES (?,?,NULL,?,?,?)').run(username, name(a) || 'Mitarbeiter', actor.id, c.id, a.staff_ref).lastInsertRowid);
+        const id = Number(db.prepare('INSERT INTO users (username, display_name, password_hash, created_by, pos_company_id, pos_staff_ref) VALUES (?,?,NULL,?,?,?)').run(username, name(a) || 'Mitarbeiter', actorId, c.id, a.staff_ref).lastInsertRowid);
         setRoles(id, { ...a, role: a.role || 'employee' });
-        out.invites.push({ user_id: id, username, ...issueInvite(db, id, 'invite', actor.id) }); out.created++;
+        out.invites.push({ user_id: id, username, ...issueInvite(db, id, 'invite', actorId) }); out.created++;
       }
       // 3) verknüpfte Konten aktualisieren. Vom POS gesperrte kommen zurück; von der Leitung von Hand gesperrte bleiben gesperrt.
       for (const a of p.update) {
@@ -252,10 +264,10 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
         out.locked++;
       }
       db.prepare('UPDATE pos_connections SET last_sync_at = ? WHERE company_id = ?').run(now(), c.id);
-      audit(db, { actor: actor.id, action: 'pos_staff_sync', entity: 'company', id: c.id, payload: { created: out.created, linked: out.linked, updated: out.updated, locked: out.locked, reactivated: out.reactivated, no_branch: p.no_branch, locked_ids: p.lock, conflict_ids: p.conflicts, protected: p.protected.length } });
+      if (actorId || out.locked || out.reactivated) audit(db, { actor: actorId, action: 'pos_staff_sync', entity: 'company', id: c.id, payload: { auto: !actorId, created: out.created, linked: out.linked, updated: out.updated, locked: out.locked, reactivated: out.reactivated, no_branch: p.no_branch, locked_ids: p.lock, conflict_ids: p.conflicts, protected: p.protected.length } });
     });
-    return { ...out, no_branch: p.no_branch, conflicts: p.conflicts, protected: p.protected.length };
-  });
+    return { ...out, fresh: freshByRef.size - out.created, no_branch: p.no_branch, conflicts: p.conflicts, protected: p.protected.length };
+  }
 
   // Falsche Verknüpfung lösen (Konto bleibt bestehen, Rollen unverändert)
   route('POST', '/api/pos/staff/:user/unlink', (ctx) => {
@@ -266,5 +278,5 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     audit(db, { actor: actor.id, action: 'pos_staff_unlink', entity: 'user', id, payload: { company_id: u.pos_company_id } });
     return { ok: true };
   });
-  return { call, conn };
+  return { call, conn, info, syncStaff, staffPlan, personName: name, usernameFrom };
 }

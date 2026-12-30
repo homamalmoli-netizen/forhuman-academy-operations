@@ -12,6 +12,7 @@ const T = {
   pc_ai_no_visible_signs: ["Keine sichtbare Auffälligkeit durch KI erkannt (kein Freibrief)", "No visible concern detected by AI (not clearance)", "لم يرصد الذكاء ملاحظات ظاهرة (ليس اعتماداً)", "Görünür sorun saptanmadı (onay değil)"],
   pc_ai_privacy_concern: ["Mögliche private Inhalte – neue Aufnahme anfordern", "Possible private content – request new photo", "محتوى خاص محتمل – اطلب صورة جديدة", "Olası özel içerik – yeni fotoğraf iste"],
 
+  daily_pos: ["Artikel aus der Kasse – bitte in der angezeigten Einheit und in ganzen Zahlen zählen.", "Items from the till – count in the unit shown, whole numbers only.", "أصناف من نظام الكاشير – عُدّ بالوحدة المعروضة وبأرقام صحيحة.", "Kasadaki ürünler – gösterilen birimde ve tam sayı olarak sayın."],
   pc_title: ["Fotokontrolle", "Photo inspection", "فحص بالصور", "Fotoğraf kontrolü"],
   pc_disabled: ["Noch nicht aktiviert. Die bestehenden Kontrollen bleiben verfügbar.", "Not activated yet. Existing checks remain available.", "لم يتم التفعيل بعد. الفحوص الحالية متاحة.", "Henüz etkin değil. Mevcut kontroller kullanılabilir."],
   pc_activate: ["Pflichtfotokontrollen aktivieren / Blickwinkel speichern", "Activate mandatory photo checks / save viewpoints", "تفعيل الفحص الإلزامي وحفظ زوايا التصوير", "Zorunlu fotoğraf kontrollerini etkinleştir"],

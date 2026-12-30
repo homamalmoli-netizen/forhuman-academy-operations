@@ -1512,6 +1512,31 @@ const MIGRATIONS = [
   CREATE TABLE control_identity (id INTEGER PRIMARY KEY CHECK (id = 1), public_key TEXT NOT NULL, private_key_enc TEXT NOT NULL);
   -- bezahlte oder unklare KI-Versuche je Foto
   ALTER TABLE photo_control_evidence ADD COLUMN ai_tries INTEGER NOT NULL DEFAULT 0;`,
+  // Automatischer POS-Abgleich, Tagesinventur mit Artikeln des POS, Kontolöschung nach Frist
+  `ALTER TABLE pos_connections ADD COLUMN auto_sync INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE pos_connections ADD COLUMN auto_at TEXT;
+  ALTER TABLE pos_connections ADD COLUMN auto_note TEXT;
+  ALTER TABLE pos_connections ADD COLUMN training_hash TEXT;
+  ALTER TABLE pos_connections ADD COLUMN daily_items TEXT NOT NULL DEFAULT '[]'; -- Artikelnummern des POS, die täglich gezählt werden
+  CREATE TABLE daily_count_pos_lines (
+    count_id INTEGER NOT NULL REFERENCES daily_counts(id),
+    pos_item_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    counted INTEGER NOT NULL CHECK (counted >= 0),
+    unusable INTEGER CHECK (unusable IS NULL OR unusable >= 0),
+    stock_version INTEGER NOT NULL,
+    counted_by INTEGER NOT NULL REFERENCES users(id),
+    PRIMARY KEY (count_id, pos_item_id)
+  );
+  ALTER TABLE users ADD COLUMN deactivated_at TEXT;
+  ALTER TABLE users ADD COLUMN deleted_at TEXT;
+  UPDATE users SET deactivated_at = COALESCE(pos_deactivated_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE active = 0;
+  CREATE TRIGGER users_deactivated AFTER UPDATE OF active ON users WHEN OLD.active IS NOT NEW.active
+  BEGIN UPDATE users SET deactivated_at = CASE WHEN NEW.active = 0 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END WHERE id = NEW.id; END;
+  -- Ein gelöschtes Konto kommt nie zurück
+  CREATE TRIGGER users_deleted_stays BEFORE UPDATE OF active ON users WHEN OLD.deleted_at IS NOT NULL AND NEW.active <> 0
+  BEGIN SELECT RAISE(ABORT, 'account_deleted'); END;`,
 ];
 
 export function openDb(file = ':memory:') {

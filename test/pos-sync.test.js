@@ -253,7 +253,11 @@ test('Schutz vor Massensperre und ausgeschaltete Anbindung', async () => {
     assert.equal(guard.status, 409);
     assert.equal(guard.data.error, 'mass_lock');
     assert.equal(srv.db.prepare('SELECT COUNT(*) AS n FROM users WHERE pos_staff_ref IS NOT NULL AND active = 1').get().n, 6);
-    assert.equal((await admin.post('/api/pos/connections/1/staff/sync', { confirm_mass_lock: true })).data.locked, 5);
+    assert.equal((await admin.post('/api/pos/connections/1/staff/sync', { confirm_mass_lock: true })).data.error, 'mass_lock_changed'); // Bestätigung ohne gesehene Liste gilt nicht
+    const old = (await admin.get('/api/pos/connections/1/staff')).data.lock_token;
+    pos.state.staff = []; assert.equal((await admin.post('/api/pos/connections/1/staff/sync', { confirm_mass_lock: true, lock_token: old })).data.error, 'mass_lock_changed'); // Liste hat sich seit der Vorschau geändert
+    pos.state.staff = [person('ref-bbbb-0000', 'Test0', 'Fiktiv', 'kitchen', [11])];
+    assert.equal((await admin.post('/api/pos/connections/1/staff/sync', { confirm_mass_lock: true, lock_token: old })).data.locked, 5);
     await admin.req('PUT', '/api/pos/connections/1', { enabled: false });
     assert.equal((await admin.get('/api/pos/connections/1/staff')).data.error, 'pos_not_enabled');
     assert.equal((await admin.post('/api/pos/connections/1/staff/sync', {})).data.error, 'pos_not_enabled');
@@ -282,7 +286,8 @@ test('Gesellschaften bleiben getrennt: gleiche Kennung in zwei Gesellschaften er
 // --- Befunde der unabhängigen Prüfung (23.12.2026) ---
 const uid = (db, username) => db.prepare('SELECT id FROM users WHERE username = ?').get(username).id;
 const roles = (db, id) => db.prepare('SELECT branch_id, role FROM memberships WHERE user_id = ? ORDER BY branch_id, role').all(id).map((m) => `${m.branch_id}:${m.role}`);
-const sync = (admin, body = {}, cid = 1) => admin.post(`/api/pos/connections/${cid}/staff/sync`, body);
+// Wie die Oberfläche: eine Bestätigung bringt das Kennzeichen der Vorschau mit
+const sync = async (admin, body = {}, cid = 1) => admin.post(`/api/pos/connections/${cid}/staff/sync`, body.confirm_mass_lock ? { ...body, lock_token: (await admin.get(`/api/pos/connections/${cid}/staff`)).data.lock_token } : body);
 
 test('Ungültige Kennung vom POS: Abbruch, nichts wird geändert oder gesperrt', async () => {
   const t = await setup();

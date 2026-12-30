@@ -22,9 +22,10 @@ const TEXTS = {
   bild_zu_gross: 'Das Foto ist für die KI zu groß', antwort_ungueltig: 'Die KI hat keine brauchbare Antwort geliefert',
 };
 export const aiText = (code) => `${Object.hasOwn(TEXTS, code) ? TEXTS[code] : 'Die KI ist gerade nicht erreichbar'}. Die Kontrolle durch einen Menschen geht normal weiter.`;
-export class AiError extends Error { constructor(code) { super(code); this.code = code; } }
+export class AiError extends Error { constructor(code, sent = false) { super(code); this.code = code; this.sent = sent; } }
 /** Sicher nicht bezahlt: vor dem Versand oder von der Zentrale abgelehnt. Alles andere zählt als Versuch. */
-export const aiFree = (code) => Object.hasOwn(TEXTS, code) && code !== 'antwort_ungueltig';
+// `nicht_eingerichtet` kann die Zentrale auch nach einem bezahlten Aufruf melden.
+export const aiFree = (e) => Object.hasOwn(TEXTS, e?.code) && e.code !== 'antwort_ungueltig' && !(e.sent && e.code === 'nicht_eingerichtet');
 
 /** Nur https ohne Zugangsdaten; http nur auf dem eigenen Rechner (Tests). */
 export function aiGatewayUrl(raw) {
@@ -61,7 +62,16 @@ export function createAi({ db, installationId = null, url = null, secret = null,
   };
   const publicKey = () => { if (!ready) return null; try { return identity().publicKey; } catch { return null; } };
   /** Neues Schlüsselpaar – nur wenn das alte nicht mehr lesbar ist. Die Zentrale muss es danach neu übernehmen. */
-  const renewKey = () => { if (!ready || publicKey()) return null; db.prepare('DELETE FROM control_identity').run(); broken = false; return publicKey(); };
+  const renewKey = () => {
+    const row = ready && db.prepare('SELECT private_key_enc FROM control_identity WHERE id = 1').get(); // frisch lesen: Ein anderer Lauf kann schon erneuert haben
+    if (!row) return null;
+    try { openKey(seal, row.private_key_enc); return null; } catch { /* wirklich unlesbar */ }
+    const k = generateKeyPairSync('ed25519'), pub = k.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    db.prepare('UPDATE control_identity SET public_key = ?, private_key_enc = ? WHERE id = 1').run(pub, sealKey(seal, k.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64')));
+    return pub;
+  };
+  /** Merker verwerfen; erst nach dem Speichern aufrufen */
+  const reload = () => { key = null; broken = false; };
   const coupling = (branchId) => db.prepare('SELECT k.control_org AS org, k.control_company AS company FROM control_couplings k JOIN branches b ON b.company_id = k.company_id JOIN companies c ON c.id = k.company_id WHERE b.id = ? AND c.active = 1').get(branchId);
 
   async function ask({ branchId, userId, fn, system, content, maxTokens }) {
@@ -78,7 +88,7 @@ export function createAi({ db, installationId = null, url = null, secret = null,
         headers: { 'content-type': 'application/json', authorization: `Bearer ${part}.${sign(null, Buffer.from(part), k.privateKey).toString('base64url')}`, 'idempotency-key': b64(randomBytes(18)) } });
       status = r.status; const raw = await r.text(); if (raw.length > 100_000) throw new Error('zu groß'); data = JSON.parse(raw);
     } catch (e) { log('warn', `KI: nicht erreichbar (${e?.name || 'Fehler'})`); throw new AiError('nicht_erreichbar'); }
-    if (status !== 200) { const code = typeof data?.code === 'string' && /^[a-z_]{2,40}$/.test(data.code) ? data.code : `fehler_${status}`; log('warn', `KI: abgelehnt (${code})`); throw new AiError(code); }
+    if (status !== 200) { const code = typeof data?.code === 'string' && /^[a-z_]{2,40}$/.test(data.code) ? data.code : `fehler_${status}`; log('warn', `KI: abgelehnt (${code})`); throw new AiError(code, true); }
     return (Array.isArray(data?.content) ? data.content : []).map((x) => (x?.type === 'text' && typeof x.text === 'string' ? x.text : '')).join('');
   }
 
@@ -90,5 +100,5 @@ export function createAi({ db, installationId = null, url = null, secret = null,
       content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: bytes.toString('base64') } }, { type: 'text', text: 'Check this photo.' }] }));
   };
   photoVision.ready = (branchId) => !!(base && coupling(branchId) && publicKey());
-  return { publicKey, renewKey, photoVision, state: () => (!installationId ? 'control_off' : !ready ? 'secret_missing' : !publicKey() ? 'key_unreadable' : !url ? 'url_missing' : !base ? 'url_invalid' : 'ready') };
+  return { publicKey, renewKey, reload, photoVision, state: () => (!installationId ? 'control_off' : !ready ? 'secret_missing' : !publicKey() ? 'key_unreadable' : !url ? 'url_missing' : !base ? 'url_invalid' : 'ready') };
 }

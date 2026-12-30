@@ -1178,12 +1178,13 @@ async function viewDaily(shift) {
     <section class="card inv-head state-${d.state === 'missed' ? 'overdue' : d.state}"><b>${esc(new Date(d.date).toLocaleDateString('de-DE'))} · ${esc(tr('deadline'))} ${esc(d.deadline)} Uhr</b>
       <span class="badge ${badge}">${esc(tr('state_' + d.state))}${d.by ? ` · ${esc(d.by)} ${fmtTime(d.submitted_at)}` : ''}</span>
       <progress max="${d.items.length}" value="${filled}"></progress><small>${filled}/${d.items.length} · ${esc(tr('daily_rule'))}</small></section>
-    <form data-submit="daily" data-shift="${sh}" class="form daily-form">
+    ${d.source === 'pos' ? `<p class="note">${esc(tr('daily_pos'))}</p>` : ''}
+    <form data-submit="daily" data-shift="${sh}" data-source="${d.source}" class="form daily-form">
       ${d.items.map((i) => { const head = i.category !== cat ? `<h3>${esc((cat = i.category))}</h3>` : '';
         return `${head}<div class="daily-row ${i.meat ? 'meat' : ''}"><label class="daily-name">${esc(i.name)} <small>(${esc(i.unit)})</small>
-          <input name="c${i.item_id}" type="number" inputmode="decimal" step="0.01" min="0" value="${i.counted ?? ''}" ${done ? 'disabled' : ''}></label>
+          <input name="c${i.item_id}" type="number" inputmode="${i.stock_version == null ? 'decimal' : 'numeric'}" step="${i.stock_version == null ? '0.01' : '1'}" min="0" value="${i.counted ?? ''}" ${i.stock_version == null ? '' : `data-version="${i.stock_version}"`} ${done ? 'disabled' : ''}></label>
           ${i.meat ? `<label>${esc(tr('marinated'))}<input name="m${i.item_id}" type="number" inputmode="decimal" step="0.01" min="0" value="${i.marinated ?? ''}" ${done ? 'disabled' : ''}></label>` : ''}
-          <label>${esc(tr('unusable'))}<input name="u${i.item_id}" type="number" inputmode="decimal" step="0.01" min="0" value="${i.unusable ?? ''}" ${done ? 'disabled' : ''}></label></div>`; }).join('')}
+          <label>${esc(tr('unusable'))}<input name="u${i.item_id}" type="number" inputmode="decimal" step="${i.stock_version == null ? '0.01' : '1'}" min="0" value="${i.unusable ?? ''}" ${done ? 'disabled' : ''}></label></div>`; }).join('')}
       ${done ? '' : `<div class="row wrap"><button class="secondary" name="act" value="save">${esc(tr('save_draft'))}</button><button class="primary" name="act" value="submit">${icon('check')} ${esc(tr('submit_daily'))}</button></div>`}
     </form>
     <a class="secondary block" href="#/problem/">${icon('warn')} ${esc(tr('btn_problem'))}</a>`);
@@ -1214,7 +1215,7 @@ async function viewPhotoControl(id){
    <button id="pc-take" class="primary" data-action="pc-take" data-id="${r.id}" data-slot="${next}" disabled>${esc(tr('pc_capture'))}</button></section>`:'';
  const photos=r.slots.map((s,i)=>{const e=r.evidence.find(x=>x.slot===i);return `<div class="card"><b>${esc(tr('pc_'+s.phase))} · ${esc(pcText(s.text))}</b>
    ${e&&!e.purged_at?`<img class="step-photo" src="/api/media/${e.media_id}" alt="${esc(pcText(s.text))}" loading="lazy"><small>${fmtTime(e.created_at)}</small>${e.ai_result?`<p class="badge warn">${esc(tr('pc_ai_'+e.ai_result))}</p>`:''}
-   ${isShiftLead()&&!mine&&r.status==='pending'&&r.ai_status==='available'&&!e.ai_result?`<form data-submit="pc-ai" data-id="${r.id}" data-slot="${i}" class="form"><label><input type="checkbox" name="no_people" required> ${esc(tr('pc_review_privacy'))}</label><button class="secondary">${esc(tr('pc_ai_run'))}</button></form>`:''}`:`<span class="badge warn">${esc(tr('pc_open'))}</span>`}</div>`;}).join('');
+   ${isShiftLead()&&!mine&&r.status==='pending'&&r.ai_status==='available'&&!e.ai_result&&!e.ai_done?`<form data-submit="pc-ai" data-id="${r.id}" data-slot="${i}" class="form"><label><input type="checkbox" name="no_people" required> ${esc(tr('pc_review_privacy'))}</label><button class="secondary">${esc(tr('pc_ai_run'))}</button></form>`:''}`:`<span class="badge warn">${esc(tr('pc_open'))}</span>`}</div>`;}).join('');
  const submit=edit&&next<0?`<form data-submit="pc-submit" data-id="${r.id}" class="card form">
    <label><input type="radio" name="result" value="clear" required> ${esc(tr('pc_clear'))}</label>
    <label><input type="radio" name="result" value="suspect" required> ${esc(tr('pc_suspect'))}</label>
@@ -1533,7 +1534,9 @@ async function mDashboard() {
 
 const DSTATE = { none: ['–', ''], open: ['offen', ''], on_time: ['rechtzeitig', 'ok'], late_done: ['verspätet', 'change'], missed: ['Frist verpasst', 'change'] };
 async function mDaily() {
-  const r = await get(`/api/daily/report?branch=${S.branch}`);
+  const [r, counts] = await Promise.all([get(`/api/daily/report?branch=${S.branch}`), get(`/api/pos/counts?branch=${S.branch}`)]);
+  const CS = { pending: ['wird noch gesendet', 'warn'], sent: ['in der Kasse, wartet dort auf Buchung', 'ok'], rejected: ['von der Kasse abgelehnt', 'change'] };
+  const CE = { pos_conflict: 'Bestand hat sich geändert – bitte neu zählen', pos_unknown: 'Artikel, Filiale oder Person gilt in der Kasse nicht mehr', pos_invalid: 'Angaben ungültig' };
   const cell = (x) => `<td><span class="badge ${DSTATE[x.state][1]}">${DSTATE[x.state][0]}</span>${x.by ? `<br><small>${esc(x.by)} · ${new Date(x.submitted_at).toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' })}</small>` : ''}</td>`;
   return `<h1>${icon('box')} Tagesinventur – wer hat rechtzeitig abgegeben?</h1>
     <table class="tbl"><thead><tr><th>Datum</th><th>Frühschicht (bis ${esc(r.deadlines.early)})</th><th>Spätschicht (bis ${esc(r.deadlines.late)})</th></tr></thead><tbody>
@@ -1542,6 +1545,7 @@ async function mDaily() {
       <table class="tbl"><thead><tr><th>Fleischart</th><th>Anfang</th><th>Zugang</th><th>Verbrauch</th><th>Rest</th><th>mariniert</th><th>nicht verwendbar</th></tr></thead><tbody>
       ${r.meat.lines.map((l) => `<tr><td>${esc(l.item)}</td><td>${l.start ?? '–'}</td><td>${l.incoming ?? '–'}</td><td><b>${l.usage ?? '–'}</b></td><td>${l.rest} ${esc(l.unit)}</td><td>${l.marinated ?? '–'}</td><td>${l.unusable ?? '–'}</td></tr>`).join('')}</tbody></table>
       <p class="note">Verbrauch = Anfangsbestand + Zugang (Wareneingang) − Restbestand − nicht verwendbare Ware.</p>` : ''}
+    ${counts.length ? `<h2>Zählungen an die Kasse</h2><ul class="plain">${counts.slice(0, 14).map((c) => `<li class="card"><b>${fmtTime(c.created_at)}</b> · ${c.lines} Artikel <span class="badge ${CS[c.status][1]}">${CS[c.status][0]}</span>${CE[c.error] ? `<br><small>${CE[c.error]}</small>` : ''}${c.status === 'pending' ? `<form data-submit="pos-count-retry" data-id="${c.id}" class="inline"><button class="small secondary">Jetzt senden</button></form>` : ''}</li>`).join('')}</ul>` : ''}
     ${isManager() ? `<h2>Fristen</h2><form data-submit="daily-settings" class="inline card"><label>Frühschicht bis<input name="early" type="time" value="${esc(r.deadlines.early)}"></label><label>Spätschicht bis<input name="late" type="time" value="${esc(r.deadlines.late)}"></label><button class="small primary">Speichern</button></form>` : ''}`;
 }
 
@@ -1694,10 +1698,13 @@ async function mLager() {
     <p class="note">Je Filiale ein- oder ausschaltbar. Aus: keine Lagerübersicht, keine Bestelllisten, kein Artikel-Import – Kontrolllisten und Wareneingang laufen weiter.</p>
     <button class="${mod.on ? 'secondary' : 'primary'}" data-action="purchasing-module" data-on="${mod.on ? 0 : 1}">${mod.on ? 'Ausschalten' : 'Einschalten'}</button></section>` : '';
   if (!mod.on) return `<h1>${icon('report')} Lagerbestand & Reichweite</h1>${toggle}${S.me.is_admin ? '' : '<p class="note">Dieses Modul ist für die Filiale ausgeschaltet. Der Betreiber kann es einschalten.</p>'}`;
-  const d = await get(`/api/stock/overview?branch=${S.branch}`);
+  const [d, pos] = await Promise.all([get(`/api/stock/overview?branch=${S.branch}`), get(`/api/pos/stock?branch=${S.branch}`)]);
+  const posCard = pos.items.length ? `<section class="card"><h2>Bestand aus der Kasse</h2><p class="note">Stand ${fmtTime(pos.fetched_at)}. Bei verbundener Kasse gilt dieser Bestand. Gebucht wird nur im POS.</p>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Artikel</th><th>Bestand</th><th>Minimum</th><th>Bestellt</th><th>Vorschlag</th></tr></thead><tbody>${pos.items.map((i) => `<tr class="${i.below_min ? 'low' : ''}"><td>${esc(i.name)}</td><td>${i.counted ? `${i.quantity} ${esc(i.unit)}` : 'noch nicht gezählt'}</td><td>${i.min_quantity ?? '–'}</td><td>${i.on_order || '–'}</td><td>${i.reorder_quantity || '–'}</td></tr>`).join('')}</tbody></table></div>
+    <form data-submit="pos-stock-refresh"><button class="secondary">Bestand neu holen</button></form></section>` : '';
   const LV = { zero: ['0', 'change'], urgent: ['dringend', 'change'], below: ['unter Minimum', 'warn'], unknown: ['noch nicht gezählt', ''] };
   const f = (n) => (n == null ? '–' : String(n).replace('.', ','));
-  return `<h1>${icon('report')} Lagerbestand & Reichweite</h1>${toggle}
+  return `<h1>${icon('report')} Lagerbestand & Reichweite</h1>${toggle}${posCard}${posCard ? '<h2>Eigene Zählungen der Academy</h2>' : ''}
     <p class="note">Ist-Mengen aus der letzten Inventur bzw. dem letzten Wareneingang. „Verbrauch/Tag“ und „reicht noch“ sind Schätzungen aus mindestens zwei Zählungen (vorher + geliefert − nachher). Ohne genug Zählungen steht „–“ – es wird nichts erfunden.</p>
     <form data-submit="stock-settings" class="card form inline"><label>Bestellung soll reichen für (Tage, leer = nur Mindestbestand)<input name="cover_days" type="number" min="1" max="60" value="${d.cover_days ?? ''}"></label><button class="primary">${esc(tr('save'))}</button></form>
     <div class="tbl-wrap"><table class="tbl lager"><thead><tr><th>Artikel</th><th>Ist</th><th>Min / Ziel</th><th>Verbrauch/Tag</th><th>Reicht noch</th><th>Bestellt</th></tr></thead><tbody>
@@ -1760,13 +1767,18 @@ async function academyEditor(id) {
 async function mStaff() {
   const list = await get(`/api/staff?branch=${S.branch}`);
   const registrations = S.me.is_admin ? await get('/api/admin/registrations') : [];
-  const registrationPanel = S.me.is_admin ? `<section class="card"><h2>Selbstregistrierung (${registrations.length})</h2>
+  const registrationPanel = S.me.is_admin ? `<section class="card"><h2>Konten beantragt (${registrations.length})</h2>
     ${registrations.length ? registrations.map((r) => `<article class="card"><h3>${esc(r.display_name)}</h3><p>${esc(r.email)} · ${fmtTime(r.created_at)}</p>
       <p>${r.verified_at ? 'E-Mail bestätigt' : 'E-Mail noch nicht bestätigt'} · ${esc({sent:'E-Mail an Versand übergeben',failed:'E-Mail-Versand fehlgeschlagen',sending:'Versand läuft'}[r.delivery_state] || '–')}</p>
       ${r.status === 'approved' ? `<p>Mitarbeiternummer: <b>${esc(r.employee_no)}</b> · Passwort noch nicht gesetzt</p>
         <form data-submit="registration-resend" data-id="${r.id}"><button class="secondary">Aktivierungslink erneut senden</button></form>` :
+        S.regPos?.id === r.id && S.regPos.pos ? `<form data-submit="registration-approve" data-id="${r.id}" class="form"><p class="note">Diese Gesellschaft ist mit der Kasse verbunden. Name, Rolle und Filialen kommen aus dem POS.</p><input type="hidden" name="branch" value="${S.regPos.branch}">
+          <label>Mitarbeiter im POS<select name="staff_ref" required><option value="">Bitte auswählen</option>${S.regPos.people.map((p) => `<option value="${esc(p.staff_ref)}">${esc(p.name)}</option>`).join('')}</select></label>
+          ${S.regPos.people.length ? '' : '<p class="bad-text">Im POS gibt es niemanden ohne Academy-Konto. Bitte die Person zuerst im POS anlegen.</p>'}
+          ${r.verified_at ? '<button class="primary">Zuordnen & Aktivierungslink senden</button>' : '<p class="note">Freigabe erst nach E-Mail-Bestätigung.</p>'}</form><form data-submit="registration-reject" data-id="${r.id}"><button class="secondary">Antrag ablehnen</button></form>` :
+        !(S.regPos?.id === r.id) ? `<form data-submit="registration-pos" data-id="${r.id}" class="form"><label>Filiale<select name="branch" required><option value="">Bitte auswählen</option>${S.me.branches.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label><button class="primary">Weiter</button></form><form data-submit="registration-reject" data-id="${r.id}"><button class="secondary">Antrag ablehnen</button></form>` :
         `<form data-submit="registration-approve" data-id="${r.id}" class="form"><label>Mitarbeiternummer<input name="employee_no" required pattern="[A-Za-z0-9._-]{3,40}" maxlength="40"></label>
-          <label>Filiale<select name="branch" required><option value="">Bitte auswählen</option>${S.me.branches.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>
+          <label>Filiale<select name="branch" required><option value="">Bitte auswählen</option>${S.me.branches.map(b => `<option value="${b.id}" ${b.id === S.regPos.branch ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
           <label>Rolle<select name="role"><option value="employee">Mitarbeiter</option><option value="shift_lead">Schichtführer</option><option value="trainer">Trainer</option><option value="manager">Filialleitung</option></select></label>
           ${r.verified_at ? '<button class="primary">Freigeben & Aktivierungslink senden</button>' : '<p class="note">Freigabe erst nach E-Mail-Bestätigung.</p>'}</form>
         <form data-submit="registration-reject" data-id="${r.id}"><button class="secondary">Antrag ablehnen</button></form>`}</article>`).join('') : '<p>Keine offenen Anträge.</p>'}</section>` : '';
@@ -2106,8 +2118,9 @@ async function mPrices() {
 async function mOps() {
   const d = await get('/api/ops/overview');
   const k = (label, v, bad) => `<article class="stat ${v && bad ? 'bad' : ''}"><small>${label}</small><b>${v}</b></article>`;
+  const rows = [...d.branches].sort((a, b) => (a.branch.company || '').localeCompare(b.branch.company || '', 'de') || a.branch.name.localeCompare(b.branch.name, 'de')), several = new Set(rows.map((b) => b.branch.company)).size > 1; let co;
   return `<h1>${icon('dash')} Betreiber-Übersicht · ${esc(d.date)}</h1><p class="note">Alle Filialen im Vergleich. Rot = braucht Aufmerksamkeit.</p>
-    ${d.branches.map((b) => `<section class="card ops-branch"><h2>${esc(b.branch.name)}</h2>
+    ${rows.map((b) => `${several && b.branch.company !== co ? `<h2 class="ops-company">${esc((co = b.branch.company) || 'Ohne Gesellschaft')}</h2>` : ''}<section class="card ops-branch"><h2>${esc(b.branch.name)}</h2>
       <div class="stats">${k('Aufgaben heute', `${b.tasks_done}/${b.tasks}`, 0)}${k('Überfällig', b.tasks_overdue, 1)}${k('Kontrollen verpasst', b.controls_missed, 1)}
         ${k('Störungen offen', b.problems_open, 0)}${k('davon überfällig', b.problems_overdue, 1)}${k('kritisch', b.problems_critical, 1)}
         ${k('Bestandsalarme', b.stock_alerts, 1)}${k('Gesperrt (Fahrzeug/Gerät)', b.vehicles_blocked + b.fryers_blocked, 1)}${k('Nachschulung', b.retrainings_open, 0)}</div>
@@ -2499,15 +2512,18 @@ async function mUsers() {
     ${posConns.map((c) => { const stores = S.pos.stores[c.company_id], pre = S.pos.preview[c.company_id];
       return `<section class="card pos-card" data-company="${c.company_id}"><h3>${esc(c.company_name)} <span class="badge ${c.enabled ? 'ok' : 'warn'}">${c.enabled ? 'eingeschaltet' : 'ausgeschaltet'}</span></h3>
       ${c.secret_ready ? '' : '<p class="bad-text">Auf dem Server fehlt POS_KEY_SECRET. Ohne das kann kein Schlüssel gespeichert werden.</p>'}
-      <p>Letzter erfolgreicher Abruf: ${esc(when(c.last_ok_at))} · Letzter Abgleich: ${esc(when(c.last_sync_at))} · Verknüpfte Mitarbeiter: ${c.linked_staff}${c.last_error ? `<br><span class="bad-text">Letzter Fehler: ${esc(c.last_error)}</span>` : ''}</p>
+      <p>Letzter erfolgreicher Abruf: ${esc(when(c.last_ok_at))} · Letzter Abgleich: ${esc(when(c.last_sync_at))} · Verknüpfte Mitarbeiter: ${c.linked_staff}${c.last_error ? `<br><span class="bad-text">Letzter Fehler: ${esc(c.last_error)}</span>` : ''}${c.enabled && c.auto_sync ? `<br>Automatischer Abgleich: ${esc(when(c.auto_at))}` : ''}${c.auto_note ? `<br><span class="bad-text">${esc(c.auto_note)}</span>` : ''}</p>
       <form data-submit="pos-conn" data-id="${c.company_id}" class="form"><div class="grid2"><label>POS-Adresse (https://…)<input name="base_url" type="url" required value="${esc(c.base_url)}" placeholder="https://kasse.example"></label>
         <label>Schlüssel ${c.key_set ? '(gespeichert – leer lassen, um ihn zu behalten)' : '(fha_…)'}<input name="key" type="password" autocomplete="off" ${c.key_set ? '' : 'required'}></label></div>
-        <label class="check"><input type="checkbox" name="enabled" ${c.enabled ? 'checked' : ''}> Anbindung einschalten</label><button class="primary">Speichern</button></form>
+        <label class="check"><input type="checkbox" name="enabled" ${c.enabled ? 'checked' : ''}> Anbindung einschalten</label>
+        <label class="check"><input type="checkbox" name="auto_sync" ${c.auto_sync ? 'checked' : ''}> Alle 15 Minuten automatisch abgleichen (neue Personen werden nur gemeldet)</label><button class="primary">Speichern</button></form>
       ${c.key_set ? `<form data-submit="pos-test" data-id="${c.company_id}" class="form"><button class="secondary">Verbindung testen und POS-Filialen laden</button></form>` : ''}
       ${c.key_set && c.enabled ? `<p class="muted small">Weitere Daten aus dem POS (nur wenn dort eingeschaltet). Das POS führt – hier entstehen nur Lesekopien, Zählungen gehen als Vorschlag.</p>
       <form data-submit="pos-shifts-sync" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="pos-shifts-sync">Schichtplan holen</button></form>
       <form data-submit="pos-stock-sync" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="pos-stock-sync">Lagerbestand holen</button></form>
-      <form data-submit="pos-training-push" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="pos-training-push">Schulungsstand ans POS melden</button></form>` : ''}
+      <form data-submit="pos-training-push" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="pos-training-push">Schulungsstand ans POS melden</button></form>
+      ${S.pos.daily?.[c.company_id] ? `<form data-submit="pos-daily-save" data-id="${c.company_id}" class="form"><h3>Tägliche Inventur mit Artikeln der Kasse</h3><p class="note">Ausgewählte Artikel ersetzen in dieser Gesellschaft die Tagesliste der Academy. Ohne Auswahl bleibt die Liste der Academy.</p>${S.pos.daily[c.company_id].map((i) => `<label class="check"><input type="checkbox" name="item" value="${i.pos_item_id}" ${i.daily ? 'checked' : ''}> ${esc(i.name)} (${esc(i.unit)})</label>`).join('') || '<p>Noch kein Bestand geholt. Bitte zuerst „Lagerbestand holen“.</p>'}<button class="primary">Auswahl speichern</button></form>`
+        : `<form data-submit="pos-daily-load" data-id="${c.company_id}" class="form"><button class="secondary" data-testid="pos-daily-load">Artikel für die Tagesinventur wählen</button></form>`}` : ''}
       ${stores ? c.branches.map((b) => `<form data-submit="pos-store" data-id="${b.id}" class="form"><label>${esc(b.name)} ↔ POS-Filiale<select name="pos_store_id"><option value="">– keine –</option>${stores.map((s) => `<option value="${s.id}" ${s.id === b.pos_store_id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label><button class="secondary">Zuordnen</button></form>`).join('')
         : `<p>Zugeordnete Filialen: ${c.branches.filter((b) => b.pos_store_id != null).map((b) => esc(b.name)).join(', ') || '–'}</p>`}
       ${c.enabled ? `<form data-submit="pos-staff-preview" data-id="${c.company_id}" class="form"><button class="secondary">Mitarbeiter-Abgleich prüfen</button></form>` : ''}
@@ -2598,7 +2614,7 @@ document.addEventListener('click', async (ev) => {
     if (A === 'sync-now') { await syncNow(true); return route(); }
     if (A === 'draft-discard') { if (!confirm(tr('draft_discard_q'))) return; await Drafts.deleteDraft(el.dataset.id); await refreshDrafts(); return route(); }
     if (A === 'driver-off') { await post(`/api/drivers/${el.dataset.id}/deactivate`, { branch: S.branch }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
-    if (A === 'logout') { await post('/api/logout'); S.me = null; S.pos = null; S.controlCode = null; /* Einladungscodes und POS-Vorschau nicht im Speicher lassen */ location.hash = ''; return route(); }
+    if (A === 'logout') { await post('/api/logout'); S.me = null; S.pos = null; S.controlCode = null; S.regPos = null; /* Einladungscodes und POS-Vorschau nicht im Speicher lassen */ location.hash = ''; return route(); }
     if (A === 'set-shift') { S.shift = el.dataset.shift; localStorage.setItem('fh_shift', S.shift); S.photo = null; return route(); }
     if (A === 'speak') return speak(el.dataset.text);
     if (A === 'back') return history.back();
@@ -2747,7 +2763,7 @@ document.addEventListener('submit', async (ev) => {
       case 'registration-approve':
       case 'registration-resend': {
         const r = await post(`/api/admin/registrations/${form.dataset.id}/${kind === 'registration-approve' ? 'approve' : 'resend'}`, fd);
-        await loadMe();
+        await loadMe(); S.regPos = null;
         S.flash = { type: r.mail_sent ? 'ok' : 'error', text: r.mail_sent ? 'Aktivierungslink an Versand übergeben.' : 'Konto freigegeben, Versand fehlgeschlagen. Bitte erneut senden.' }; break;
       }
       case 'registration-reject':
@@ -3017,9 +3033,10 @@ document.addEventListener('submit', async (ev) => {
       }
       case 'daily': {
         const ids = [...new Set(Object.keys(fd).filter((k) => /^[cmu]\d+$/.test(k)).map((k) => Number(k.slice(1))))];
-        const lines = ids.filter((id) => fd['c' + id] !== '' && fd['c' + id] != null).map((id) => ({ item_id: id, counted: fd['c' + id], marinated: fd['m' + id] ?? '', unusable: fd['u' + id] ?? '' }));
-        const r = await post('/api/daily', { branch: S.branch, shift: form.dataset.shift, lines, submit: submitter?.value === 'submit' });
+        const lines = ids.filter((id) => fd['c' + id] !== '' && fd['c' + id] != null).map((id) => ({ item_id: id, counted: fd['c' + id], marinated: fd['m' + id] ?? '', unusable: fd['u' + id] ?? '', ...(form.elements['c' + id]?.dataset.version ? { stock_version: Number(form.elements['c' + id].dataset.version) } : {}) }));
+        const r = await post('/api/daily', { branch: S.branch, shift: form.dataset.shift, source: form.dataset.source, lines, submit: submitter?.value === 'submit' });
         S.flash = r.count_id && r.on_time != null ? { type: r.on_time ? 'ok' : 'error', text: r.on_time ? 'Tagesinventur rechtzeitig abgegeben. Danke!' : 'Tagesinventur abgegeben – nach der Frist. Die Leitung ist informiert.' } : { type: 'ok', text: tr('saved') };
+        if (r.pos) S.flash.text += r.pos === 'sent' ? ' An die Kasse gesendet.' : r.pos === 'rejected' ? ' Die Kasse hat die Zählung abgelehnt (Bestand hat sich geändert). Bitte der Leitung Bescheid geben.' : r.pos === 'pos_not_linked' ? ' Nicht an die Kasse gesendet: Dein Konto ist dort keiner Person zugeordnet.' : ' Die Kasse ist gerade nicht erreichbar; es wird später erneut gesendet.';
         break;
       }
       case 'pest': {
@@ -3080,7 +3097,7 @@ document.addEventListener('submit', async (ev) => {
       case 'control-uncouple': await api('DELETE', `/api/control/couplings/${form.dataset.id}`); S.controlCode = null; S.flash = { type: 'ok', text: 'Kopplung gelöst. Bitte auch in der Zentrale lösen.' }; break;
       case 'control-key': await post('/api/control/ai-key/renew'); S.flash = { type: 'ok', text: 'Neuer KI-Schlüssel erzeugt. Bitte in der Zentrale übernehmen.' }; break;
       case 'control-refresh': break;
-      case 'pos-conn': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { base_url: fd.base_url, ...(fd.key ? { key: fd.key } : {}), enabled: !!fd.enabled }); delete S.pos.stores[form.dataset.id]; delete S.pos.preview[form.dataset.id]; S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'pos-conn': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { base_url: fd.base_url, ...(fd.key ? { key: fd.key } : {}), enabled: !!fd.enabled, auto_sync: !!fd.auto_sync }); delete S.pos.stores[form.dataset.id]; delete S.pos.preview[form.dataset.id]; S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'pos-shifts-sync': { const r = await post(`/api/pos/connections/${form.dataset.id}/shifts/sync`); S.flash = { type: 'ok', text: `Schichtplan geholt: ${r.shifts} Schichten${r.skipped ? `, ${r.skipped} ohne Zuordnung übersprungen` : ''}` }; break; }
       case 'pos-stock-sync': { const r = await post(`/api/pos/connections/${form.dataset.id}/stock/sync`); S.flash = { type: 'ok', text: `Lagerbestand geholt: ${r.items} Artikel in ${r.branches} Filialen` }; break; }
       case 'pos-training-push': { const r = await post(`/api/pos/connections/${form.dataset.id}/training/push`); S.flash = { type: 'ok', text: `Schulungsstand gemeldet: ${r.sent} Personen${r.unknown ? `, ${r.unknown} im POS unbekannt` : ''}` }; break; }
@@ -3089,10 +3106,15 @@ document.addEventListener('submit', async (ev) => {
       case 'pos-staff-preview': S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); break;
       case 'pos-staff-sync': {
         const picks = Object.entries(fd).filter(([k]) => k.startsWith('p:')).map(([k, v]) => [k.slice(2), v]);
-        const r = await post(`/api/pos/connections/${form.dataset.id}/staff/sync`, { create: picks.filter(([, v]) => v === 'create').map(([k]) => k), links: picks.filter(([, v]) => /^\d+$/.test(v)).map(([k, v]) => ({ staff_ref: k, user_id: Number(v) })), confirm_mass_lock: !!fd.confirm_mass_lock });
+        const r = await post(`/api/pos/connections/${form.dataset.id}/staff/sync`, { create: picks.filter(([, v]) => v === 'create').map(([k]) => k), links: picks.filter(([, v]) => /^\d+$/.test(v)).map(([k, v]) => ({ staff_ref: k, user_id: Number(v) })), confirm_mass_lock: !!fd.confirm_mass_lock, lock_token: S.pos.preview[form.dataset.id]?.lock_token });
         delete S.pos.preview[form.dataset.id]; if (r.invites.length) S.pos.invites = [...(S.pos.invites || []), ...r.invites]; // noch nicht notierte Codes bleiben stehen
         S.flash = { type: 'ok', text: `Abgleich fertig: ${r.created} neu, ${r.linked} zugeordnet, ${r.updated} aktualisiert, ${r.locked} gesperrt, ${r.reactivated} wieder freigegeben` }; break; }
       case 'pos-roles': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { role_map: Object.fromEntries(Object.entries(fd).filter(([k, v]) => k.startsWith('r:') && v).map(([k, v]) => [k.slice(2), v])) }); S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'pos-count-retry': { const r = await post(`/api/pos/counts/${form.dataset.id}/retry`); S.flash = { type: r.status === 'sent' ? 'ok' : 'error', text: r.status === 'sent' ? 'An die Kasse gesendet.' : 'Noch nicht angenommen. Bitte später erneut versuchen.' }; break; }
+      case 'pos-daily-load': S.pos.daily = { ...S.pos.daily, [form.dataset.id]: await get(`/api/pos/connections/${form.dataset.id}/daily-items`) }; break;
+      case 'pos-daily-save': { const r = await api('PUT', `/api/pos/connections/${form.dataset.id}/daily-items`, { items: [...form.querySelectorAll('input[name=item]:checked')].map((x) => Number(x.value)) }); delete S.pos.daily[form.dataset.id]; S.flash = { type: 'ok', text: r.items ? `${r.items} Artikel aus der Kasse werden täglich gezählt.` : 'Es gilt wieder die Artikelliste der Academy.' }; break; }
+      case 'registration-pos': S.regPos = { id: Number(form.dataset.id), branch: Number(fd.branch), ...await get(`/api/admin/registrations/pos-staff?branch=${Number(fd.branch)}`) }; break;
+      case 'pos-stock-refresh': await post(`/api/pos/stock/refresh?branch=${S.branch}`); S.flash = { type: 'ok', text: 'Bestand aus der Kasse geholt.' }; break;
       case 'pos-invites-hide': S.pos.invites = null; break;
     }
     if (location.hash === hashBefore) route(); // sonst rendert der hashchange-Handler

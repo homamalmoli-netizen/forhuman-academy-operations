@@ -32,8 +32,9 @@ import { registerWaste } from './waste.js';
 import { registerOfficeSign } from './office-sign.js';
 import { registerMaintenance } from './maintenance.js';
 import { registerCompanies } from './companies.js';
-import { registerPosSync } from './pos-sync.js';
+import { registerPosSync, posLeads } from './pos-sync.js';
 import { registerPosData } from './pos-data.js';
+import { runPosAuto } from './pos-auto.js';
 import { CONTROL_PATH, controlHandler, controlSetup, registerControl } from './control.js';
 import { createAi } from './ai-gateway.js';
 import { registerPhotoControls, photoPolicy, photoConfig, approvedPhotos } from './photo-controls.js';
@@ -212,7 +213,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     handler.raw = !!opts.raw;
     const keys = [];
     const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '(\\d+)'; }) + '$');
-    routes.push({ method, re, keys, handler });
+    routes.push({ method, path, re, keys, handler });
   };
 
   // Hilfsfunktionen innerhalb der App
@@ -238,7 +239,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     return m.id;
   };
 
-  const registration = registerSelfRegistration({ route, db, needAdmin, HttpError, bad, mailer: registrationMail });
+  const registration = registerSelfRegistration({ route, db, needAdmin, HttpError, bad, mailer: registrationMail, posApi: () => posApi });
 
   // --- Konfiguration, Anmeldung -------------------------------------------
   route('GET', '/api/config', (ctx) => ({
@@ -253,7 +254,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       employee_halle: 'demo.mitarbeiter.halle', employee_leuna: 'demo.mitarbeiter.leuna', shift_lead_halle: 'demo.schichtfuehrer.halle', driver_halle: 'demo.fahrer.halle',
     };
     route('POST', '/api/demo/session', (ctx) => {
-      const username = personas[ctx.body.persona];
+      const username = typeof ctx.body.persona === 'string' && Object.hasOwn(personas, ctx.body.persona) ? personas[ctx.body.persona] : null;
       if (!username) throw bad('persona');
       const u = db.prepare('SELECT id FROM users WHERE username = ?').get(username);
       ctx.setCookie(createSession(db, u.id));
@@ -263,6 +264,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
 
   route('POST', '/api/login', (ctx) => {
     const { username = '', password = '' } = ctx.body;
+    if (typeof username !== 'string' || typeof password !== 'string') throw bad('login', 'Benutzername und Passwort eingeben');
     const key = `${String(username).toLowerCase()}|${ctx.ip}`;
     if (!loginAllowed(key)) throw new HttpError(429, 'rate_limited', 'Zu viele Versuche. Bitte 15 Minuten warten.');
     const u = db.prepare('SELECT id, password_hash FROM users WHERE username = ? AND active = 1').get(String(username));
@@ -1109,7 +1111,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   // --- Admin --------------------------------------------------------------------
   route('GET', '/api/admin/users', (ctx) => {
     needAdmin(ctx);
-    return db.prepare('SELECT id, username, display_name, is_admin, active FROM users ORDER BY display_name').all().map((u) => ({
+    return db.prepare('SELECT id, username, display_name, is_admin, active FROM users WHERE deleted_at IS NULL ORDER BY display_name').all().map((u) => ({
       ...u, memberships: db.prepare('SELECT branch_id, role FROM memberships WHERE user_id = ?').all(u.id) }));
   });
   route('POST', '/api/admin/users', (ctx) => {
@@ -1119,6 +1121,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (String(password || '').length < 10) throw bad('password', 'Passwort mindestens 10 Zeichen');
     if (!String(display_name || '').trim()) throw bad('display_name');
     if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) throw new HttpError(409, 'duplicate', 'Benutzer existiert');
+    if (Array.isArray(memberships)) for (const m of memberships) posLeads(db, Number(m?.branch_id), HttpError);
     return tx(db, () => {
       const id = Number(db.prepare('INSERT INTO users (username, display_name, password_hash, must_change_password, created_by) VALUES (?,?,?,1,?)').run(username, String(display_name).slice(0, 80), hashPassword(password), a.id).lastInsertRowid);
       for (const m of memberships) {
@@ -1237,7 +1240,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
 
   registerStations({ route, db, needUser, needBranch, lang, HttpError, bad, forbidden, notFound, j, pickLang });
   registerInventory({ route, db, needUser, needBranch, HttpError, bad });
-  registerDaily({ route, db, needUser, needBranch, HttpError, bad, can, notify, uploadDir });
+  registerDaily({ route, db, needUser, needBranch, HttpError, bad, can, notify, uploadDir, posData: () => posData });
   registerMarinades({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound, notify });
   registerOil({ route, db, needUser, needBranch, HttpError, bad, notFound, notify });
   registerAssign({ route, db, needUser, needBranch, HttpError, bad, notFound, notify });
@@ -1257,7 +1260,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerMaintenance({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch, notify: ctlNotify });
   registerCompanies({ route, db, needUser, needAdmin, HttpError, bad, notFound, forbidden });
   const posApi = registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, pos });
-  registerPosData({ route, db, needAdmin, needBranch, HttpError, bad, notFound, posApi, qualification, berlinDate });
+  const posData = registerPosData({ route, db, needAdmin, needBranch, HttpError, bad, notFound, posApi, qualification, berlinDate });
   registerControl({ route, db, needAdmin, HttpError, notFound, setup, ai });
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });
   registerOfficeSign({ route, db, needUser, HttpError, bad, forbidden, officeSign });
@@ -1296,7 +1299,13 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     return true;
   }
 
-  return async function handler(req, res) {
+  /** Automatischer POS-Abgleich aller eingeschalteten Gesellschaften (Zeitgeber in index.js) */
+  handler.posAuto = () => runPosAuto({ db, posApi, posData });
+  /** Alle Wege – damit der Trennungstest keinen vergisst */
+  handler.routes = routes.map((r) => ({ method: r.method, path: r.path }));
+  return handler;
+
+  async function handler(req, res) {
     let url;
     try { url = new URL(req.url, 'http://local'); } catch { res.writeHead(400, { ...SEC_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end('{"error":"bad_request","message":"Ungültige Anfrage"}'); }
     if (url.pathname === CONTROL_PATH || url.pathname.startsWith(`${CONTROL_PATH}/`)) return handleControl(req, res, url.pathname);

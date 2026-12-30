@@ -12,13 +12,23 @@ import { dailyStatus } from './daily.js';
 
 const SHIFTS = ['open', 'run', 'close'];
 
+/** Wer laut Schichtplan des POS (nur Soll) in dieser Schicht da ist: Öffnung = Beginn in den ersten zwei Stunden des Tages,
+ *  Schließung = Ende in den letzten zwei Stunden, Betrieb = alle Eingeplanten. */
+export function plannedByPos(db, branchId, date, shift) {
+  const rows = db.prepare('SELECT s.user_id, s.starts_at, s.ends_at FROM pos_shifts s JOIN branches b ON b.id = s.branch_id AND b.company_id = s.company_id WHERE s.branch_id = ? AND s.starts_at >= ? AND s.starts_at < ?')
+    .all(branchId, `${addDays(date, -1)}T00:00:00.000Z`, `${addDays(date, 2)}T00:00:00.000Z`).filter((r) => berlinDate(new Date(r.starts_at)) === date);
+  if (!rows.length) return [];
+  const t = (v) => Date.parse(v), first = Math.min(...rows.map((r) => t(r.starts_at))), last = Math.max(...rows.map((r) => t(r.ends_at))), near = 2 * 3600e3;
+  return [...new Set(rows.filter((r) => shift === 'run' || (shift === 'open' ? t(r.starts_at) <= first + near : t(r.ends_at) >= last - near)).map((r) => r.user_id))];
+}
+
 export function shiftCandidates(db, branchId, date, shift) {
   // Positionsplan zählt als eingeteilt; ausdrücklich "abwesend" schließt aus
   const fromPlan = db.prepare(`SELECT DISTINCT a.user_id FROM position_plans p JOIN position_assignments a ON a.plan_id = p.id
     WHERE p.branch_id = ? AND p.work_date = ? AND p.shift = ?`).all(branchId, date, shift).map((r) => r.user_id);
   const pres = db.prepare('SELECT user_id, status FROM shift_presence WHERE branch_id = ? AND work_date = ? AND shift = ?').all(branchId, date, shift);
   const absent = new Set(pres.filter((p) => p.status === 'absent').map((p) => p.user_id));
-  const ids = new Set([...fromPlan, ...pres.filter((p) => p.status === 'present').map((p) => p.user_id)]);
+  const ids = new Set([...fromPlan, ...plannedByPos(db, branchId, date, shift), ...pres.filter((p) => p.status === 'present').map((p) => p.user_id)]);
   return [...ids].filter((id) => !absent.has(id));
 }
 

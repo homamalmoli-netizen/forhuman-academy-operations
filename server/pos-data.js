@@ -4,7 +4,7 @@
 // Grundsätze: Das POS führt. Die Academy speichert nur Lesekopien (Soll-Schichten, Bestand), bucht nichts im POS und sendet
 // Zählungen nur als Vorschlag. Keine Ist-Arbeitszeiten, keine Personalnummer, keine Preise – diese Felder gibt es im Vertrag nicht,
 // und unbekannte Felder einer Antwort werden nie gespeichert.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { tx, audit } from './db.js';
 
 const now = () => new Date().toISOString();
@@ -90,8 +90,8 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   const companyOf = (branchId) => db.prepare('SELECT company_id FROM branches WHERE id = ?').get(branchId)?.company_id ?? -1;
 
   // --- Schichtplan (Soll) ------------------------------------------------------------------
-  route('POST', '/api/pos/connections/:company/shifts/sync', async (ctx) => {
-    const actor = needAdmin(ctx), cid = company(ctx.params.company); enabled(cid);
+  route('POST', '/api/pos/connections/:company/shifts/sync', (ctx) => { const actor = needAdmin(ctx), cid = company(ctx.params.company); enabled(cid); return syncShifts(cid, actor.id); });
+  async function syncShifts(cid, actorId) {
     const today = berlinDate(), from = dayPlus(today, -SHIFT_PAST_DAYS), to = dayPlus(from, SHIFT_DAYS - 1);
     const rows = strict(parseShifts, await call(cid, `/shifts?from=${from}&to=${to}`));
     const stores = storeMap(cid);
@@ -102,10 +102,10 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
       db.prepare('DELETE FROM pos_shifts WHERE company_id = ?').run(cid); // Lesekopie: immer ganz ersetzen, nichts Älteres bleibt liegen
       const ins = db.prepare('INSERT INTO pos_shifts (company_id, branch_id, user_id, starts_at, ends_at, position, fetched_at) VALUES (?,?,?,?,?,?,?)');
       for (const s of keep) ins.run(cid, stores.get(s.storeId), users.get(s.staffRef), s.startsAt, s.endsAt, s.position, at);
-      audit(db, { actor: actor.id, action: 'pos_shifts_sync', entity: 'company', id: cid, payload: { from, to, shifts: keep.length, skipped: rows.length - keep.length } });
+      if (actorId) audit(db, { actor: actorId, action: 'pos_shifts_sync', entity: 'company', id: cid, payload: { from, to, shifts: keep.length, skipped: rows.length - keep.length } });
     });
     return { from, to, shifts: keep.length, skipped: rows.length - keep.length };
-  });
+  }
 
   route('GET', '/api/pos/shifts', (ctx) => {
     const b = needBranch(ctx, ctx.query.get('branch'), ...LEAD);
@@ -131,7 +131,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
         const ins = db.prepare('INSERT INTO pos_stock (branch_id, pos_item_id, name, kind, unit, quantity, counted, stock_version, min_quantity, on_order, reorder_quantity, fetched_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
         for (const i of st.items) { ins.run(branch, i.itemId, i.name, i.kind, i.unit, i.quantity, i.counted ? 1 : 0, i.stockVersion, i.minQuantity, i.onOrder, i.reorderQuantity, at); items++; }
       }
-      audit(db, { actor: actorId, action: 'pos_stock_sync', entity: 'company', id: cid, payload: { branches, items } });
+      if (actorId) audit(db, { actor: actorId, action: 'pos_stock_sync', entity: 'company', id: cid, payload: { branches, items } });
     });
     return { branches, items };
   }
@@ -169,20 +169,23 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     const b = posBranch(needBranch(ctx, ctx.body.branch_id, 'shift_lead', 'manager'));
     const me = db.prepare('SELECT id, pos_company_id, pos_staff_ref FROM users WHERE id = ?').get(ctx.user.id);
     if (!me?.pos_staff_ref || me.pos_company_id !== b.company_id) throw new HttpError(409, 'pos_not_linked', 'Dein Konto ist nicht mit einem POS-Mitarbeiter dieser Gesellschaft verknüpft');
-    const lines = ctx.body.lines;
+    const ck = ctx.body.client_key;
+    // Schlüssel vom Browser (je Absenden einmal erzeugt): Doppelklick oder erneutes Absenden derselben Zählung legt nichts Zweites an
+    if (ck !== undefined && (typeof ck !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(ck))) throw bad('client_key');
+    return proposeCount(b, me, ctx.body.lines, `ac-${b.id}-${ck ?? randomBytes(12).toString('base64url')}`);
+  });
+  /** Vorschlag anlegen und senden. version je Zeile: Stand, den die zählende Person gesehen hat (sonst der aktuelle) */
+  async function proposeCount(b, me, lines, externalId) {
     if (!Array.isArray(lines) || !lines.length || lines.length > MAX_COUNT_LINES) throw bad('lines', `1 bis ${MAX_COUNT_LINES} Positionen`);
     const out = [];
     for (const l of lines) {
       if (!int(l?.pos_item_id, 1) || !int(l?.quantity)) throw bad('lines', 'Menge als ganze Zahl ab 0 (Grundeinheit); 0 ist gültig, leer nicht');
       const s = db.prepare('SELECT stock_version FROM pos_stock WHERE branch_id = ? AND pos_item_id = ?').get(b.id, l.pos_item_id);
+      if (l.stock_version !== undefined && !int(l.stock_version)) throw bad('lines');
       if (!s) throw bad('lines', 'Artikel gehört nicht zum POS-Bestand dieser Filiale – bitte Bestand neu holen');
-      out.push({ itemId: l.pos_item_id, quantity: l.quantity, stockVersion: s.stock_version });
+      out.push({ itemId: l.pos_item_id, quantity: l.quantity, stockVersion: l.stock_version ?? s.stock_version });
     }
     if (new Set(out.map((l) => l.itemId)).size !== out.length) throw bad('lines', 'Jeder Artikel nur einmal');
-    // Schlüssel vom Browser (je Absenden einmal erzeugt): Doppelklick oder erneutes Absenden derselben Zählung legt nichts Zweites an
-    const ck = ctx.body.client_key;
-    if (ck !== undefined && (typeof ck !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(ck))) throw bad('client_key');
-    const externalId = `ac-${b.id}-${ck ?? randomBytes(12).toString('base64url')}`;
     const twin = db.prepare('SELECT * FROM pos_count_proposals WHERE external_id = ? AND company_id = ?').get(externalId, b.company_id);
     if (twin) return countView(twin);
     const payload = countPayload({ storeId: b.pos_store_id, externalId, countedAt: now(), countedBy: me.pos_staff_ref, lines: out });
@@ -193,7 +196,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     });
     await sendCount(db.prepare('SELECT * FROM pos_count_proposals WHERE id = ?').get(id), b.company_id);
     return countView(db.prepare('SELECT * FROM pos_count_proposals WHERE id = ?').get(id));
-  });
+  }
   route('POST', '/api/pos/counts/:id/retry', async (ctx) => {
     const row = db.prepare('SELECT * FROM pos_count_proposals WHERE id = ?').get(Number(ctx.params.id));
     if (!row || row.company_id !== companyOf(row.branch_id)) throw notFound(); // Vorschlag der früheren Gesellschaft der Filiale: für die neue nicht vorhanden
@@ -230,12 +233,15 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     }
     return out;
   }
-  route('POST', '/api/pos/connections/:company/training/push', async (ctx) => {
-    const actor = needAdmin(ctx), cid = company(ctx.params.company); enabled(cid);
+  route('POST', '/api/pos/connections/:company/training/push', (ctx) => { const actor = needAdmin(ctx), cid = company(ctx.params.company); enabled(cid); return pushTraining(cid, actor.id); });
+  async function pushTraining(cid, actorId) {
     const staff = await call(cid, '/staff');
     if (!Array.isArray(staff?.staff)) throw unreadable();
     const records = trainingRecords(cid, new Set(staff.staff.filter((s) => s?.active === true && typeof s.staffRef === 'string').map((s) => s.staffRef)));
     const out = { sent: 0, ignored: 0, unknown: 0, calls: 0 };
+    // Automatisch nur bei Änderung senden, sonst einmal am Tag
+    const print = createHash('sha256').update(JSON.stringify(records)).digest('hex'), k = conn(cid);
+    if (!actorId && k.training_hash === print && k.last_training_at && Date.now() - Date.parse(k.last_training_at) < 86_400_000) return { ...out, unchanged: true };
     // Das POS nimmt einen Stapel ganz oder gar nicht an (404, wenn eine Kennung nicht mehr gilt): dann halbieren, höchstens 40 Aufrufe je Lauf.
     const queue = [];
     for (let i = 0; i < records.length; i += MAX_TRAINING_RECORDS) queue.push(records.slice(i, i + MAX_TRAINING_RECORDS));
@@ -249,8 +255,48 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
       else if (r.status === 404) out.unknown++;
       else throw new HttpError(502, 'pos_rejected', 'POS hat den Schulungsstand abgelehnt. Es wurde nichts weiter gesendet.');
     }
-    db.prepare('UPDATE pos_connections SET last_training_at = ? WHERE company_id = ?').run(now(), cid);
-    audit(db, { actor: actor.id, action: 'pos_training_push', entity: 'company', id: cid, payload: out }); // nur Zahlen, keine Namen
+    db.prepare('UPDATE pos_connections SET last_training_at = ?, training_hash = ? WHERE company_id = ?').run(now(), print, cid);
+    audit(db, { actor: actorId, action: 'pos_training_push', entity: 'company', id: cid, payload: out }); // nur Zahlen, keine Namen
     return out;
+  }
+
+  // --- Tagesinventur mit den Artikeln des POS (Betreiberentscheidung 23.12.2026) -----------
+  // Welche Artikel täglich gezählt werden, legt die Zentrale je Gesellschaft fest. Ohne Auswahl gilt weiter die Liste der Academy.
+  const selected = (cid) => { try { return JSON.parse(conn(cid)?.daily_items || '[]'); } catch { return []; } };
+  route('GET', '/api/pos/connections/:company/daily-items', (ctx) => {
+    needAdmin(ctx); const cid = company(ctx.params.company), on = new Set(selected(cid));
+    return db.prepare('SELECT s.pos_item_id, MIN(s.name) AS name, MIN(s.unit) AS unit, MIN(s.kind) AS kind FROM pos_stock s JOIN branches b ON b.id = s.branch_id WHERE b.company_id = ? GROUP BY s.pos_item_id ORDER BY name').all(cid).map((i) => ({ ...i, daily: on.has(i.pos_item_id) }));
   });
+  route('PUT', '/api/pos/connections/:company/daily-items', (ctx) => {
+    const u = needAdmin(ctx), cid = company(ctx.params.company), ids = ctx.body.items; enabled(cid);
+    if (!Array.isArray(ids) || ids.length > MAX_COUNT_LINES || new Set(ids).size !== ids.length || !ids.every((i) => int(i, 1))) throw bad('items', `Höchstens ${MAX_COUNT_LINES} Artikel`);
+    const known = new Set(db.prepare('SELECT DISTINCT s.pos_item_id AS id FROM pos_stock s JOIN branches b ON b.id = s.branch_id WHERE b.company_id = ?').all(cid).map((r) => r.id));
+    if (!ids.every((i) => known.has(i))) throw bad('items', 'Artikel gehört nicht zum Bestand dieser Gesellschaft – bitte Bestand neu holen');
+    db.prepare('UPDATE pos_connections SET daily_items = ? WHERE company_id = ?').run(JSON.stringify(ids), cid);
+    audit(db, { actor: u.id, action: 'pos_daily_items', entity: 'company', id: cid, payload: { items: ids.length } });
+    return { ok: true, items: ids.length };
+  });
+  /** Artikel der Tagesinventur aus dem POS oder null (dann gilt die Liste der Academy) */
+  const dailyList = (branchId) => {
+    const b = db.prepare('SELECT company_id, pos_store_id FROM branches WHERE id = ?').get(branchId);
+    if (!b?.pos_store_id || !conn(b.company_id)?.enabled) return null;
+    const on = new Set(selected(b.company_id)); if (!on.size) return null;
+    const list = db.prepare('SELECT pos_item_id, name, unit, kind, stock_version FROM pos_stock WHERE branch_id = ? ORDER BY kind, name, pos_item_id').all(branchId).filter((i) => on.has(i.pos_item_id));
+    return list.length ? list : null;
+  };
+  /** Abgegebene Tagesinventur als Zählvorschlag ans POS. Wirft nie: Die Abgabe in der Academy gilt in jedem Fall. */
+  async function proposeDaily(branchId, userId, countId) {
+    try {
+      const b = posBranch(branchId), me = db.prepare('SELECT id, pos_company_id, pos_staff_ref FROM users WHERE id = ?').get(userId);
+      if (!me?.pos_staff_ref || me.pos_company_id !== b.company_id) return 'pos_not_linked';
+      const lines = db.prepare('SELECT pos_item_id, counted AS quantity, stock_version FROM daily_count_pos_lines WHERE count_id = ? ORDER BY pos_item_id').all(countId);
+      return (await proposeCount(b, me, lines, `ac-${b.id}-daily-${countId}`)).status;
+    } catch (e) { return e instanceof HttpError ? e.code : 'pos_error'; }
+  }
+  /** Offene Vorschläge (POS war nicht erreichbar) noch einmal senden – gleicher Schlüssel, nie doppelt */
+  async function resendCounts(cid) {
+    purge();
+    for (const row of db.prepare("SELECT * FROM pos_count_proposals WHERE company_id = ? AND status = 'pending' ORDER BY id LIMIT 20").all(cid)) if (row.company_id === companyOf(row.branch_id)) await sendCount(row, cid);
+  }
+  return { syncShifts, syncStock, pushTraining, resendCounts, dailyList, proposeDaily };
 }

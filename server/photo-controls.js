@@ -79,7 +79,7 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
  };
  const details=r=>({...r,slots:JSON.parse(r.slots),title:r.occurrence_id?JSON.parse(task(r.occurrence_id).title):{de:db.prepare('SELECT code||\' · \'||location title FROM pest_points WHERE id=?').get(r.pest_point_id)?.title},
    owner:db.prepare('SELECT display_name FROM users WHERE id=?').get(r.owner_id)?.display_name,
-   evidence:db.prepare('SELECT e.slot,e.media_id,e.quality,e.ai_result,e.ai_checked_at,m.created_at,m.purged_at FROM photo_control_evidence e JOIN media m ON m.id=e.media_id WHERE run_id=? AND round=? ORDER BY slot').all(r.id,r.round).map(e=>({...e,quality:JSON.parse(e.quality)})),
+   evidence:db.prepare('SELECT e.slot,e.media_id,e.quality,e.ai_result,e.ai_tries>='+MAX_AI_TRIES+' AS ai_done,e.ai_checked_at,m.created_at,m.purged_at FROM photo_control_evidence e JOIN media m ON m.id=e.media_id WHERE run_id=? AND round=? ORDER BY slot').all(r.id,r.round).map(e=>({...e,quality:JSON.parse(e.quality)})),
    ai_status:aiReady(r.branch_id)?'available':'not_configured'});
  route('GET','/api/photo-controls/config',ctx=>{const b=needBranch(ctx,ctx.query.get('branch'));return photoConfig(db,b);});
  route('PUT','/api/photo-controls/config',ctx=>{
@@ -185,7 +185,7 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
    const tries=n=>db.prepare('UPDATE photo_control_evidence SET ai_tries=ai_tries+? WHERE media_id=?').run(n,e.media_id);
    tries(1);visionBusy.set(r.branch_id,r.id);let result;
    try{result=await photoVision(readFileSync(join(uploadDir,e.storage_key)),JSON.parse(r.slots)[slot].text.en,{branchId:r.branch_id,userId:u.id});}
-   catch(e2){if(aiFree(e2?.code))tries(-1);throw conflict('vision_unavailable',aiText(e2?.code));}
+   catch(e2){if(aiFree(e2))tries(-1);throw conflict('vision_unavailable',aiText(e2?.code));}
    finally{visionBusy.delete(r.branch_id);}
    if(!VISION_RESULTS.includes(result))throw conflict('vision_response');
    return tx(db,()=>{

@@ -70,7 +70,15 @@ function meatReport(db, branchId, count) {
   });
 }
 
-export function registerDaily({ route, db, needUser, needBranch, HttpError, bad, can, notify, uploadDir }) {
+export function registerDaily({ route, db, needUser, needBranch, HttpError, bad, can, notify, uploadDir, posData }) {
+  // Artikel aus dem POS oder aus der Academy. Eine begonnene Zählung behält ihre Liste, auch wenn sich die Einstellung mittendrin ändert.
+  const posList = (branchId, countId) => {
+    if (countId && db.prepare('SELECT 1 FROM daily_count_lines WHERE count_id = ?').get(countId)) return null;
+    const list = posData().dailyList(branchId);
+    if (list || !countId) return list;
+    const old = db.prepare('SELECT pos_item_id, name, unit, NULL AS kind, stock_version FROM daily_count_pos_lines WHERE count_id = ? ORDER BY name').all(countId);
+    return old.length ? old : null;
+  };
   // --- Tägliche Inventur ---
   route('GET', '/api/daily', (ctx) => {
     needUser(ctx);
@@ -79,13 +87,19 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     if (!DAILY_SHIFTS.includes(shift)) throw bad('shift');
     const date = berlinDate();
     const st = dailyStatus(db, branchId, date)[shift];
+    const pos = posList(branchId, st.count_id);
+    if (pos) {
+      const got = new Map(st.count_id ? db.prepare('SELECT * FROM daily_count_pos_lines WHERE count_id = ?').all(st.count_id).map((l) => [l.pos_item_id, l]) : []);
+      return { date, shift, ...st, source: 'pos', items: pos.map((i) => ({ item_id: i.pos_item_id, name: i.name, unit: i.unit, category: i.kind || 'Artikel aus der Kasse', meat: false,
+        counted: got.get(i.pos_item_id)?.counted ?? null, marinated: null, unusable: got.get(i.pos_item_id)?.unusable ?? null, stock_version: i.stock_version })) };
+    }
     const lines = st.count_id ? new Map(db.prepare('SELECT * FROM daily_count_lines WHERE count_id = ?').all(st.count_id).map((l) => [l.item_id, l])) : new Map();
-    return { date, shift, ...st,
+    return { date, shift, ...st, source: 'academy',
       items: dailyItems(db).map((i) => ({ item_id: i.id, name: i.name, unit: i.unit, category: i.category, meat: !!i.meat,
         counted: lines.get(i.id)?.counted ?? null, marinated: lines.get(i.id)?.marinated ?? null, unusable: lines.get(i.id)?.unusable ?? null })) };
   });
 
-  route('POST', '/api/daily', (ctx) => {
+  route('POST', '/api/daily', async (ctx) => {
     const u = needUser(ctx);
     const branchId = needBranch(ctx, ctx.body.branch);
     const shift = ctx.body.shift;
@@ -93,24 +107,36 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     const date = berlinDate();
     const st = dailyStatus(db, branchId, date)[shift];
     if (['on_time', 'late_done'].includes(st.state)) throw new HttpError(409, 'daily_done', 'Diese Tagesinventur ist bereits abgeschlossen');
-    const items = dailyItems(db);
+    const pos = posList(branchId, st.count_id);
+    // Zwischen Öffnen und Speichern wurde die Liste umgestellt: nie Mengen einem falschen Artikel zuordnen
+    if (ctx.body.source !== undefined && ctx.body.source !== (pos ? 'pos' : 'academy')) throw new HttpError(409, 'daily_list_changed', 'Die Artikelliste wurde gerade umgestellt. Bitte die Seite neu laden.');
+    if (pos && ctx.body.source === undefined) throw new HttpError(409, 'daily_list_changed', 'Bitte die Seite neu laden: Es gilt jetzt die Artikelliste der Kasse.');
+    const items = pos ? pos.map((i) => ({ id: i.pos_item_id, name: i.name, unit: i.unit, meat: 0, stock_version: i.stock_version })) : dailyItems(db);
     const given = new Map((Array.isArray(ctx.body.lines) ? ctx.body.lines : []).filter((l) => l.counted !== '' && l.counted != null).map((l) => [Number(l.item_id), l]));
     const num = (v) => (v === '' || v == null ? null : Number(v));
     for (const [, l] of given) for (const k of ['counted', 'marinated', 'unusable']) {
       const v = num(l[k]); if (v != null && (!Number.isFinite(v) || v < 0)) throw bad(k, 'Mengen müssen 0 oder größer sein');
+      if (pos && v != null && (!Number.isSafeInteger(v) || v > 2_000_000_000)) throw bad(k, 'Artikel aus der Kasse bitte in ganzen Zahlen zählen');
     }
     const submit = !!ctx.body.submit;
     if (submit) {
       const missing = items.filter((i) => !given.has(i.id));
       if (missing.length) throw bad('daily_incomplete', `Noch nicht eingetragen: ${missing.map((m) => m.name).join(', ')}`);
     }
-    return tx(db, () => {
+    const out = tx(db, () => {
       let id = st.count_id;
       if (!id) id = Number(db.prepare('INSERT INTO daily_counts (branch_id, work_date, shift, deadline) VALUES (?,?,?,?)').run(branchId, date, shift, st.deadline).lastInsertRowid);
       const up = db.prepare(`INSERT INTO daily_count_lines (count_id, item_id, counted, marinated, unusable, counted_by) VALUES (?,?,?,?,?,?)
         ON CONFLICT (count_id, item_id) DO UPDATE SET counted = excluded.counted, marinated = excluded.marinated, unusable = excluded.unusable, counted_by = excluded.counted_by`);
+      const upPos = db.prepare(`INSERT INTO daily_count_pos_lines (count_id, pos_item_id, name, unit, counted, unusable, stock_version, counted_by) VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT (count_id, pos_item_id) DO UPDATE SET name = excluded.name, unit = excluded.unit, counted = excluded.counted, unusable = excluded.unusable, stock_version = excluded.stock_version, counted_by = excluded.counted_by`);
       for (const i of items) {
         const l = given.get(i.id); if (!l) continue;
+        if (pos) {
+          // Stand des Bestands, den die zählende Person gesehen hat: Ändert er sich danach, lehnt das POS ab statt still zu überschreiben
+          upPos.run(id, i.id, i.name, i.unit, Number(l.counted), num(l.unusable), Number.isSafeInteger(l.stock_version) && l.stock_version >= 0 ? l.stock_version : i.stock_version, u.id);
+          continue;
+        }
         up.run(id, i.id, Number(l.counted), i.meat ? num(l.marinated) : null, num(l.unusable), u.id);
       }
       if (!submit) return { ok: true, saved: given.size };
@@ -124,6 +150,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
       audit(db, { actor: u.id, branch: branchId, action: 'daily_inventory', entity: 'daily_count', id, payload: { date, shift, on_time: onTime } });
       return { ok: true, on_time: onTime, count_id: id };
     });
+    return pos && submit ? { ...out, pos: await posData().proposeDaily(branchId, u.id, out.count_id) } : out;
   });
 
   // Auswertung für die Leitung: wer, wann, rechtzeitig; Fleisch-Verbrauch

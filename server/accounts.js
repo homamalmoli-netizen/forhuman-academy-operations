@@ -2,6 +2,7 @@
 // Passwort selbst setzen, Zurücksetzen per neuem Code, Deaktivieren. Nachweise: §43 IfSG-Belehrung, METRO-Hygieneschulung,
 // betriebliche Folgebelehrung; privat gespeichert, Prüfung durch die Leitung. METRO ersetzt §43 nicht.
 import { randomBytes, createHash } from 'node:crypto';
+import { posLeads } from './pos-sync.js';
 import { tx, audit } from './db.js';
 import { hashPassword, verifyPassword, createSession, rolesIn, can, loginAllowed, loginFailed, loginSucceeded } from './auth.js';
 import { berlinDate } from './app.js';
@@ -100,13 +101,14 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     if (!/^[a-z0-9._-]{3,40}$/.test(username)) throw bad('username', 'Benutzername: 3–40 Zeichen a-z 0-9 . _ -');
     if (!String(b.display_name || '').trim()) throw bad('display_name', 'Name fehlt');
     if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) throw new HttpError(409, 'duplicate', 'Benutzername ist vergeben');
+    posLeads(db, branchId, HttpError);
     return tx(db, () => {
       const id = Number(db.prepare('INSERT INTO users (username, display_name, password_hash, must_change_password, created_by) VALUES (?,?,NULL,1,?)')
         .run(username, String(b.display_name).trim().slice(0, 80), u.id).lastInsertRowid);
       db.prepare('INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(id, branchId, role);
       if (role === 'shift_lead' || role === 'trainer') db.prepare("INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,'employee')").run(id, branchId);
       const inv = issueInvite(db, id, 'invite', u.id);
-      audit(db, { actor: u.id, branch: branchId, action: 'create_account', entity: 'user', id, payload: { username, role } });
+      audit(db, { actor: u.id, branch: branchId, action: 'create_account', entity: 'user', id, payload: { role } });
       return { user_id: id, username, ...inv };
     });
   });

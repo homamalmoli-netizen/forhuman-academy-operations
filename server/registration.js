@@ -33,7 +33,7 @@ export function pruneRegistrations(db, date = new Date()) {
   db.prepare('DELETE FROM registration_rate WHERE window_start < ?').run(cutoff(1));
 }
 
-export function registerSelfRegistration({ route, db, needAdmin, HttpError, bad, mailer }) {
+export function registerSelfRegistration({ route, db, needAdmin, HttpError, bad, mailer, posApi = () => null }) {
   const enabled = () => !!mailer && !!db.prepare('SELECT 1 FROM users WHERE is_admin = 1 AND active = 1').get();
   const unavailable = () => { if (!enabled()) throw new HttpError(503, 'registration_unavailable', 'Registrierung derzeit nicht verfügbar. Bitte Betreiber kontaktieren.'); };
   const limit = (ctx, action, max) => {
@@ -118,9 +118,40 @@ export function registerSelfRegistration({ route, db, needAdmin, HttpError, bad,
       FROM staff_registrations r LEFT JOIN users u ON u.id = r.user_id
       WHERE r.status = 'pending' OR (r.status = 'approved' AND u.password_hash IS NULL AND u.active = 1) ORDER BY r.created_at DESC`).all();
   });
+  // Ist die Gesellschaft mit der Kasse verbunden, ist die Registrierung nur ein Antrag: Die Person muss im POS stehen und wird hier zugeordnet.
+  const posOn = (branchId) => db.prepare('SELECT b.company_id AS id FROM branches b JOIN pos_connections k ON k.company_id = b.company_id WHERE b.id = ? AND b.active = 1 AND k.enabled = 1').get(branchId)?.id ?? null;
+  route('GET', '/api/admin/registrations/pos-staff', async (ctx) => {
+    needAdmin(ctx);
+    const cid = posOn(Number(ctx.query.get('branch')));
+    if (!cid) return { pos: false, people: [] };
+    const plan = await posApi().staffPlan(cid);
+    return { pos: true, people: plan.fresh.map((a) => ({ staff_ref: a.staff_ref, name: posApi().personName(a) || 'Mitarbeiter', role: a.role || 'employee', branch_ids: a.branches })) };
+  });
+  async function approveFromPos(ctx, admin, id, cid) {
+    const ref = ctx.body.staff_ref;
+    if (typeof ref !== 'string' || !ref) throw new HttpError(409, 'pos_staff_needed', 'Diese Gesellschaft ist mit der Kasse verbunden. Bitte den passenden Mitarbeiter aus dem POS auswählen.');
+    const a = (await posApi().staffPlan(cid)).fresh.find((x) => x.staff_ref === ref);
+    if (!a) throw new HttpError(409, 'pos_staff_gone', 'Diese Person ist im POS nicht (mehr) frei zuordenbar. Bitte neu laden.');
+    const role = a.role || 'employee';
+    return tx(db, () => {
+      const r = getRow(id);
+      if (!r || r.status !== 'pending' || !r.verified_at) throw new HttpError(409, 'not_pending', 'Antrag nicht offen oder E-Mail nicht bestätigt');
+      if (db.prepare('SELECT 1 FROM users WHERE pos_company_id = ? AND pos_staff_ref = ?').get(cid, ref)) throw new HttpError(409, 'pos_staff_gone', 'Diese Person hat schon ein Konto');
+      const base = posApi().usernameFrom(a.first, a.last); let no = base, n = 1;
+      while (no.length < 3 || db.prepare('SELECT 1 FROM users WHERE username = ?').get(no) || db.prepare('SELECT 1 FROM staff_registrations WHERE employee_no = ?').get(no)) no = `${base}${++n}`;
+      const user = Number(db.prepare('INSERT INTO users (username, display_name, lang, created_by, must_change_password, pos_company_id, pos_staff_ref) VALUES (?,?,?,?,1,?,?)').run(no, posApi().personName(a) || r.display_name, r.lang, admin.id, cid, ref).lastInsertRowid);
+      const add = db.prepare('INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,?)');
+      for (const b of a.branches) { add.run(user, b, role); if (['trainer', 'shift_lead'].includes(role)) add.run(user, b, 'employee'); }
+      db.prepare("UPDATE staff_registrations SET status = 'approved', reviewed_by = ?, reviewed_at = ?, employee_no = ?, branch_id = ?, role = ?, user_id = ? WHERE id = ?").run(admin.id, now(), no, a.branches[0], role, user, id);
+      audit(db, { actor: admin.id, branch: a.branches[0], action: 'registration_approved', entity: 'staff_registration', id, payload: { user_id: user, role, pos: true } });
+      return activation(getRow(id), admin.id);
+    });
+  }
   route('POST', '/api/admin/registrations/:id/approve', async (ctx) => {
     const admin = needAdmin(ctx); unavailable();
     const id = Number(ctx.params.id);
+    const cid = posOn(Number(ctx.body.branch));
+    if (cid) { const d = await approveFromPos(ctx, admin, id, cid); return { ok: true, mail_sent: await send(d.id, d.version, d.mail) }; }
     const no = typeof ctx.body.employee_no === 'string' ? ctx.body.employee_no.trim().toLowerCase() : '';
     const branch = Number(ctx.body.branch), role = ctx.body.role;
     if (!/^[a-z0-9._-]{3,40}$/.test(no)) throw bad('employee_no', 'Mitarbeiternummer: 3–40 Zeichen a-z 0-9 . _ -');

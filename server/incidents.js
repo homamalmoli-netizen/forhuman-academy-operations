@@ -205,7 +205,7 @@ export function registerIncidents({ route, db, needUser, needBranch, HttpError, 
     const date = berlinDate(), now = new Date().toISOString();
     const one = (sql, ...a) => db.prepare(sql).get(...a).c;
     return { date, branches: ids.map((b) => ({
-      branch: db.prepare('SELECT id, name FROM branches WHERE id = ?').get(b),
+      branch: db.prepare('SELECT b.id, b.name, c.name AS company FROM branches b LEFT JOIN companies c ON c.id = b.company_id WHERE b.id = ?').get(b),
       tasks: one('SELECT COUNT(*) c FROM task_occurrences WHERE branch_id = ? AND work_date = ?', b, date),
       tasks_done: one("SELECT COUNT(*) c FROM task_occurrences WHERE branch_id = ? AND work_date = ? AND status IN ('done','approved')", b, date),
       tasks_overdue: one("SELECT COUNT(*) c FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id WHERE o.branch_id = ? AND o.work_date < ? AND t.carry_over = 1 AND o.status IN ('open','rework')", b, date),

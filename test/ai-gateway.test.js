@@ -5,7 +5,7 @@ import { createHash, createPublicKey, generateKeyPairSync, verify } from 'node:c
 import { openDb } from '../server/db.js';
 import { seedDemo } from '../server/seed.js';
 import { startServer } from './helpers.js';
-import { AiError, aiGatewayUrl, aiText, createAi, MAX_IMAGE_BYTES, readVision } from '../server/ai-gateway.js';
+import { AiError, aiFree, aiGatewayUrl, aiText, createAi, MAX_IMAGE_BYTES, readVision } from '../server/ai-gateway.js';
 
 const SECRET = 'fiktives-geheimnis-nur-fuer-tests-123456', URL_ = 'https://zentrale.example/ai/v1';
 function aufbau({ antwort = { status: 200, body: { content: [{ type: 'text', text: '{"result":"possible_dirt"}' }] } }, coupled = true, ...o } = {}) {
@@ -43,6 +43,11 @@ test('Ablehnung und Ausfall: Code statt Absturz, Unbekanntes nie wörtlich', asy
     await assert.rejects(aufbau({ antwort }).ai.photoVision(Buffer.from('x'), 'x', wer), code(c));
   assert.match(aiText('budget_erschoepft'), /Budget ist aufgebraucht/); assert.match(aiText('antwort_ungueltig'), /keine brauchbare Antwort/); for (const x of ['fehler_500', 'constructor', undefined]) assert.match(aiText(x), /gerade nicht erreichbar.*normal weiter/);
 });
+test('was als bezahlter Versuch zählt', async () => {
+  for (const c of ['budget_erschoepft', 'ki_aus', 'nicht_gekoppelt', 'bild_zu_gross', 'nicht_eingerichtet']) assert.equal(aiFree(new AiError(c)), true, c);
+  for (const c of ['nicht_erreichbar', 'anbieter_fehler', 'ergebnis_unklar', 'fehler_500', 'antwort_ungueltig']) assert.equal(aiFree(new AiError(c, true)), false, c);
+  const e = await aufbau({ antwort: { status: 503, body: { code: 'nicht_eingerichtet' } } }).ai.photoVision(Buffer.from('x'), 'x', wer).catch((x) => x); assert.equal(aiFree(e), false); // von der Zentrale gemeldet: kann schon bezahlt sein
+});
 test('Antwort: nur die festen Werte zählen, auch wenn ein Foto Anweisungen enthält', () => {
   assert.equal(readVision('```json\n{"result":"unclear"}\n```'), 'unclear');
   for (const x of ['', 'approved', '{"result":"approved"}', '{"result":["unclear"]}', 'no_visible_signs', 'null']) assert.throws(() => readVision(x), code('antwort_ungueltig'));
@@ -55,7 +60,11 @@ test('Schlüsselpaar: bleibt nach Neustart gleich, privat nur verschlüsselt, fa
   const { ai, make, db } = aufbau(), k = ai.publicKey(); assert.equal(make().publicKey(), k); assert.match(db.prepare('SELECT private_key_enc e FROM control_identity').get().e, /^v1:/);
   const f = createAi({ db, installationId: 'inst-academy-1', url: URL_, secret: 'ein-anderes-geheimnis-fuer-tests-9876543210', fetchImpl: async () => { throw new TypeError('netz'); } }); assert.equal(f.publicKey(), null); assert.equal(f.state(), 'key_unreadable'); assert.equal(f.photoVision.ready(1), false); await assert.rejects(f.photoVision(Buffer.from('x'), 'x', wer), code('nicht_eingerichtet'));
   assert.equal(ai.renewKey(), null); assert.equal(ai.publicKey(), k); // lesbar: nie ersetzen
-  const n = f.renewKey(); assert.ok(n && n !== k); assert.equal(f.state(), 'ready'); assert.equal(await f.photoVision(Buffer.from('x'), 'x', wer).catch((e) => e.code), 'nicht_erreichbar');
+  assert.equal(aufbau().ai.renewKey(), null); // noch nie erzeugt: nichts zu erneuern
+  const zwei = createAi({ db, installationId: 'inst-academy-1', url: URL_, secret: 'ein-anderes-geheimnis-fuer-tests-9876543210' }); assert.equal(zwei.publicKey(), null);
+  const n = f.renewKey(); f.reload(); assert.ok(n && n !== k); assert.equal(f.publicKey(), n);
+  assert.equal(zwei.renewKey(), null); zwei.reload(); assert.equal(zwei.publicKey(), n); // veralteter Merker ersetzt den neuen Schlüssel nicht noch einmal
+  assert.equal(f.state(), 'ready'); assert.equal(await f.photoVision(Buffer.from('x'), 'x', wer).catch((e) => e.code), 'nicht_erreichbar');
 });
 test('kein direkter Weg zu einem KI-Anbieter im Programm', () => {
   const dir = new URL('../server/', import.meta.url);
