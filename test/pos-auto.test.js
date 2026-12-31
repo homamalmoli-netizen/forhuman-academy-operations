@@ -307,6 +307,6 @@ test('seit über 24 Stunden kein Mitarbeiter-Abgleich: Betreiber erfährt es ein
   const t = await setup();
   try {
     const { st, srv, link } = t, { db } = srv, n = () => db.prepare("SELECT COUNT(*) n FROM notifications WHERE kind = 'pos' AND message LIKE '%24 Stunden%'").get().n; link('demo.mitarbeiter.halle', 'A'); st.staff = [person('A', 'A', 'A')]; await srv.posAuto();
-    st.mode = 'down'; await srv.posAuto(); assert.equal(n(), 0); db.prepare("UPDATE pos_connections SET last_sync_at = ?").run(new Date(Date.now() - 25 * 3600e3).toISOString()); await srv.posAuto(); await srv.posAuto(); assert.equal(n(), 1); st.mode = 'ok'; assert.deepEqual((await srv.posAuto())[0].errors, []);
+    st.mode = 'down'; await srv.posAuto(); assert.equal(n(), 0); db.prepare("UPDATE pos_connections SET last_sync_at = ?").run(new Date(Date.now() - 25 * 3600e3).toISOString()); await srv.posAuto(); await srv.posAuto(); assert.equal(n(), 1); st.mode = 'ok'; db.prepare('DELETE FROM notifications').run(); st.data.staff = false; assert.deepEqual((await srv.posAuto())[0].errors, []); assert.equal(n(), 1, 'auch wenn Mitarbeiterdaten im POS ausgeschaltet sind'); db.prepare('DELETE FROM notifications').run(); st.data.staff = true; await srv.posAuto(); assert.equal(n(), 0);
   } finally { await t.close(); }
 });

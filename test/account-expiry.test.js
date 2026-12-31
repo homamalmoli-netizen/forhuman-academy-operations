@@ -124,3 +124,18 @@ test('kürzere Frist nur mit Bestätigung der genauen Zahl; METRO-Datei bleibt; 
     const { mkdirSync, copyFileSync } = await import('node:fs'), y = await m.photo(HALLE, 'problem'), leer = `${uploadDir}-leer`; assert.equal(runFileDeletions(db, `${uploadDir}-weg`), 1); mkdirSync(leer); copyFileSync(`${uploadDir}/${key(y)}`, `${leer}/${key(y)}`); assert.equal(runFileDeletions(db, leer), 1, 'falscher Ordner mit neuer Datei darin'); markUploadDir(db, leer); assert.equal(runFileDeletions(db, leer), 1, 'Kennung wird nie neu vergeben'); assert.equal(db.prepare('SELECT last_error e FROM file_deletions').get().e, 'ORDNER_FEHLT'); assert.equal(runFileDeletions(db, uploadDir), 0); assert.equal(da(x), false);
   } finally { await s.close(); }
 });
+test('Kennung des Datei-Ordners: falscher oder gesperrter Ordner hält den Start nicht auf und bekommt keine Kennung', async () => {
+  const s = await startServer(), { mkdirSync, writeFileSync } = await import('node:fs'), { spawn } = await import('node:child_process'), { join } = await import('node:path');
+  try {
+    const { db, uploadDir } = s, id = () => db.prepare("SELECT value v FROM settings WHERE key = 'upload_dir_id'").get()?.v, e = await s.client().as('employee_halle'); await e.photo(HALLE, 'problem'); db.prepare("DELETE FROM settings WHERE key = 'upload_dir_id'").run();
+    const leer = `${uploadDir}-leer2`; mkdirSync(leer); markUploadDir(db, leer); assert.equal(id(), undefined, 'leerer Ordner, aber Dateien bekannt'); const zu = `${uploadDir}-zu`; writeFileSync(zu, 'x'); assert.doesNotThrow(() => markUploadDir(db, zu)); assert.equal(id(), undefined);
+    db.prepare('INSERT INTO file_deletions (storage_key, media_id) VALUES (?, NULL)').run('gibt-es-nicht'); assert.equal(runFileDeletions(db, uploadDir), 1, 'ohne Kennung gilt nichts als gelöscht'); markUploadDir(db, uploadDir); assert.ok(id()); assert.equal(runFileDeletions(db, uploadDir), 0);
+    // vier Prozesse zugleich: Datenbank und Ordner tragen dieselbe Kennung
+    const { mkdtempSync, readFileSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { openDb } = await import('../server/db.js');
+    for (let i = 0; i < 5; i++) {
+      const dir = mkdtempSync(join(tmpdir(), 'fh-marke-')), file = join(dir, 'app.db'); openDb(file).close(); const code = `import { openDb } from ${JSON.stringify(new URL('../server/db.js', import.meta.url).href)}; import { markUploadDir } from ${JSON.stringify(new URL('../server/file-deletion.js', import.meta.url).href)}; const d = openDb(process.argv[1]); markUploadDir(d, process.argv[2]); d.close();`;
+      await Promise.all([1, 2, 3, 4].map(() => new Promise((ok, no) => spawn(process.execPath, ['--no-warnings', '--input-type=module', '-e', code, file, dir]).on('close', (c) => (c ? no(new Error(`Ende ${c}`)) : ok())))));
+      const d = openDb(file); assert.equal(readFileSync(join(dir, '.ordner-kennung'), 'utf8'), d.prepare("SELECT value v FROM settings WHERE key = 'upload_dir_id'").get().v); d.close();
+    }
+  } finally { await s.close(); }
+});
