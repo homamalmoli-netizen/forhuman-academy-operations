@@ -302,6 +302,7 @@ test('doppelte Mitarbeiter-Kennung vom POS: ganz ablehnen, nichts ändern – au
       for (const r of [await admin.get('/api/pos/connections/1/staff'), await admin.post('/api/pos/connections/1/staff/sync', { create: 'all', confirm_link_loss: true }), await admin.get(`/api/admin/registrations/pos-staff?branch=${HALLE}`)]) { assert.equal(r.status, 502); assert.match(r.data.message, /doppelt/); }
       assert.equal(bild(), vor);
     }
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE kind = 'pos' AND message LIKE '%gestoppt%doppelt%'").get().n, 1, 'Betreiber erfährt den Grund, einmal am Tag'); assert.match((await t.conn()).auto_note, /doppelt/);
     st.staff = [B, aktiv]; assert.deepEqual((await srv.posAuto())[0].errors, [], 'Gegenprobe: ohne Dopplung läuft es');
   } finally { await t.close(); }
 });

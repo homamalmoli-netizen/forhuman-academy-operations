@@ -35,7 +35,7 @@ import { registerOfficeSign } from './office-sign.js';
 import { registerMaintenance } from './maintenance.js';
 import { registerCompanies } from './companies.js';
 import { queueFile, runFileDeletions } from './file-deletion.js';
-import { registerRetained, RETAIN_KEY } from './account-expiry.js';
+import { registerRetained, evidenceDue, RETAIN_KEY } from './account-expiry.js';
 import { registerPosSync } from './pos-sync.js';
 import { registerPosData } from './pos-data.js';
 import { runPosAuto } from './pos-auto.js';
@@ -53,7 +53,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
   '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' };
 
 export class HttpError extends Error {
-  constructor(status, code, message) { super(message || code); this.status = status; this.code = code; }
+  constructor(status, code, message, extra = null) { super(message || code); this.status = status; this.code = code; this.extra = extra; } // extra: nur unbedenkliche Zusatzangaben für die Oberfläche
 }
 const bad = (code, msg) => new HttpError(400, code, msg);
 const forbidden = () => new HttpError(403, 'forbidden', 'Keine Berechtigung');
@@ -239,6 +239,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   const route = (method, path, handler, opts = {}) => {
     handler.raw = !!opts.raw;
     const keys = [];
+    // nosemgrep – nur eigene Weg-Muster aus dem Quelltext
     const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '(\\d+)'; }) + '$');
     routes.push({ method, path, re, keys, handler });
   };
@@ -835,6 +836,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     }
     if (b.active != null) f.active = b.active ? 1 : 0;
     if (b.requires_photo != null) f.requires_photo = b.requires_photo ? 1 : 0;
+    // nosemgrep – Schlüssel sind zwei feste Wörter
     for (const k of ['limit_min', 'limit_max']) if (b[k] !== undefined) { f[k] = b[k] === null || b[k] === '' ? null : Number(b[k]); if (f[k] != null && !Number.isFinite(f[k])) throw bad(k); }
     if (b.limit_source !== undefined) f.limit_source = txt(b.limit_source, 200) || null;
     const lim = (k) => (f[k] !== undefined ? f[k] : t[k]);
@@ -1276,6 +1278,9 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     // Aufbewahrung der Nachweise gelöschter Konten: leer = noch nicht festgelegt (dann bleiben sie), sonst Tage ab der Sperre
     const raw = ctx.body[RETAIN_KEY], keep = raw === undefined ? undefined : raw === '' || raw === null ? null : Number(raw);
     if (keep != null && (!Number.isInteger(keep) || keep < 90 || keep > 7300)) throw bad(RETAIN_KEY, 'Nachweise: 90–7300 Tage oder leer');
+    // Eine kürzere Frist kann aufbewahrte Nachweise sofort löschbar machen: erst die Zahl der Personen nennen und genau diese bestätigen lassen
+    const affected = keep ? evidenceDue(db, keep) : 0;
+    if (affected && ctx.body.confirm_evidence !== affected) throw new HttpError(409, 'evidence_confirm', `Mit dieser Frist werden die Nachweise von ${affected} ${affected === 1 ? 'Person' : 'Personen'} beim nächsten Lauf endgültig gelöscht.`, { affected });
     db.prepare("UPDATE settings SET value = ? WHERE key = 'photo_retention_days'").run(String(days));
     if (keep === null) db.prepare('DELETE FROM settings WHERE key = ?').run(RETAIN_KEY);
     else if (keep !== undefined) db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(RETAIN_KEY, String(keep));
@@ -1398,7 +1403,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       const status = e instanceof HttpError ? e.status : 500;
       if (status === 500) log('error', e);
       if (!res.headersSent) res.writeHead(status, { ...SEC_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ error: e instanceof HttpError ? e.code : 'server_error', message: e instanceof HttpError ? e.message : 'Serverfehler' }));
+      res.end(JSON.stringify({ ...(e instanceof HttpError ? e.extra : null), error: e instanceof HttpError ? e.code : 'server_error', message: e instanceof HttpError ? e.message : 'Serverfehler' }));
     }
   };
 }
@@ -1410,7 +1415,7 @@ export function purgeExpiredMedia(db, uploadDir, now = new Date()) {
   const rows = db.prepare(`SELECT id, storage_key FROM media WHERE purged_at IS NULL AND created_at < ?
     AND NOT EXISTS (SELECT 1 FROM certificates c JOIN users u ON u.id=c.user_id
       WHERE c.media_id=media.id AND c.status IN ('approved','pending')
-        AND (c.type='ifsg43' OR EXISTS (SELECT 1 FROM retained_records k WHERE k.user_id=c.user_id)))`).all(cutoff); // Nachweise gelöschter Konten: eigene Frist
+        AND (c.type='ifsg43' OR (c.type='metro_hygiene' AND c.status='approved') OR u.active=0 OR EXISTS (SELECT 1 FROM retained_records k WHERE k.user_id=c.user_id)))`).all(cutoff); // Nachweise gelöschter Konten: eigene Frist
   if (rows.length) tx(db, () => {
     for (const r of rows) {
       queueFile(db, r.id, r.storage_key);

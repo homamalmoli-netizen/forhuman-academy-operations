@@ -3,7 +3,19 @@ on:
   push:
     branches: [main]
   pull_request:
+permissions:
+  contents: read
 jobs:
+  sicherheit:
+    name: Sicherheitsprüfung (Semgrep)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Scanner und Regeln fest angeheftet. Regeln: Webangriffe, unsichere Aufrufe, Geheimnisse, CI-Dateien
+      - run: pip install --quiet semgrep==1.190.0
+      - run: bash scripts/sicherheit.sh
   test:
     name: API- und Unit-Tests
     runs-on: ubuntu-latest

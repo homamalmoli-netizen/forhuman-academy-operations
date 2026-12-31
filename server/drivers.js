@@ -142,7 +142,7 @@ export function registerDrivers({ route, db, needUser, needBranch, HttpError, ba
   route('POST', '/api/drivers/:id/deactivate', (ctx) => {
     const u = needUser(ctx);
     const branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin');
-    const r = db.prepare('UPDATE driver_profiles SET active = 0 WHERE user_id = ? AND branch_id = ?').run(Number(ctx.params.id), branchId);
+    const r = db.prepare('UPDATE driver_profiles SET active = 0 WHERE user_id = ? AND branch_id = ? AND user_id NOT IN (SELECT id FROM users WHERE deleted_at IS NOT NULL)').run(Number(ctx.params.id), branchId);
     if (!r.changes) throw notFound();
     audit(db, { actor: u.id, branch: branchId, action: 'driver_deactivate', entity: 'user', id: Number(ctx.params.id) });
     return { ok: true };

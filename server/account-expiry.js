@@ -17,6 +17,7 @@ export const NAME_REMOVED = '[Name entfernt]';
 /** Name in Freitexten entfernen. Meldungen mit Kennzeichen gehören eindeutig zu einer Person und werden nur für diese geändert. Übrige Texte:
  *  ein voller Name (mit Leerzeichen) als ganzes Wort; heißt noch jemand so, durch eine neutrale Angabe ersetzt. */
 function removeName(db, id, name) {
+  // nosemgrep – Name wird vollständig maskiert
   const word = (before, after) => new RegExp(`${before}${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${after}`, 'gu');
   const owner = (sql) => (key) => db.prepare(sql).get(Number(key))?.u;
   const cert = owner('SELECT user_id AS u FROM certificates WHERE id = ?'), retrain = owner('SELECT user_id AS u FROM retrainings WHERE id = ?'), check = owner('SELECT user_id AS u FROM vehicle_checks WHERE id = ?'), run = owner('SELECT completed_by AS u FROM control_runs WHERE id = ?');
@@ -56,6 +57,7 @@ export function deleteExpiredAccounts(db, uploadDir, now = new Date()) {
         removeName(db, id, display_name);
         for (const table of ['sessions', 'invites', 'memberships', 'staff_registrations']) db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
         db.prepare('DELETE FROM notifications WHERE user_id = ?').run(id);
+        db.prepare('UPDATE metro_assignments SET cancelled_at = ? WHERE user_id = ? AND cancelled_at IS NULL').run(now.toISOString(), id);
         let username = `geloescht-${id}`;
         for (let n = 2; db.prepare('SELECT 1 FROM users WHERE username = ? COLLATE NOCASE AND id <> ?').get(username, id); n++) username = `geloescht-${id}-${n}`;
         db.prepare('UPDATE users SET username = ?, display_name = ?, password_hash = NULL, pos_company_id = NULL, pos_staff_ref = NULL, pos_deactivated_at = NULL, pos_lock_exempt = 0, deleted_at = ? WHERE id = ?')
@@ -89,10 +91,14 @@ function dropEvidence(db, id, now, actor = null) {
 const keepDays = (db) => { const v = Number(db.prepare('SELECT value FROM settings WHERE key = ?').get(RETAIN_KEY)?.value); return Number.isInteger(v) && v >= ACCOUNT_KEEP_DAYS ? v : null; };
 const until = (lockedAt, days) => new Date(Date.parse(lockedAt) + days * 86_400_000).toISOString();
 
+const dueRows = (db, days, now) => db.prepare('SELECT user_id, locked_at FROM retained_records').all().filter((r) => until(r.locked_at, days) < now.toISOString());
+/** Wie viele Personen eine Frist sofort beträfe */
+export const evidenceDue = (db, days, now = new Date()) => dueRows(db, days, now).length;
+
 /** Aufbewahrte Nachweise nach der vom Betreiber festgelegten Frist löschen; ohne Festlegung passiert nichts. */
 export function deleteExpiredEvidence(db, now = new Date()) {
   const days = keepDays(db); if (days === null) return 0;
-  const due = db.prepare('SELECT user_id, locked_at FROM retained_records').all().filter((r) => until(r.locked_at, days) < now.toISOString());
+  const due = dueRows(db, days, now);
   for (const r of due) { try { dropEvidence(db, r.user_id, now); } catch (e) { console.error(`Nachweise zu Konto ${r.user_id} nicht gelöscht: ${e?.code || 'Fehler'}`); } }
   return due.length;
 }
