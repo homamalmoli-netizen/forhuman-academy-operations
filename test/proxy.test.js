@@ -28,6 +28,29 @@ describe('Mit vertrautem lokalem Proxy (TRUST_LOCAL_PROXY=1)', () => {
   });
 });
 
+describe('IPv6: Sperre je /64', () => {
+  let srv;
+  before(async () => { srv = await startServer({ registrationMail: mail, trustLocalProxy: true }); });
+  after(() => srv.close());
+
+  test('Adresswechsel im selben /64 umgeht die Sperren nicht, anderes /64 bleibt frei', async () => {
+    for (let i = 1; i <= 8; i++) assert.equal(await redeem(srv, { 'x-real-ip': `2001:db8:0:1::${i}` }), 400);
+    assert.equal(await redeem(srv, { 'x-real-ip': '2001:db8:0:1:ffff:1:2:3' }), 429);
+    assert.equal(await redeem(srv, { 'x-real-ip': '2001:db8:0:2::1' }), 400);
+    for (let i = 1; i <= 30; i++) assert.equal(await verify(srv, { 'x-real-ip': `2001:db8:0:1::${i}` }), 400);
+    assert.equal(await verify(srv, { 'x-real-ip': '2001:db8:0:1:ffff:1:2:3' }), 429);
+  });
+
+  test('limitIp: Schreibweisen, IPv4-mapped, IPv4 unverändert', () => {
+    for (const a of ['2001:db8:0:1::7', '2001:DB8:0:1:0:0:0:7', '2001:0db8:0000:0001:ffff::1.2.3.4']) assert.equal(app.limitIp(a), '2001:db8:0:1::/64');
+    assert.equal(app.limitIp('fe80::1%eth0'), 'fe80:0:0:0::/64');
+    assert.equal(app.limitIp('::1'), '0:0:0:0::/64');
+    for (const a of ['198.51.100.5', '::ffff:198.51.100.5', '::FFFF:c633:6405', '0:0:0:0:0:ffff:198.51.100.5']) assert.equal(app.limitIp(a), '198.51.100.5');
+    assert.notEqual(app.limitIp('::ffff:198.51.100.5'), app.limitIp('::ffff:198.51.100.6'));
+    assert.equal(app.limitIp(''), '');
+  });
+});
+
 describe('Ohne Freigabe (Standard)', () => {
   let srv;
   before(async () => { srv = await startServer({ registrationMail: mail }); });

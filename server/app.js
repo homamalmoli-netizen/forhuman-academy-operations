@@ -210,6 +210,19 @@ export function clientIp(req, trustLocalProxy) {
   return trustLocalProxy && LOOPBACK.has(remote) && isIP(real || '') ? real : remote;
 }
 
+// Schlüssel für die Sperren: IPv6 je /64 (ein Anschluss hat beliebig viele Einzeladressen), IPv4-mapped als IPv4.
+export function limitIp(ip) {
+  const addr = ip.split('%')[0];
+  if (isIP(addr) !== 6) return ip;
+  const [head, tail] = new URL(`http://[${addr}]`).hostname.slice(1, -1).split('::');
+  const h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
+  const g = [...h, ...Array(8 - h.length - t.length).fill('0'), ...t];
+  if (g.slice(0, 5).every((x) => x === '0') && g[5] === 'ffff') {
+    return g.slice(6).flatMap((x) => { const n = parseInt(x, 16); return [n >> 8, n & 255]; }).join('.');
+  }
+  return g.slice(0, 4).join(':') + '::/64';
+}
+
 export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, photoVision = null, pos = {}, control = {}, log = () => {}, officeSign = null, trustLocalProxy = false }) {
   mkdirSync(uploadDir, { recursive: true });
   // ForHuman Zentrale und KI: ohne vollständige Einstellung aus, die Academy läuft unverändert
@@ -1323,7 +1336,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const token = cookies.fh_session;
     const ctx = {
       req, res, query: url.searchParams, params: {}, body: {}, token,
-      ip: clientIp(req, trustLocalProxy),
+      ip: limitIp(clientIp(req, trustLocalProxy)),
       tokenHash: () => tokenHash(token),
       user: null,
       setCookie(value, clear = false) {
