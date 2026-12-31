@@ -1545,6 +1545,42 @@ const MIGRATIONS = [
   -- Ein gelöschtes Konto kommt nie zurück
   CREATE TRIGGER users_deleted_stays BEFORE UPDATE OF active ON users WHEN OLD.deleted_at IS NOT NULL AND NEW.active <> 0
   BEGIN SELECT RAISE(ABORT, 'account_deleted'); END;`,
+  // Schichtübergabe: festgehaltener offener Stand je Filiale, Tag und Schicht. Nur anfügen: eine Berichtigung ist eine neue Fassung (nur bis zur
+  // Bestätigung), bestätigt wird genau einmal und nie durch die übergebende Person. Alles andere lehnt die Datenbank ab – auch bei künftigem Code.
+  `CREATE TABLE shift_handovers (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    work_date TEXT NOT NULL,
+    shift TEXT NOT NULL CHECK (shift IN ('open','run','close')),
+    version INTEGER NOT NULL CHECK (version >= 1),
+    snapshot TEXT NOT NULL,
+    open_count INTEGER NOT NULL,
+    note TEXT,
+    handed_by INTEGER NOT NULL REFERENCES users(id),
+    handed_at TEXT NOT NULL,
+    accepted_by INTEGER REFERENCES users(id),
+    accepted_at TEXT,
+    accept_note TEXT,
+    CHECK ((accepted_by IS NULL) = (accepted_at IS NULL)),
+    CHECK (accepted_by IS NULL OR accepted_by <> handed_by),
+    UNIQUE (branch_id, work_date, shift, version)
+  );
+  CREATE TRIGGER shift_handovers_insert BEFORE INSERT ON shift_handovers
+  WHEN NEW.accepted_by IS NOT NULL OR NEW.accept_note IS NOT NULL
+    OR NEW.company_id IS NOT (SELECT company_id FROM branches WHERE id = NEW.branch_id)
+    OR NEW.version <> 1 + (SELECT COALESCE(MAX(version), 0) FROM shift_handovers WHERE branch_id = NEW.branch_id AND work_date = NEW.work_date AND shift = NEW.shift)
+    OR EXISTS (SELECT 1 FROM shift_handovers WHERE branch_id = NEW.branch_id AND work_date = NEW.work_date AND shift = NEW.shift AND accepted_by IS NOT NULL)
+  BEGIN SELECT RAISE(ABORT, 'handover_locked'); END;
+  CREATE TRIGGER shift_handovers_update BEFORE UPDATE ON shift_handovers
+  WHEN OLD.accepted_by IS NOT NULL OR NEW.accepted_by IS NULL
+    OR NEW.id IS NOT OLD.id OR NEW.branch_id IS NOT OLD.branch_id OR NEW.company_id IS NOT OLD.company_id OR NEW.work_date IS NOT OLD.work_date
+    OR NEW.shift IS NOT OLD.shift OR NEW.version IS NOT OLD.version OR NEW.snapshot IS NOT OLD.snapshot OR NEW.open_count IS NOT OLD.open_count
+    OR NEW.note IS NOT OLD.note OR NEW.handed_by IS NOT OLD.handed_by OR NEW.handed_at IS NOT OLD.handed_at
+    OR EXISTS (SELECT 1 FROM shift_handovers WHERE branch_id = OLD.branch_id AND work_date = OLD.work_date AND shift = OLD.shift AND version > OLD.version)
+  BEGIN SELECT RAISE(ABORT, 'handover_locked'); END;
+  CREATE TRIGGER shift_handovers_delete BEFORE DELETE ON shift_handovers
+  BEGIN SELECT RAISE(ABORT, 'handover_locked'); END;`,
 ];
 
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */

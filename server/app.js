@@ -29,6 +29,7 @@ import { registerMaterials, materialsFor, setTemplateMaterials } from './materia
 import { registerPurchasing } from './purchasing.js';
 import { registerDrivers } from './drivers.js';
 import { registerReports } from './reports.js';
+import { registerHandover } from './handover.js';
 import { registerWaste } from './waste.js';
 import { registerOfficeSign } from './office-sign.js';
 import { registerMaintenance } from './maintenance.js';
@@ -1293,6 +1294,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });
   registerOfficeSign({ route, db, needUser, HttpError, bad, forbidden, officeSign });
   registerReports({ route, db, needUser, needBranch, bad, notFound, forbidden, can, branchIdsFor, SEC_HEADERS });
+  registerHandover({ route, db, needBranch, lang, HttpError, bad, notFound, notify: ctlNotify });
   registerIncidents({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, notify: ctlNotify, mediaInBranch, j });
   registerDrivers({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, mediaInBranch, can });
   route('PATCH', '/api/courses/:id', (ctx) => {

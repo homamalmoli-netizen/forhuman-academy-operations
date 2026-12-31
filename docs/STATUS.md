@@ -292,3 +292,12 @@ Arbeitssperren, Datenschutz-Prüfung mit Hinweis an die Mitarbeiter, echte Medie
 - Bereich einer Aufgabe mit Pflichtfotokontrolle ändert nur der Betreiber. `test/templates-edit.test.js`
 - Standort und andere Zusatzdaten werden bei allen Foto-Uploads (JPEG, PNG, WEBP) auf dem Server entfernt; nur Ausrichtung (JPEG) und Farbprofil bleiben, das Bild selbst wird nicht verändert. Beschädigte Fotos werden abgelehnt. Gilt nicht für PDF, Videos und schon gespeicherte Fotos. `test/media-metadata.test.js`
 - Offen (Entscheidung Betreiber): Darf die Filialleitung eine Aufgabe mit Pflichtfotokontrolle ganz ausschalten? Das geht heute.
+
+## Schichtübergabe (31.12.2026, Branch claude/schichtuebergabe-3112, noch nicht freigegeben)
+- Baut auf dem Sammelstand auf; Menü Aufgaben bzw. Mehr → „Schichtübergabe“ (Schichtleitung, Filialleitung, Betreiber)
+- Zeigt automatisch nur vorhandene Daten mit den dort hinterlegten Fristen und Grenzwerten: nicht erledigte Aufgaben, auffällige Kontrollen (auch gesperrte Ware, abgelaufene Fristen, gesperrtes Öl), offene Störungen, Inventurabweichungen und knappen Bestand
+- Notiz ist Pflicht, sobald etwas offen ist. Eine andere Person mit Leitungsrolle bestätigt; Selbstbestätigung ist im Server und in der Datenbank gesperrt
+- Übergebener Stand ist fest (Datenbank-Trigger). Fehler vor der Bestätigung: neue Fassung, die alte bleibt im Verlauf. Nach der Bestätigung geht nichts mehr
+- Verletzung/Allergie erscheinen ohne Beschreibung (mögliche Gesundheitsdaten). Keine Arbeitszeiterfassung. Die Schichtfreigabe durch die Leitung bleibt getrennt
+- Migration 39 (additiv); Tests: `test/handover.test.js`, `e2e/handover.mjs`
+- Offen: AR/EN/TR muttersprachlich prüfen; Aufbewahrungsfrist der Übergaben legt der Betreiber fest (es wird nichts gelöscht)
