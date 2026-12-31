@@ -260,6 +260,7 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Die Akademie unterschreibt und speichert nichts selbst: Formvorschriften, Sperren, Prüfprotokoll, Archiv und E-Mails liegen allein im Digital Office (Schnittstelle `/api/integrations/sign/v1`, Office-PR #94)
 - Aus, solange `OFFICE_SIGN_URL` (nur https) und `OFFICE_SIGN_KEY` nicht gesetzt sind; Schlüssel nur in der Server-Umgebung, nie in Datenbank, Protokoll oder Browser
 - Bei mehr als einer aktiven Gesellschaft ist das Senden gesperrt (`office_several_companies`), weil der Schlüssel nur zu einer gehört; Gesendetes bleibt sichtbar. Offen: Schlüssel je Gesellschaft
+- Vor jedem Versand prüft der Server die Zuordnung: `OFFICE_SIGN_COMPANY_ID` (Academy) ↔ `OFFICE_SIGN_TENANT_ID` = `tenantId` aus `GET /health` des Office (unveränderlich, erst ab Office-PR #125). Fehlt etwas oder passt es nicht, geht nichts hinaus; der Name entscheidet nie
 - Protokoll (audit_log) ohne Namen/E-Mail der Unterzeichner; keine Migration
 - Tests: test/office-sign.test.js (gegen nachgebaute Office-Schnittstelle, fiktive Daten)
 - Offen: braucht Office-PR #94 im Betrieb und einen dort erzeugten Schlüssel (System „academy“)
@@ -282,6 +283,11 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 | 4 HACCP | fertig | Kontrollen, Reinigung, Schädlinge, Schichtübergabe; Grenzwerte bleiben leer bis zur fachlichen Freigabe |
 | 5 KI-Fotokontrolle | fertig, KI aus | `test/ai-gateway.test.js`, `e2e/zentrale.mjs`; Freigabe nur durch einen Menschen |
 | 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Update einer gefüllten Datenbank `test/migration.test.js`; Handy und Tablet `e2e/tablet.mjs` |
+
+**Korrekturen aus der ChatGPT-Prüfung Runde 2 (31.12.2026):** Dateien werden nur im Ordner mit gültiger Kennung gelöscht (Prüfung vor jeder Datei).
+Wechselt die POS-Filiale oder die POS-Adresse, werden wartende Zählvorschläge gestoppt (`store_changed`; war einer schon unterwegs: `store_changed_unknown`,
+bleibt sichtbar), die Leitung wird informiert und zählt neu; die Zuordnung wird zusätzlich vor jedem Versand geprüft. Die Bestandsversion ist je Kassenartikel Pflicht
+(`stock_version_missing`, auch im Entwurf). Keine Migration.
 
 **Fachlich offen (blockiert den echten Betrieb, nicht die Programmierung):** HACCP-Grenzwerte, Verbrauchsfristen, rechtliche
 Arbeitssperren, Datenschutz-Prüfung mit Hinweis an die Mitarbeiter, echte Medien und Herstellerunterlagen.

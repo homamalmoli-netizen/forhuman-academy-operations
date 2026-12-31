@@ -5,6 +5,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { tx, audit } from './db.js';
 import { issueInvite } from './accounts.js';
+import { detachCounts } from './pos-data.js';
 
 const ROLES = ['manager', 'shift_lead', 'trainer', 'employee'];
 const ROLE_DE = { manager: 'Filialleitung', shift_lead: 'Schichtführer', trainer: 'Trainer', employee: 'Mitarbeiter' };
@@ -110,11 +111,15 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     const rm = b.role_map !== undefined ? b.role_map : roleMap(old);
     if (typeof rm !== 'object' || rm === null || Array.isArray(rm) || Object.keys(rm).length > 40 || Object.entries(rm).some(([k, v]) => k.length > 60 || !ROLES.includes(v))) throw bad('role_map', 'Rollen-Zuordnung ungültig');
     const enabled = (b.enabled ?? !!old?.enabled) && !!keyEnc ? 1 : 0;
-    db.prepare(`INSERT INTO pos_connections (company_id, base_url, key_enc, enabled, role_map, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)
-      ON CONFLICT(company_id) DO UPDATE SET base_url = excluded.base_url, key_enc = excluded.key_enc, enabled = excluded.enabled, role_map = excluded.role_map, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
-      .run(c.id, base, keyEnc, enabled, JSON.stringify(rm), u.id, now());
-    if (b.auto_sync !== undefined) db.prepare('UPDATE pos_connections SET auto_sync = ? WHERE company_id = ?').run(b.auto_sync ? 1 : 0, c.id);
-    audit(db, { actor: u.id, action: 'pos_connection', entity: 'company', id: c.id, payload: { enabled: !!enabled, auto_sync: b.auto_sync, key_changed: b.key !== undefined && b.key !== '', url_changed: !old || base !== old.base_url } });
+    tx(db, () => {
+      // Andere POS-Adresse: Filialnummern der bisherigen Kasse gelten dort nicht
+      if (old?.base_url && base !== old.base_url) for (const x of db.prepare('SELECT id FROM branches WHERE company_id = ?').all(c.id)) detachCounts(db, x.id, u.id);
+      db.prepare(`INSERT INTO pos_connections (company_id, base_url, key_enc, enabled, role_map, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)
+        ON CONFLICT(company_id) DO UPDATE SET base_url = excluded.base_url, key_enc = excluded.key_enc, enabled = excluded.enabled, role_map = excluded.role_map, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
+        .run(c.id, base, keyEnc, enabled, JSON.stringify(rm), u.id, now());
+      if (b.auto_sync !== undefined) db.prepare('UPDATE pos_connections SET auto_sync = ? WHERE company_id = ?').run(b.auto_sync ? 1 : 0, c.id);
+      audit(db, { actor: u.id, action: 'pos_connection', entity: 'company', id: c.id, payload: { enabled: !!enabled, auto_sync: b.auto_sync, key_changed: b.key !== undefined && b.key !== '', url_changed: !old || base !== old.base_url } });
+    });
     return view(c);
   });
 
@@ -136,8 +141,12 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
       if (!i.stores.some((s) => s.id === v)) throw bad('pos_store_id', 'Diese POS-Filiale gehört nicht zum Schlüssel der Gesellschaft');
       if (db.prepare('SELECT 1 FROM branches WHERE company_id = ? AND pos_store_id = ? AND id <> ?').get(br.company_id, v, br.id)) throw new HttpError(409, 'duplicate', 'POS-Filiale ist schon einer anderen Filiale zugeordnet');
     }
-    db.prepare('UPDATE branches SET pos_store_id = ? WHERE id = ?').run(v, br.id);
-    audit(db, { actor: u.id, branch: br.id, action: 'pos_store', entity: 'branch', id: br.id, payload: { from: br.pos_store_id, to: v } });
+    tx(db, () => {
+      const from = db.prepare('SELECT pos_store_id FROM branches WHERE id = ?').get(br.id).pos_store_id; // Stand jetzt, nicht vor dem Abruf beim POS
+      db.prepare('UPDATE branches SET pos_store_id = ? WHERE id = ?').run(v, br.id);
+      if (from !== v) detachCounts(db, br.id, u.id);
+      audit(db, { actor: u.id, branch: br.id, action: 'pos_store', entity: 'branch', id: br.id, payload: { from, to: v } });
+    });
     return { ok: true };
   });
 
