@@ -142,8 +142,9 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     if (!u.is_admin && db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_deactivated_at IS NOT NULL').get(id)) throw new HttpError(403, 'pos_locked', 'Dieses Konto wurde durch den POS-Abgleich gesperrt. Freigabe nur durch die Zentrale.');
     tx(db, () => {
       // Eine POS-Sperre endet nur durch Freigabe der Zentrale oder Rückkehr im POS, nie durch erneutes Sperren.
-      // Eine Sperre von Hand wird daneben gemerkt und überlebt die Rückkehr im POS.
-      db.prepare('UPDATE users SET active = ?, manual_locked_at = CASE WHEN ? = 1 THEN NULL WHEN active = 1 THEN ? ELSE manual_locked_at END, pos_lock_exempt = (? = 1 AND (pos_deactivated_at IS NOT NULL OR (active = 1 AND pos_lock_exempt = 1))), pos_deactivated_at = CASE WHEN ? = 0 THEN pos_deactivated_at END WHERE id = ?').run(active, active, new Date().toISOString(), active, active, id);
+      // Eine Sperre von Hand wird daneben gemerkt (auch auf ein schon vom POS gesperrtes Konto) und überlebt die Rückkehr im POS.
+      const at = new Date().toISOString();
+      db.prepare('UPDATE users SET active = ?, manual_locked_at = CASE WHEN ? = 1 THEN NULL WHEN active = 1 THEN ? ELSE COALESCE(manual_locked_at, ?) END, pos_lock_exempt = (? = 1 AND (pos_deactivated_at IS NOT NULL OR (active = 1 AND pos_lock_exempt = 1))), pos_deactivated_at = CASE WHEN ? = 0 THEN pos_deactivated_at END WHERE id = ?').run(active, active, at, at, active, active, id);
       if (!active) {
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
         db.prepare('UPDATE invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(new Date().toISOString(), id);
