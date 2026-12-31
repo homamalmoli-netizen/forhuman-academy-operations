@@ -1294,7 +1294,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });
   registerOfficeSign({ route, db, needUser, HttpError, bad, forbidden, officeSign });
   registerReports({ route, db, needUser, needBranch, bad, notFound, forbidden, can, branchIdsFor, SEC_HEADERS });
-  registerHandover({ route, db, needBranch, lang, HttpError, bad, notFound, notify: ctlNotify });
+  registerHandover({ route, db, needBranch, needAdmin, can, lang, HttpError, bad, notFound, notify: ctlNotify });
   registerIncidents({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, notify: ctlNotify, mediaInBranch, j });
   registerDrivers({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, mediaInBranch, can });
   route('PATCH', '/api/courses/:id', (ctx) => {

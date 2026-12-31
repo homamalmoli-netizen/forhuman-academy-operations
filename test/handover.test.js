@@ -105,7 +105,7 @@ test('Fremdtest je Route: andere Filiale, andere Gesellschaft, falsche Rolle, oh
       [await srv.client().as('employee_halle'), 403, 'Mitarbeiter'], [await srv.client().as('trainer'), 403, 'Trainer'], [srv.client(), 401, 'ohne Anmeldung'],
     ];
     const routes = [['GET', url(HALLE, 'open')], ['GET', `/api/handover/history?branch=${HALLE}`], ['GET', `/api/handover/${id}`],
-      ['POST', '/api/handover', { branch: HALLE, date, shift: 'run', state: '', version: 0, note: 'fremd' }], ['POST', `/api/handover/${id}/accept`, { note: 'fremd' }]];
+      ['POST', '/api/handover', { branch: HALLE, date, shift: 'run', state: '', version: 0, note: 'fremd' }], ['POST', `/api/handover/${id}/accept`, { note: 'fremd' }], ['POST', `/api/handover/${id}/redact`, { field: 'note' }], ['PUT', '/api/handover/settings', { branch: HALLE, retention_days: 90 }]];
     for (const [c, status, name] of who) for (const [m, path, body] of routes) assert.equal((await c.req(m, path, body)).status, status, `${name}: ${m} ${path}`);
     // Fremde Filialnummer im Körper hilft nicht: die Filiale kommt aus der Übergabe
     assert.equal((await who[0][0].post(`/api/handover/${id}/accept`, { branch: LEUNA })).status, 403);
@@ -147,7 +147,7 @@ test('Offener Stand nutzt nur hinterlegte Fristen: Kontrollen, Temperatur, Sperr
     const run = (slot, time, set = {}) => db.prepare('INSERT INTO control_runs (list_id, branch_id, due_date, slot, due_time, due_at, status, temp_alarm, temperature, assigned_to) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .run(list.id, HALLE, today, slot, time, berlinToUtc(today, time).toISOString(), set.status || 'open', set.alarm ? 1 : 0, set.temp ?? null, emp);
     run(91, '11:00'); run(92, '22:00'); run(93, '10:00', { status: 'done', alarm: 1, temp: 9 }); run(94, '10:00', { status: 'done' });
-    db.prepare("INSERT INTO holds (branch_id, item_name, qty, unit, reason, source, created_by) VALUES (?, 'Filet (fiktiv)', 2, 'kg', 'Test', 'manual', ?)").run(HALLE, emp);
+    db.prepare("INSERT INTO holds (branch_id, item_name, qty, unit, reason, source, created_by, created_at) VALUES (?, 'Filet (fiktiv)', 2, 'kg', 'Test', 'manual', ?, ?)").run(HALLE, emp, berlinToUtc(today, '11:00').toISOString());
     const item = db.prepare('SELECT id, name FROM items ORDER BY id LIMIT 1').get();
     const cnt = Number(db.prepare("INSERT INTO inventory_counts (branch_id, week, started_by, status, submitted_by, submitted_at) VALUES (?, '2000-W01', ?, 'submitted', ?, ?)").run(HALLE, emp, emp, noon.toISOString()).lastInsertRowid);
     db.prepare('INSERT INTO inventory_lines (count_id, item_id, counted, expected, counted_by) VALUES (?,?,3,5,?)').run(cnt, item.id, emp);
@@ -168,10 +168,10 @@ test('Offener Stand nutzt nur hinterlegte Fristen: Kontrollen, Temperatur, Sperr
     // Erledigt gemeldete Störung lässt die Aufgabe nicht verschwinden
     const occ = db.prepare("SELECT id FROM task_occurrences WHERE branch_id = ? AND work_date = ? AND shift = 'open' ORDER BY id LIMIT 1").get(HALLE, today).id;
     const n = () => openItems(db, HALLE, today, 'open', noon);
-    const before = n().tasks.length;
+    const before = n().tasks.length, probs = n().problems.length;
     db.prepare("UPDATE task_occurrences SET status = 'problem' WHERE id = ?").run(occ);
-    db.prepare("INSERT INTO problems (branch_id, occurrence_id, description, reported_by) VALUES (?,?,'fiktiv',?)").run(HALLE, occ, emp);
-    assert.deepEqual([n().tasks.length, n().problems.filter((x) => x.title).length], [before - 1, 1]);
+    db.prepare("INSERT INTO problems (branch_id, occurrence_id, description, reported_by, reported_at) VALUES (?,?,'fiktiv',?,?)").run(HALLE, occ, emp, berlinToUtc(today, '11:00').toISOString());
+    assert.deepEqual([n().tasks.length, n().problems.length], [before - 1, probs + 1]);
     db.prepare("UPDATE problems SET status = 'resolved' WHERE occurrence_id = ?").run(occ);
     assert.equal(n().tasks.filter((t) => t.kind === 'problem').length, 1);
 

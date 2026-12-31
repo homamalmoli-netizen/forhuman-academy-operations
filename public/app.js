@@ -279,16 +279,17 @@ const HO_BADGE = { pending: ['warn', 'ho_waiting'], accepted: ['ok', 'ho_accepte
 function handoverSections(sections) {
   const label = (sec, i) => sec === 'tasks' ? { open: '', problem: tr('btn_problem'), rework: tr('rework') }[i.kind]
     : sec === 'problems' ? tr('pc_' + (i.category || 'other')) : ['open', 'overdue', 'rework'].includes(i.kind) ? tr('ctl_' + i.kind) : tr('ho_k_' + i.kind);
-  const qty = (i) => i.value == null ? '' : i.kind === 'difference' ? `${tr('ho_counted')} ${i.value} · ${tr('ho_expected')} ${i.expected} ${i.unit}` : `${i.value} ${i.unit || ''}${i.min != null ? ` · ${tr('ho_min')} ${i.min}` : ''}`;
+  const qty = (i) => i.value == null ? '' : i.kind === 'older' ? `${i.value}× · ${hoDay(i.date)}` : i.kind === 'difference' ? `${tr('ho_counted')} ${i.value} · ${tr('ho_expected')} ${i.expected} ${i.unit}` : `${i.value} ${i.unit || ''}${i.min != null ? ` · ${tr('ho_min')} ${i.min}` : ''}`;
   const row = (sec, i) => {
     const main = sec === 'problems' ? i.text ?? tr('ho_private') : i.title || i.text || (i.shift ? tr(i.shift + '_shift') : '');
-    const small = [sec === 'tasks' ? `${tr('shift_' + i.shift)} · ${hoDay(i.date)}` : '', sec === 'problems' && i.title ? i.title : '', qty(i), i.time || '', i.due_at ? fmtTime(i.due_at) : '', i.person || ''].filter(Boolean).join(' · ');
+    const small = [sec === 'tasks' ? `${tr('shift_' + i.shift)} · ${hoDay(i.date)}` : '', sec === 'problems' && i.title ? i.title : '', qty(i), i.time || '', i.due_at ? fmtTime(i.due_at) : '', i.person || '', i.resolved ? tr('ho_resolved') : ''].filter(Boolean).join(' · ');
     const lab = label(sec, i);
     return `<li>${i.critical ? `<span class="badge change">${esc(tr('critical'))}</span> ` : ''}${lab ? `<span class="badge ${i.critical || i.overdue || ['overdue', 'daily_missed', 'weekly_overdue'].includes(i.kind) ? 'change' : 'warn'}">${esc(lab)}</span> ` : ''}<b dir="auto">${esc(main)}</b>${small ? `<br><small>${esc(small)}</small>` : ''}</li>`;
   };
   return [['problems', 'warn'], ['controls', 'thermo'], ['tasks', 'clip'], ['inventory', 'box']].map(([k, ic]) => `<section class="card ho-sec" data-sec="${k}"><h3>${icon(ic)} ${esc(tr('ho_' + k))} <span class="badge ${sections[k].length ? 'warn' : 'ok'}">${sections[k].length}</span></h3>
     ${sections[k].length ? `<ul class="plain">${sections[k].map((i) => row(k, i)).join('')}</ul>` : `<p class="note">${icon('check')} ${esc(tr('ho_nothing'))}</p>`}</section>`).join('');
 }
+const hoNote = (h, f) => h[f + '_redacted'] ? `<p class="note">${icon('lock')} ${esc(tr('ho_redacted'))}</p>` : !h[f] ? '' : `<p class="ho-note" dir="auto">${esc(h[f])}</p>${S.me.is_admin ? `<button class="small" data-action="ho-redact" data-id="${h.id}" data-field="${f}">${esc(tr('ho_redact'))}</button>` : ''}`;
 const handoverRow = (h) => `<a class="ctl-row" href="#/handover/${h.id}"><b>${esc(tr('shift_' + h.shift))}</b><span>${hoDay(h.date)}${h.version > 1 ? ` · ${esc(tr('ho_version'))} ${h.version}` : ''}</span>
   <span class="badge ${HO_BADGE[h.status][0]}">${esc(tr(HO_BADGE[h.status][1]))}</span><small>${esc(h.handed_by)}${h.accepted_by ? ` → ${esc(h.accepted_by)}` : ''} · ${h.open_count} ${esc(tr('ho_points'))}</small></a>`;
 const handoverHistory = (r) => `${r.items.map(handoverRow).join('')}${r.more ? `<button class="secondary block" data-action="ho-more" data-before="${r.items.at(-1).id}">${esc(tr('ho_more'))}</button>` : ''}`;
@@ -311,9 +312,10 @@ async function viewHandover() {
     <div class="segs">${['open', 'run', 'close'].map((s) => `<button class="seg ${s === d.shift ? 'on' : ''}" data-action="set-shift" data-shift="${s}">${icon(s === 'open' ? 'sun' : s === 'run' ? 'run' : 'moon')}<span>${esc(tr('shift_' + s))}</span></button>`).join('')}</div>
     ${done ? `<section class="card">${handoverRow(cur)}</section>` : `<p class="note">${esc(tr(cur ? 'ho_again_hint' : 'ho_intro'))}</p>${handoverSections(d.sections)}
     <form class="card form" data-submit="handover-give" data-date="${d.date}" data-shift="${d.shift}" data-state="${d.state}" data-version="${cur?.version || 0}" data-key="${noteKey}">
-      <label>${esc(tr('ho_note'))}<textarea name="note" rows="3" maxlength="1000" dir="auto" ${d.count ? 'required minlength="2"' : ''}>${esc(S.hoNote?.key === noteKey ? S.hoNote.text : '')}</textarea></label>
+      <label>${esc(tr('ho_note'))}<textarea name="note" rows="3" maxlength="1000" dir="auto" ${d.count ? 'required minlength="2"' : ''}>${esc(S.hoNote?.key === noteKey ? S.hoNote.text : '')}</textarea></label><p class="note">${icon('lock')} ${esc(tr('ho_privacy'))}</p>
       <button class="${cur ? 'secondary' : 'primary big'} block">${icon('check')} ${esc(tr(cur ? 'ho_again' : 'ho_give'))}</button></form>`}
-    ${hist.items.length ? `<section class="card"><h2>${icon('history')} ${esc(tr('ho_history'))}</h2>${handoverHistory(hist)}</section>` : ''}`);
+    ${hist.items.length ? `<section class="card"><h2>${icon('history')} ${esc(tr('ho_history'))}</h2>${handoverHistory(hist)}</section>` : ''}
+    ${S.me.is_admin ? `<form class="card form" data-submit="handover-keep"><label>${esc(tr('ho_keep'))}<input name="retention_days" type="number" min="30" max="3650" value="${d.retention_days ?? ''}"></label><button class="secondary">${esc(tr('save'))}</button></form>` : ''}`);
 }
 async function viewHandoverDetail(id) {
   const __seq = renderSeq;
@@ -321,10 +323,10 @@ async function viewHandoverDetail(id) {
   try { h = await get(`/api/handover/${encodeURIComponent(id)}?lang=${S.lang}`); } catch (e) { return render(__seq, errorBox(e)); }
   render(__seq, `<a class="back-link" href="#/handover">${icon('back')} ${esc(tr('ho_title'))}</a><h1 class="page-title">${esc(tr('shift_' + h.shift))} · ${hoDay(h.date)}</h1>
     <section class="card"><span class="badge ${HO_BADGE[h.status][0]}">${esc(tr(HO_BADGE[h.status][1]))}</span>${h.version > 1 ? ` <small>${esc(tr('ho_version'))} ${h.version}</small>` : ''}
-      <p>${esc(tr('ho_by'))} <b>${esc(h.handed_by)}</b><br><small>${fmtTime(h.handed_at)}</small></p>${h.note ? `<p class="ho-note" dir="auto">${esc(h.note)}</p>` : ''}
-      ${h.accepted_by ? `<p>${icon('check')} ${esc(tr('ho_accepted'))}: <b>${esc(h.accepted_by)}</b><br><small>${fmtTime(h.accepted_at)}</small></p>${h.accept_note ? `<p class="ho-note" dir="auto">${esc(h.accept_note)}</p>` : ''}` : ''}</section>
+      <p>${esc(tr('ho_by'))} <b>${esc(h.handed_by)}</b><br><small>${fmtTime(h.handed_at)}</small></p>${hoNote(h, 'note')}
+      ${h.accepted_by ? `<p>${icon('check')} ${esc(tr('ho_accepted'))}: <b>${esc(h.accepted_by)}</b><br><small>${fmtTime(h.accepted_at)}</small></p>${hoNote(h, 'accept_note')}` : ''}</section>
     ${handoverSections(h.sections)}
-    ${h.can_accept ? `<form class="card form" data-submit="handover-accept" data-id="${h.id}"><label>${esc(tr('note'))}<textarea name="note" rows="2" maxlength="1000" dir="auto"></textarea></label>
+    ${h.can_accept ? `<form class="card form" data-submit="handover-accept" data-id="${h.id}"><label>${esc(tr('note'))}<textarea name="note" rows="2" maxlength="1000" dir="auto"></textarea></label><p class="note">${icon('lock')} ${esc(tr('ho_privacy'))}</p>
       <button class="primary big block">${icon('check')} ${esc(tr('ho_accept'))}</button></form>` : h.status === 'pending' && h.own ? `<p class="banner">${esc(tr('ho_self'))}</p>` : ''}`);
 }
 
@@ -2678,6 +2680,7 @@ document.addEventListener('click', async (ev) => {
     if (A === 'logout') { await post('/api/logout'); S.me = null; S.pos = null; S.controlCode = null; S.regPos = null; /* Einladungscodes und POS-Vorschau nicht im Speicher lassen */ location.hash = ''; return route(); }
     if (A === 'set-shift') { S.shift = el.dataset.shift; localStorage.setItem('fh_shift', S.shift); S.photo = null; return route(); }
     if (A === 'ho-date') { S.hoDate = el.dataset.date; return route(); }
+    if (A === 'ho-redact') { if (!confirm(tr('ho_redact_q'))) return; await post(`/api/handover/${el.dataset.id}/redact`, { field: el.dataset.field }); S.flash = { type: 'ok', text: tr('ho_redacted') }; return route(); }
     if (A === 'ho-more') { el.disabled = true; return moreHandovers(el); }
     if (A === 'speak') return speak(el.dataset.text);
     if (A === 'back') return history.back();
@@ -3050,6 +3053,7 @@ document.addEventListener('submit', async (ev) => {
         const r = await post('/api/handover', { branch: S.branch, date: form.dataset.date, shift: form.dataset.shift, version: Number(form.dataset.version), state: form.dataset.state, note: fd.note });
         S.hoNote = null; S.flash = { type: 'ok', text: tr('ho_given') }; location.hash = `#/handover/${r.id}`; break;
       }
+      case 'handover-keep': await api('PUT', '/api/handover/settings', { branch: S.branch, retention_days: fd.retention_days }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'handover-accept': await post(`/api/handover/${form.dataset.id}/accept`, { note: fd.note }); S.flash = { type: 'ok', text: tr('ho_accept_ok') }; break;
       case 'approve-shift': await post('/api/shifts/approve', { branch: S.branch, shift: form.dataset.shift, date: form.dataset.date, note: fd.note }); S.flash = { type: 'ok', text: 'Schicht freigegeben' }; break;
       case 'tpl-edit': {
