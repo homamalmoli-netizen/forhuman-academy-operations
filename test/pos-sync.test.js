@@ -561,3 +561,52 @@ test('POS-Anbindung aktiv: Mitarbeiter nur im POS anlegen; Betreiber- und Notfal
     assert.equal((await mgr.post('/api/staff', staffBody('neu.f'))).status, 200, 'Anbindung aus: wie bisher');
   } finally { await t.close(); }
 });
+
+test('POS-Sperre: Leitung kann sie nicht über „deaktivieren, dann aktivieren“ umgehen', async () => {
+  const t = await setup();
+  try {
+    const { admin, pos, srv } = t;
+    const mgr = await srv.client().as('manager_halle');
+    pos.state.staff = [person('ref-oooo-0001', 'Ada', 'Beispiel', 'kitchen', [11]), person('ref-oooo-0002', 'Bea', 'Beispiel', 'kitchen', [11])];
+    await sync(admin, { create: 'all' });
+    pos.state.staff.shift(); await sync(admin);
+    const ada = uid(srv.db, 'ada.beispiel'), row = () => srv.db.prepare('SELECT active, pos_deactivated_at FROM users WHERE id = ?').get(ada), before = row();
+    assert.ok(before.pos_deactivated_at);
+    for (const active of [false, true]) {
+      const r = await mgr.post(`/api/staff/${ada}/active`, { active });
+      assert.deepEqual([r.status, r.data.error], [403, 'pos_locked']);
+      assert.deepEqual(row(), before);
+    }
+    assert.equal((await admin.post(`/api/staff/${ada}/active`, { active: false })).status, 200);
+    assert.deepEqual(row(), before, 'auch beim Betreiber bleibt die POS-Sperre bei active:false erhalten');
+    assert.equal((await admin.post(`/api/staff/${ada}/active`, { active: true })).status, 200);
+    assert.deepEqual(Object.values(row()), [1, null]);
+  } finally { await t.close(); }
+});
+
+test('Gelöstes, gesperrtes Konto: neue Gesellschaft meldet Konflikt statt ein Doppelkonto anzulegen', async () => {
+  const t = await setup();
+  try {
+    const { admin, pos, srv } = t;
+    const ada = person('ref-pppp-0001', 'Ada', 'Beispiel', 'kitchen', [22]);
+    pos.state.staff = [ada, person('ref-pppp-0002', 'Bea', 'Beispiel', 'kitchen', [11])];
+    await sync(admin, { create: 'all' });
+    pos.state.staff = pos.state.staff.slice(1); await sync(admin); // Ada vom POS gesperrt
+    const id = uid(srv.db, 'ada.beispiel');
+    const cid = (await admin.post('/api/companies', { name: 'Franchise Test GmbH (fiktiv)', kind: 'franchise' })).data.id;
+    srv.db.prepare("DELETE FROM memberships WHERE branch_id = ? AND user_id = (SELECT id FROM users WHERE username = 'demo.trainer')").run(LEUNA);
+    assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 200);
+    await admin.req('PUT', `/api/pos/connections/${cid}`, { base_url: pos.url, key: KEY, enabled: true });
+    await admin.req('PUT', `/api/branches/${LEUNA}/pos-store`, { pos_store_id: 22 });
+    pos.state.staff = [ada, person('ref-pppp-0003', 'Cem', 'Beispiel', 'kitchen', [22])];
+    const pre = (await admin.get(`/api/pos/connections/${cid}/staff`)).data;
+    assert.deepEqual(pre.locked_matches, [{ user_id: id, name: 'Ada Beispiel' }]);
+    assert.deepEqual(pre.fresh.map((f) => f.name), ['Cem Beispiel']);
+    const r = await sync(admin, { create: 'all' }, cid);
+    assert.deepEqual([r.data.created, r.data.locked_matches], [1, [id]]);
+    assert.equal(srv.db.prepare("SELECT COUNT(*) AS n FROM users WHERE display_name = 'Ada Beispiel'").get().n, 1);
+    // Zentrale gibt frei → dann zuordenbar
+    await admin.post(`/api/staff/${id}/active`, { active: true });
+    assert.equal((await sync(admin, { links: [{ staff_ref: 'ref-pppp-0001', user_id: id }] }, cid)).data.linked, 1);
+  } finally { await t.close(); }
+});

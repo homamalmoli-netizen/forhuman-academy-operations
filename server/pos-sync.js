@@ -162,7 +162,7 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     }
     const byRef = new Map(active.map((a) => [a.staff_ref, a]));
     const linked = db.prepare('SELECT id, pos_staff_ref, active, is_admin, display_name, pos_deactivated_at FROM users WHERE pos_company_id = ?').all(cid);
-    const plan = { update: [], fresh: [], lock: [], locks: [], protected: [], conflicts: [], linked_active: 0, no_branch: 0, pos_roles: [...new Set(active.map((a) => a.pos_role).filter(Boolean))].sort(), role_map: map };
+    const plan = { update: [], fresh: [], lock: [], locks: [], protected: [], conflicts: [], locked_matches: [], linked_active: 0, no_branch: 0, pos_roles: [...new Set(active.map((a) => a.pos_role).filter(Boolean))].sort(), role_map: map };
     const linkedRefs = new Set();
     for (const u of linked) {
       linkedRefs.add(u.pos_staff_ref);
@@ -177,9 +177,14 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
         plan.update.push({ ...a, user_id: u.id, reactivate: posLocked, manual_locked: manualLocked, changes: roleDiff(cid, u.id, a), old_name: u.display_name });
       } else if (u.active) { plan.lock.push(u.id); plan.locks.push({ user_id: u.id, name: u.display_name }); } // fehlt im POS, dort deaktiviert oder ohne zugeordnete Filiale
     }
+    const lockedUnlinked = db.prepare(`SELECT DISTINCT u.id, u.display_name FROM users u JOIN memberships m ON m.user_id = u.id JOIN branches b ON b.id = m.branch_id
+      WHERE b.company_id = ? AND u.active = 0 AND u.pos_staff_ref IS NULL ORDER BY u.id`).all(cid);
     for (const a of active) {
       if (linkedRefs.has(a.staff_ref)) continue;
-      if (a.branches.length) plan.fresh.push(a); else plan.no_branch++;
+      if (!a.branches.length) { plan.no_branch++; continue; }
+      // Gesperrtes Konto gleichen Namens ohne Verknüpfung (z. B. nach Gesellschaftswechsel): melden statt doppelt anlegen
+      const old = name(a) && lockedUnlinked.find((u) => u.display_name.trim().toLowerCase() === name(a).toLowerCase());
+      if (old) plan.locked_matches.push({ user_id: old.id, name: old.display_name }); else plan.fresh.push(a);
     }
     return plan;
   }
@@ -188,7 +193,7 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
   route('GET', '/api/pos/connections/:company/staff', async (ctx) => {
     needAdmin(ctx); const c = company(ctx.params.company);
     const p = await staffPlan(c.id);
-    return { update: p.update.length, lock: p.lock.length, locks: p.locks, no_branch: p.no_branch, linked_active: p.linked_active, protected: p.protected.length, conflicts: p.conflicts,
+    return { update: p.update.length, lock: p.lock.length, locks: p.locks, no_branch: p.no_branch, linked_active: p.linked_active, protected: p.protected.length, conflicts: p.conflicts, locked_matches: p.locked_matches,
       reactivate: p.update.filter((a) => a.reactivate).length, pos_roles: p.pos_roles, role_map: p.role_map,
       // Jeden Wechsel je Person und Filiale sichtbar machen (Filial- und Rollenverlust, Hochstufung zur Leitung), bevor abgeglichen wird
       role_changes: p.update.flatMap((a) => a.changes.map((d) => ({ user_id: a.user_id, name: name(a) || a.old_name, ...d }))),
@@ -256,9 +261,9 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
         out.locked++;
       }
       db.prepare('UPDATE pos_connections SET last_sync_at = ? WHERE company_id = ?').run(now(), c.id);
-      audit(db, { actor: actor.id, action: 'pos_staff_sync', entity: 'company', id: c.id, payload: { created: out.created, linked: out.linked, updated: out.updated, locked: out.locked, reactivated: out.reactivated, no_branch: p.no_branch, locked_ids: p.lock, conflict_ids: p.conflicts, protected: p.protected.length } });
+      audit(db, { actor: actor.id, action: 'pos_staff_sync', entity: 'company', id: c.id, payload: { created: out.created, linked: out.linked, updated: out.updated, locked: out.locked, reactivated: out.reactivated, no_branch: p.no_branch, locked_ids: p.lock, conflict_ids: p.conflicts, locked_match_ids: p.locked_matches.map((m) => m.user_id), protected: p.protected.length } });
     });
-    return { ...out, no_branch: p.no_branch, conflicts: p.conflicts, protected: p.protected.length };
+    return { ...out, no_branch: p.no_branch, conflicts: p.conflicts, locked_matches: p.locked_matches.map((m) => m.user_id), protected: p.protected.length };
   });
 
   // Falsche Verknüpfung lösen (Konto bleibt bestehen, Rollen unverändert; eine POS-Sperre hebt weiter nur die Zentrale auf)
