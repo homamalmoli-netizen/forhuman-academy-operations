@@ -152,7 +152,7 @@ ensure_host_key() {
   host_key_ok "$KNOWN_HOSTS" && return 0
   local tmp; tmp=$(mktemp "$KEY_DIR/.hosts.XXXXXX"); TMP_FILES+=("$tmp")
   ssh-keyscan -T 15 -p "$GITHUB_PORT" -t ed25519 "$GITHUB_HOST" 2>/dev/null > "$tmp" || true
-  [ -s "$tmp" ] || fail "$GITHUB_HOST ist nicht erreichbar (Internet oder Firewall, ausgehend Port $GITHUB_PORT). $APP_NOTE"
+  [ -s "$tmp" ] || fail "$GITHUB_HOST ist nicht erreichbar (Internet oder Firewall, ausgehend Port $GITHUB_PORT) oder sperrt kurz nach vielen Versuchen. In ein paar Minuten noch einmal starten. $APP_NOTE"
   host_key_ok "$tmp" || fail "Der Host-Schlüssel von $GITHUB_HOST passt NICHT zum hinterlegten Fingerabdruck. Nicht weitermachen und Hilfe holen. $APP_NOTE"
   mv -f -- "$tmp" "$KNOWN_HOSTS"
 }
@@ -190,8 +190,9 @@ ensure_access() {
       show_key
       fail "Noch kein Zugang zu GitHub. $APP_NOTE"
     fi
-    tail -n 3 "$err" | sed 's/^/  /' >&2
-    fail "GitHub antwortet nicht wie erwartet. $APP_NOTE"
+    # ohne gits allgemeine Schlusszeilen, sonst fehlt der eigentliche Grund
+    { grep -vE '^(fatal: Could not read from remote|Please make sure you have|and the repository exists|$)' "$err" || true; } | tail -n 3 | sed 's/^/  /' >&2
+    fail "GitHub antwortet nicht wie erwartet (Verbindung gestört oder nach vielen Versuchen kurz gesperrt?). In ein paar Minuten noch einmal starten. $APP_NOTE"
   fi
   # Darf der Schlüssel schreiben? Dann meldet der Schreibdienst seinen Stand (Länge + Commit). Es wird nichts gesendet.
   # Weiter geht es nur, wenn GitHub das Schreiben ausdrücklich ablehnt. Keine oder eine unklare Antwort zählt nicht als „nur lesen“.

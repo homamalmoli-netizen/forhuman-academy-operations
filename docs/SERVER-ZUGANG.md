@@ -223,11 +223,11 @@ sudo systemctl stop forhuman-academy; systemctl is-active forhuman-academy
 **R3. Daten aus der Sicherung zurückholen**
 
 ```
-sudo sh -c 'D=$(dirname "$(ls /var/backups/forhuman/*/stand.txt | tail -n 1)") && cd /opt/forhuman-academy || exit 1; for Q in FETCH_HEAD origin/main HEAD ORIG_HEAD; do C=$(git show "$Q:scripts/restore.js" 2>/dev/null) || continue; case "$C" in *restore-laeuft*) printf "%s\n" "$C" | DATABASE_FILE=/var/lib/forhuman/app.db UPLOAD_DIR=/var/lib/forhuman/uploads node --no-warnings --input-type=module - "$D" --ja; exit;; esac; done; echo "ABBRUCH: Die neue Fassung von restore.js fehlt. Es wurde nichts geändert. App nicht starten, nachfragen."; exit 1'
+sudo sh -c 'D=$(dirname "$(ls /var/backups/forhuman/*/stand.txt | tail -n 1)") && cd /opt/forhuman-academy || exit 1; for Q in FETCH_HEAD origin/main HEAD ORIG_HEAD; do C=$(git show "$Q:scripts/restore.js" 2>/dev/null) || continue; case "$C" in *restore-laeuft*) printf "%s\n" "$C" | DATABASE_FILE=/var/lib/forhuman/app.db UPLOAD_DIR=/var/lib/forhuman/uploads node --no-warnings --input-type=module - "$D" --ja; exit;; esac; done; echo "ABBRUCH: Die neue Fassung von restore.js fehlt. Es wurde nichts geändert. Weiter in der Anleitung bei: Wenn R3 mit ABBRUCH endet."; exit 1'
 ```
 
 **Das musst du sehen:** `Backup geprüft: Integrität ok` und `Wiederhergestellt.` Sonst anhalten, die App **nicht** starten und nachfragen.
-Bei `ABBRUCH` fehlt auf dem Server die sichere Fassung des Rückwegs. An den Daten wurde dann nichts geändert.
+Steht dort `ABBRUCH`: weiter bei „Wenn R3 mit ABBRUCH endet“ (unter R6).
 
 **R4. Alten Code zurückholen**
 
@@ -254,6 +254,18 @@ sudo systemctl start forhuman-academy; sleep 5; systemctl is-active forhuman-aca
 **Das musst du sehen:** `active` und `200`. Danach im Browser anmelden, Mitarbeiter und Aufgaben prüfen und testweise eine Aufgabe abhaken.
 
 Erst wieder aktualisieren, wenn der Fehler gefunden ist.
+
+### Wenn R3 mit ABBRUCH endet
+
+Auf dem Server fehlt die sichere Fassung des Rückwegs. R3 hat nichts geändert. R4 bis R6 **nicht** machen.
+Damit die App nicht ausbleibt, sie so wieder starten, wie sie vor R2 war (nur wenn du R4 noch nicht gemacht hast, sonst nachfragen):
+
+```
+sudo sh -c 'F=/var/lib/forhuman/app.db; if [ -s $F ] && [ ! -e $F.restore-laeuft ]; then systemctl start forhuman-academy; sleep 5; systemctl is-active forhuman-academy; else echo "NICHT gestartet: Daten nicht vollständig. Nachfragen."; exit 1; fi'
+```
+
+**Das musst du sehen:** `active`. Der Fehler, wegen dem du zurück wolltest, ist noch da. Bildschirmfoto machen und nachfragen.
+Bei `NICHT gestartet` die App aus lassen und nachfragen.
 
 ## Fall B – Demo installieren oder umstellen
 
@@ -318,6 +330,7 @@ sudo bash /opt/forhuman-academy/scripts/demo-update.sh --tests
 | „Node.js … ist zu alt“ | Schritt 2, zweiter Kasten. Anhalten und nachfragen. |
 | „Fingerabdruck noch nicht hinterlegt“ | Im Skript fehlt noch GitHubs Prüfwert. Das muss im Projekt ergänzt werden, nicht auf dem Server. |
 | „passt NICHT zum hinterlegten Fingerabdruck“ oder `REMOTE HOST IDENTIFICATION HAS CHANGED` | Nicht weitermachen, nichts bestätigen, nachfragen. |
+| „antwortet nicht wie erwartet“ | Verbindung gestört, oder GitHub sperrt nach vielen Versuchen kurz. Ein paar Minuten warten, dann denselben Kasten noch einmal. Kommt es wieder: nachfragen. |
 | „ist nicht erreichbar“ oder `Connection timed out` | Internet oder Firewall des Servers (ausgehend Port 22). |
 | „Auch der letzte geprüfte Stand … antwortet nicht richtig“ | Die Demo läuft vermutlich nicht. Denselben Kasten noch einmal starten. Kommt es wieder: Bildschirmfoto, nachfragen. |
 | `ssh-keygen: not found` | Schritt 2 wiederholen. |

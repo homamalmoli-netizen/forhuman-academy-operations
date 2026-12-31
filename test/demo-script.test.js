@@ -1,7 +1,7 @@
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync, existsSync, readFileSync, readdirSync, statSync, readlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync, existsSync, readFileSync, readdirSync, statSync, readlinkSync, renameSync } from 'node:fs';
 import { createServer, connect } from 'node:net';
 import { tmpdir, userInfo } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -170,7 +170,7 @@ describe('Anleitung SERVER-ZUGANG.md', { skip: !hasTools && 'bash/git fehlt' }, 
 
       // Update: neuer Code mit neuem restore.js, umgebaute Datenbank, neues Foto
       writeFileSync(join(app, 'code.txt'), 'neu'); neu('restore.js'); git('commit', '-qam', 'neu'); git('push', '-q', 'origin', 'HEAD:main'); git('reset', '-q', '--hard', alt);
-      const back = section('### Zurück zum alten Stand (Fall A)', '## Fall B'); assert.equal(back.length, 6);
+      const back = section('### Zurück zum alten Stand (Fall A)', '### Wenn R3 mit ABBRUCH endet'); assert.equal(back.length, 6);
       const daten = back.findIndex((x) => x.includes('restore.js')), code = back.findIndex((x) => x.includes('reset --hard'));
       const fetchHead = (z) => { const f = join(app, '.git/FETCH_HEAD'); if (z === 'weg') rmSync(f, { force: true }); else writeFileSync(f, z === 'leer' ? '' : `${alt}\t\tbranch 'main' of ${origin}\n`); };
       // Nirgends die neue Fassung von restore.js: klare Meldung, Fehlercode, Daten bleiben, wie sie sind
@@ -182,6 +182,13 @@ describe('Anleitung SERVER-ZUGANG.md', { skip: !hasTools && 'bash/git fehlt' }, 
         assert.match(o, /ABBRUCH[^\n]*nichts geändert/, z); assert.match(o, /^Exit 1$/m, z); assert.doesNotMatch(o, /fatal|Wiederhergestellt/, z);
         assert.deepEqual(inhalt(), vorher, z);
       }
+      // Danach darf die App wieder an – aber nie nach einem halben Austausch (Merker da oder Datenbank weg)
+      const wieder = section('### Wenn R3 mit ABBRUCH endet', '## Fall B'); assert.equal(wieder.length, 1);
+      const dienst = (v) => { if (v) writeFileSync(join(base, 'dienst'), v); return readFileSync(join(base, 'dienst'), 'utf8').trim(); };
+      const db = join(data, 'app.db');
+      dienst('inactive'); writeFileSync(`${db}.restore-laeuft`, 'x'); assert.match(go(wieder[0]), /NICHT gestartet/); assert.equal(dienst(), 'inactive'); rmSync(`${db}.restore-laeuft`);
+      renameSync(db, `${db}-weg`); assert.match(go(wieder[0]), /NICHT gestartet/); assert.equal(dienst(), 'inactive'); assert.equal(existsSync(db), false); renameSync(`${db}-weg`, db);
+      assert.equal(go(wieder[0]), 'active\n'); assert.equal(dienst(), 'active'); assert.deepEqual(inhalt(), vorher);
       const a5 = section('**A5.', '### Später aktualisieren (Fall A)'); assert.match(go(a5[0]), /Neu gestartet/); assert.equal(readFileSync(join(app, 'code.txt'), 'utf8'), 'neu');
       sql('ALTER TABLE users ADD COLUMN neu TEXT'); writeFileSync(join(data, 'uploads', 'a.jpg'), 'neu');
       // Der Server schließt die Datenbank beim Stoppen nicht: letzte Einträge stehen nur in der -wal
@@ -264,6 +271,10 @@ esac
     execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(base, 'host')]);
     hostFp = execFileSync('ssh-keygen', ['-lf', join(base, 'host.pub')], { encoding: 'utf8' }).split(' ')[1];
     writeFileSync(join(base, 'sshd_config'), `ListenAddress 127.0.0.1\nPort ${port}\nHostKey ${join(base, 'host')}\nAuthorizedKeysFile ${join(base, 'authorized_keys')}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nStrictModes no\nUsePAM no\nPidFile none\n`);
+    // OpenSSH ab 9.8 sperrt eine Adresse nach mehreren abgelehnten Anmeldungen kurz ganz (PerSourcePenalties). Hier kommen alle
+    // Läufe von 127.0.0.1, die absichtlich abgelehnten würden also die erlaubten mitsperren. Ältere Versionen kennen die Option nicht.
+    const cfg = join(base, 'sshd_config');
+    if (/^persourcepenalties /m.test(spawnSync(SSHD, ['-T', '-f', cfg], { encoding: 'utf8' }).stdout)) writeFileSync(cfg, 'PerSourcePenalties no\n', { flag: 'a' });
     sshd = spawn(SSHD, ['-D', '-e', '-f', join(base, 'sshd_config')], { stdio: 'ignore' });
     await waitPort(port);
     // Attrappen
@@ -328,6 +339,20 @@ exit 0`);
       assert.equal(r.status, 1, s); assert.match(r.stderr, /ließ sich nicht prüfen/, s); assert.doesNotMatch(r.stdout + r.stderr, /auch schreiben/, s);
       assert.equal(existsSync(demo()), false, s); assert.equal(calls(), '', s);
     }
+  });
+
+  test('GitHub sperrt kurz (zu viele Versuche): Abbruch mit Grund und Rat, kein falscher Hinweis auf den Schlüssel', async () => {
+    // So antwortet OpenSSH ab 9.8 einer gesperrten Adresse: eine Zeile statt der Begrüßung, dann Ende
+    const p = await freePort(), old = port;
+    const block = spawn(process.execPath, ['-e', `require('node:net').createServer((s) => { s.on('error', () => {}); s.end('Not allowed at this time\\r\\n'); }).listen(${p}, '127.0.0.1')`], { stdio: 'ignore' });
+    try {
+      await waitPort(p); port = p;
+      const r = run();
+      assert.equal(r.status, 1); assert.match(r.stderr, /kex_exchange_identification|Connection (closed|reset) by/, 'der Grund steht da');
+      assert.match(r.stderr, /antwortet nicht wie erwartet[^\n]*gesperrt[^\n]*ein paar Minuten[^\n]*unverändert/);
+      assert.doesNotMatch(r.stdout + r.stderr, /Noch kein Zugang|settings\/keys/);
+      assert.equal(existsSync(demo()), false); assert.equal(calls(), '');
+    } finally { port = old; block.kill(); }
   });
 
   test('--check-access: prüft nur, App unberührt', () => {
