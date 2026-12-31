@@ -40,7 +40,9 @@ try {
   const emp = await as('employee_halle'); await emp.goto(srv.base + '/#/daily/early');
   const form = emp.locator('form[data-submit=daily]'); await emp.getByText('Artikel aus der Kasse – bitte').waitFor(); assert.equal(await form.locator('.daily-row').count(), 2);
   // Vergessener Artikel: Meldung in der Sprache der Person, die übrigen Eingaben bleiben stehen
+  await form.evaluate((f) => { const b = document.createElement('button'); b.type = 'button'; b.id = 'gesperrt'; b.disabled = true; f.append(b); }); // steht für einen fachlich gesperrten Knopf
   await form.locator('[name=c501]').fill('4200'); await form.locator('button[value=submit]').click(); await emp.locator('.flash.error', { hasText: 'Noch nicht eingetragen: Frittieröl' }).waitFor(); assert.equal(await form.locator('[name=c501]').inputValue(), '4200');
+  await form.locator('button[value=submit]:enabled').waitFor(); assert.ok(await form.locator('#gesperrt').isDisabled(), 'gesperrter Knopf bleibt gesperrt'); await form.evaluate(() => document.getElementById('gesperrt').remove());
   await form.locator('[name=c502]').fill('0'); assert.ok(await breit(emp) <= 0);
   await emp.screenshot({ path: 'docs/screenshots/99-tagesinventur-kasse-mobile.png', fullPage: true });
   await form.locator('button[value=submit]').click(); await emp.locator('.flash', { hasText: 'An die Kasse gesendet.' }).waitFor();

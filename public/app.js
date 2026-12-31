@@ -3126,7 +3126,7 @@ document.addEventListener('submit', async (ev) => {
     }
     if (location.hash === hashBefore) route(); // sonst rendert der hashchange-Handler
     if (S.flash) window.scrollTo(0, 0); // Meldung oben sichtbar machen
-  } catch (e) { showError(e); } finally { btns.forEach((b) => (b.disabled = false)); }
+  } catch (e) { showError(e); } finally { btns.forEach((b) => { if (b.dataset.busy) { b.disabled = false; delete b.dataset.busy; } }); } // fachlich gesperrte Knöpfe bleiben gesperrt
 });
 
 window.addEventListener('hashchange', () => { if (!location.hash.startsWith('#/shift')) { S.photo = null; S.photos = {}; } if (!location.hash.startsWith('#/timer')) clearInterval(timerTick); route(); });
