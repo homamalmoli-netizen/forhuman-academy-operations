@@ -9,7 +9,7 @@ import { can } from './auth.js';
 import { stationAccess } from './stations.js';
 import { isoWeek, isoWeekday } from './inventory.js';
 import { dailyStatus } from './daily.js';
-import { handOverPhotoRun } from './photo-controls.js';
+import { handOverPhotoRun, pendingPhotoOwner } from './photo-controls.js';
 
 const SHIFTS = ['open', 'run', 'close'];
 
@@ -48,7 +48,8 @@ export function autoAssign(db, branchId, date, shift, notify, { rebalance = fals
   const res = { assigned: 0, unassignable: 0, active: true };
   tx(db, () => {
     // Zuweisungen an Personen, die nicht (mehr) eingeteilt sind, lösen (auch manuelle bei Abwesenheit)
-    const occs = db.prepare(OPEN_OCC).all(branchId, shift, date, date);
+    // Eingereichte Fotokontrollen bleiben unverändert, bis die Leitung entschieden hat (auch am Folgetag und bei Abwesenheit)
+    const occs = db.prepare(OPEN_OCC).all(branchId, shift, date, date).filter((o) => pendingPhotoOwner(db, o.id) === null);
     // Bei Änderung der Besetzung: automatisch vergebene, noch nicht begonnene Aufgaben neu und fair verteilen
     if (rebalance) {
       for (const o of occs) {
@@ -146,6 +147,8 @@ export function registerAssign({ route, db, needUser, needBranch, HttpError, bad
     const target = ctx.body.user_id == null ? null : Number(ctx.body.user_id);
     if (target != null && !eligible(db, target, o)) throw new HttpError(409, 'not_eligible', 'Person hat nicht die nötige Rolle, Schulung oder Stationsfreigabe');
     tx(db, () => {
+      const waiting = pendingPhotoOwner(db, o.id);
+      if (waiting !== null && waiting !== target) throw new HttpError(409, 'photo_pending', 'Fotokontrolle wartet auf Prüfung. Erst Fotos freigeben oder zurückgeben, dann neu zuweisen.');
       db.prepare('UPDATE task_occurrences SET assigned_to = ?, assignment_mode = ? WHERE id = ?').run(target, target ? 'manual' : null, o.id);
       if (target) handOverPhotoRun(db, o.id, target, u.id);
       audit(db, { actor: u.id, branch: branchId, action: 'assign', entity: 'task', id: o.id, payload: { to: target } });

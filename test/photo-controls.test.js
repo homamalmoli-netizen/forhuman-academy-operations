@@ -109,11 +109,13 @@ describe('Detailed photo controls: signed review, rework, pest points and privac
   const old=ev();
   assert.equal((await assign(A)).status,200);
   assert.equal((await emp.get('/api/photo-controls/'+run)).data.status,'pending','gleiche Person: nichts ändert sich');
+  for(const x of [M,null])assert.equal((await assign(x)).data.error,'photo_pending');
+  assert.equal((await admin.post('/api/photo-controls/'+run+'/review',{decision:'rework',note:'Neu fotografieren'})).status,200);
   assert.equal((await assign(M)).status,200);
   const opened=await manager.post('/api/photo-controls/task/'+t.id);
   assert.equal(opened.status,200,JSON.stringify(opened.data));assert.equal(opened.data.id,run);
   const r=(await manager.get('/api/photo-controls/'+run)).data;
-  assert.deepEqual([r.owner_id,r.round,r.status,r.evidence.length],[M,2,'rework',0]);
+  assert.deepEqual([r.owner_id,r.round,r.status,r.evidence.length],[M,3,'rework',0]);
   assert.deepEqual(ev(),old,'alte Nachweise unverändert');
   assert.equal((await manager.get('/api/media/'+old[0].media_id)).status,200);
   assert.equal((await capture(emp,run,0,220)).status,403);
@@ -124,19 +126,37 @@ describe('Detailed photo controls: signed review, rework, pest points and privac
   assert.equal((await admin.post('/api/photo-controls/'+run+'/review',{decision:'approved',no_people:true})).status,200);
   assert.equal(ev().length,16);
   const log=srv.db.prepare("SELECT payload FROM audit_log WHERE action='photo_handover' AND entity_id=?").all(run).map(x=>JSON.parse(x.payload));
-  assert.deepEqual(log.map(x=>[x.from,x.to,x.round,x.status]),[[A,M,1,'pending']]);
+  assert.deepEqual(log.map(x=>[x.from,x.to,x.round,x.status]),[[A,M,2,'rework']]);
   // Automatische Verteilung: begonnene Fotokontrolle bleibt bei der Person, bei Abwesenheit geht sie über
   const S=uid('demo.schichtfuehrer.halle'),lead=await srv.client().as('shift_lead_halle');
   const state=()=>{const x=srv.db.prepare('SELECT owner_id,round FROM photo_control_runs WHERE id=?').get(run);return [srv.db.prepare('SELECT assigned_to FROM task_occurrences WHERE id=?').get(t.id).assigned_to,x.owner_id,x.round];};
   assert.equal((await assign(S)).status,200);
-  assert.deepEqual(state(),[S,S,3]);
+  assert.deepEqual(state(),[S,S,4]);
   srv.db.prepare("UPDATE task_occurrences SET assignment_mode='auto' WHERE id=?").run(t.id);
   assert.equal((await lead.post('/api/presence',{branch:HALLE,shift:t.shift})).status,200);
   assert.equal((await emp.post('/api/presence',{branch:HALLE,shift:t.shift})).status,200);
-  assert.deepEqual(state(),[S,S,3]);
+  assert.deepEqual(state(),[S,S,4]);
   assert.equal((await manager.post('/api/presence',{branch:HALLE,shift:t.shift,user_id:S,status:'absent'})).status,200);
-  assert.deepEqual(state(),[A,A,4]);
+  assert.deepEqual(state(),[A,A,5]);
   assert.equal((await emp.post('/api/photo-controls/task/'+t.id)).status,200);
+  // Eingereicht mit Verdacht: weder Abwesenheit noch Folgetag nehmen der Leitung die Prüfung weg
+  for(let i=0;i<8;i++)assert.equal((await capture(emp,run,i,240+i)).status,200);
+  assert.equal((await emp.post('/api/photo-controls/'+run+'/submit',{result:'suspect',note:'Spuren am Boden'})).status,200);
+  const full=()=>{const x=srv.db.prepare('SELECT status,finding FROM photo_control_runs WHERE id=?').get(run);return [...state(),x.status,x.finding];};
+  const waiting=[A,A,5,'pending','Spuren am Boden'];
+  const presence=(user_id,status)=>manager.post('/api/presence',{branch:HALLE,shift:t.shift,user_id,status});
+  assert.equal((await presence(S,'present')).status,200);
+  assert.equal((await presence(A,'absent')).status,200);
+  assert.deepEqual(full(),waiting,'Abwesenheit');
+  srv.db.prepare('DELETE FROM shift_presence WHERE user_id=?').run(A);
+  srv.db.prepare("UPDATE task_occurrences SET work_date=date(work_date,'-1 day') WHERE id=?").run(t.id);
+  assert.equal((await presence(S,'present')).status,200);
+  assert.deepEqual(full(),waiting,'Folgetag');
+  assert.equal((await assign(S)).data.error,'photo_pending');
+  assert.deepEqual(full(),waiting);
+  assert.equal((await manager.post('/api/photo-controls/'+run+'/review',{decision:'rework',note:'Fachbetrieb prüfen lassen'})).status,200);
+  assert.equal((await presence(S,'present')).status,200);
+  assert.deepEqual(full(),[S,S,7,'rework','Spuren am Boden'],'nach Entscheidung: Übergabe, Befund bleibt');
  });
  test('retention makes files unavailable; no fabricated evidence',async()=>{
   const r=(await emp.get('/api/photo-controls/'+pointRun)).data;
