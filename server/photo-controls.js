@@ -39,6 +39,8 @@ function templateGroup(row){
  if(/Müll/i.test(t))return 'waste';
  return 'general';
 }
+/** Verlangt diese Aufgaben-Vorlage Pflichtfotos (Kontrolle in der Filiale eingeschaltet)? */
+export const photoControlled=(db,t)=>!!photoConfig(db,t.branch_id).enabled&&!!templateGroup(t);
 export function photoPolicy(db,row){
  const existing=db.prepare('SELECT * FROM photo_control_runs WHERE occurrence_id=?').get(row.id);
  const c=photoConfig(db,row.branch_id),g=templateGroup(row);

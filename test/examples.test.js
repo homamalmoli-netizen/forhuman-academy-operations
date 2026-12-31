@@ -1,9 +1,9 @@
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, HALLE } from './helpers.js';
+import { startServer, HALLE, testJpeg } from './helpers.js';
 
 // Issue #20, Auftrag 08.12.: Richtig/Falsch-Bilder je Anleitungsschritt (grüner Haken / rotes X)
-const jpeg = () => ({ data: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 3)]), type: 'image/jpeg' });
+const jpeg = () => ({ data: testJpeg([], 3), type: 'image/jpeg' });
 
 describe('Richtig/Falsch-Beispiele in Anleitungen', () => {
   let srv, adm, emp;

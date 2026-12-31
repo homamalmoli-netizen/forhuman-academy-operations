@@ -1,6 +1,7 @@
 // Client-IP hinter dem lokalen nginx: Sperren gelten je Person, nicht für alle; gefälschte Header bleiben wirkungslos.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import { startServer } from './helpers.js';
 import * as app from '../server/app.js';
 
@@ -26,6 +27,20 @@ describe('Mit vertrautem lokalem Proxy (TRUST_LOCAL_PROXY=1)', () => {
     assert.equal(await verify(srv, { 'x-real-ip': '203.0.113.7' }), 429);
     assert.equal(await verify(srv, { 'x-real-ip': '203.0.113.8' }), 400);
   });
+});
+
+describe('Alle übrigen Grenzen zählen ebenso je Adresse', () => {
+  let srv;
+  before(async () => {
+    const key = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+    srv = await startServer({ registrationMail: mail, trustLocalProxy: true, control: { env: { CONTROL_INSTALLATION_ID: 'inst-academy-1', CONTROL_PUBLIC_KEY: key }, secret: 'fiktives-geheimnis-nur-fuer-tests-123456' } });
+  });
+  after(() => srv.close());
+  const bis429 = async (n, status, f) => { for (let i = 0; i < n; i++) assert.equal(await f('203.0.113.7'), status); assert.equal(await f('203.0.113.7'), 429); assert.equal(await f('203.0.113.8'), status); };
+
+  test('Anmeldung', () => bis429(8, 401, async (ip) => (await srv.client().req('POST', '/api/login', { username: 'demo.admin', password: 'falsch-fiktiv' }, { headers: { 'x-real-ip': ip } })).status));
+  test('Antrag auf Registrierung', () => { let n = 0; return bis429(12, 200, async (ip) => (await srv.client().req('POST', '/api/registration', { name: 'Fiktive Person', email: `p${++n}@example.invalid`, lang: 'de' }, { headers: { 'x-real-ip': ip } })).status); });
+  test('Abgelehnte Aufrufe der Zentrale', () => bis429(20, 401, async (ip) => (await srv.client().req('GET', '/api/control/v1/health', undefined, { headers: { 'x-real-ip': ip } })).status));
 });
 
 describe('IPv6: Sperre je /64', () => {

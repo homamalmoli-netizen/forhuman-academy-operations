@@ -36,9 +36,10 @@ import { registerCompanies } from './companies.js';
 import { registerPosSync, posLeads } from './pos-sync.js';
 import { registerPosData } from './pos-data.js';
 import { runPosAuto } from './pos-auto.js';
+import { stripMetadata } from './photo-quality.js';
 import { CONTROL_PATH, controlHandler, controlSetup, registerControl } from './control.js';
 import { createAi } from './ai-gateway.js';
-import { registerPhotoControls, photoPolicy, photoConfig, approvedPhotos } from './photo-controls.js';
+import { registerPhotoControls, photoPolicy, photoConfig, approvedPhotos,photoControlled} from './photo-controls.js';
 import { registerQuality } from './quality.js';
 import { registerAcademyMedia, checklistFor, checkChecklist, resolveSop, unapprovedMedia } from './academy-media.js';
 import { registerIncidents, event as problemEvent, checkRetraining, CATEGORIES as PROBLEM_CATEGORIES, PRIORITIES, TEMPLATE_CAT_TO_INCIDENT } from './incidents.js';
@@ -229,7 +230,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   const setup = controlSetup(control.env || {});
   if (setup.error) log('error', `ForHuman Zentrale: Schnittstelle bleibt aus – ${setup.error}`);
   const ai = createAi({ db, installationId: setup.config?.installationId, url: control.env?.AI_GATEWAY_URL, secret: control.secret, fetchImpl: control.fetch, log });
-  const handleControl = controlHandler({ db, config: setup.config, readBody, aiKey: ai.publicKey, log });
+  const handleControl = controlHandler({ db, limitKey: (req) => limitIp(clientIp(req, trustLocalProxy)), config: setup.config, readBody, aiKey: ai.publicKey, log });
   photoVision ||= ai.photoVision;
   const routes = [];
   const route = (method, path, handler, opts = {}) => {
@@ -321,11 +322,13 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (!['evidence', 'problem', 'goods', 'oil', 'receipt', 'certificate', 'product', 'sop'].includes(purpose)) throw bad('purpose');
     if (purpose === 'sop' && !u.is_admin) throw forbidden(); // Anleitungsfotos pflegt nur der Betreiber
     // Anleitungs-Videos (nur Betreiber) bis 80 MB, sonst Fotos/PDF bis 8 MB
-    const buf = await readBody(ctx.req, purpose === 'sop' ? 80 * 1024 * 1024 : 8 * 1024 * 1024);
+    let buf = await readBody(ctx.req, purpose === 'sop' ? 80 * 1024 * 1024 : 8 * 1024 * 1024);
     const mime = sniffMime(buf);
     if (!mime || (mime === 'application/pdf' && !['receipt', 'certificate'].includes(purpose))) throw bad('file_type', 'Nur JPG, PNG oder WEBP (Beleg/Nachweis auch PDF, Anleitungen auch MP4/WEBM-Video)');
     if (mime.startsWith('video/') && purpose !== 'sop') throw bad('file_type', 'Videos nur für Anleitungen');
     if (!mime.startsWith('video/') && buf.length > 8 * 1024 * 1024) throw new HttpError(413, 'too_large', 'Datei zu groß');
+    // Standort, Gerät und andere Zusatzdaten nie speichern – auch wenn die App das Foto nicht verkleinert hat
+    if (mime.startsWith('image/')) { try { buf = stripMetadata(buf, mime); } catch { throw bad('file_type', 'Das Foto ist beschädigt oder nicht lesbar. Bitte neu aufnehmen.'); } }
     const key = randomBytes(18).toString('hex');
     writeFileSync(join(uploadDir, key), buf, { mode: 0o600 });
     const id = db.prepare('INSERT INTO media (branch_id, storage_key, mime, size, purpose, uploaded_by, title, source, lib_status) VALUES (?,?,?,?,?,?,?,?,?)')
@@ -870,6 +873,8 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const t = db.prepare('SELECT * FROM task_templates WHERE id = ?').get(Number(ctx.params.id));
     if (!t) throw notFound();
     const branchId = needBranch(ctx, t.branch_id, 'manager', 'admin');
+    // Der Bereich entscheidet, ob Pflichtfotos nötig sind. Die Kontrolle schaltet nur der Betreiber ab, also auch nicht auf diesem Umweg.
+    if (!u.is_admin && ctx.body.category !== undefined && ctx.body.category !== t.category && photoControlled(db, t)) throw new HttpError(403, 'photo_control_locked', 'Für diese Aufgabe gilt die Pflichtfotokontrolle. Den Bereich ändert nur der Betreiber.');
     const fields = tx(db, () => applyTemplate(t, ctx.body, branchId));
     audit(db, { actor: u.id, branch: branchId, action: 'update', entity: 'template', id: t.id, payload: fields });
     return { ok: true };

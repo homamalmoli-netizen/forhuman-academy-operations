@@ -60,4 +60,22 @@ describe('Aufgaben vollständig bearbeitbar, mit Anleitung und Schulung', () => 
     assert.equal((await emp.get(`/api/templates/${t.id}`)).status, 403);
     assert.equal((await adm.req('PATCH', `/api/templates/${t.id}`, { hint_de: 'Betreiber darf' })).status, 200);
   });
+
+  test('Pflichtfotokontrolle eingeschaltet: Leitung ändert den Bereich kontrollierter Aufgaben nicht, der Betreiber schon', async () => {
+    const neu = async (category) => (await adm.post('/api/templates', { branch: HALLE, shift: 'open', title_de: 'Test Bereich ' + category, category })).data.id;
+    const putz = await neu('cleaning'), pest = await neu('pest'), routine = await neu('routine');
+    const bereich = (id) => srv.db.prepare('SELECT category FROM task_templates WHERE id = ?').get(id).category;
+    assert.equal((await mgr.patch(`/api/templates/${putz}`, { category: 'hygiene' })).status, 200); // Kontrolle aus: wie bisher
+    assert.equal((await mgr.patch(`/api/templates/${putz}`, { category: 'cleaning' })).status, 200);
+    assert.equal((await adm.req('PUT', '/api/photo-controls/config', { branch: HALLE, enabled: true, views: 4 })).status, 200);
+    for (const [id, von, nach] of [[putz, 'cleaning', 'routine'], [pest, 'pest', 'routine'], [pest, 'pest', 'cleaning']]) {
+      const r = await mgr.patch(`/api/templates/${id}`, { category: nach, title_de: 'Umbenannt' });
+      assert.equal(r.status, 403); assert.equal(r.data.error, 'photo_control_locked');
+      assert.equal(bereich(id), von);
+    }
+    assert.equal((await mgr.patch(`/api/templates/${putz}`, { category: 'cleaning', title_de: 'Neuer Titel' })).status, 200); // Formular schickt den Bereich unverändert mit
+    assert.equal((await mgr.patch(`/api/templates/${routine}`, { category: 'cleaning' })).status, 200); // in die Kontrolle hinein geht
+    assert.equal((await adm.patch(`/api/templates/${putz}`, { category: 'routine' })).status, 200);
+    await adm.req('PUT', '/api/photo-controls/config', { branch: HALLE, enabled: false, views: 4 });
+  });
 });

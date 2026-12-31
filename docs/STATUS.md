@@ -286,3 +286,9 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 auf dem Hauptstand zusammen
 Arbeitssperren, Datenschutz-Prüfung mit Hinweis an die Mitarbeiter, echte Medien und Herstellerunterlagen.
 **Nicht getestet:** echte Handys mit Kamera, POS-Testserver im Netz (dort Zugangsschutz vor der App), echte KI.
 
+
+### Nachtrag Sicherheitsprüfung (31.12.2026, Branch claude/academy-57-rest-3112)
+- Versuchs-Grenzen hinter dem Proxy zählen je Besucheradresse (Lösung aus #59): Anmeldung, Einladungscode, Registrierung, abgelehnte Aufrufe der Zentrale. **Im Betrieb nötig: `TRUST_LOCAL_PROXY=1` und die Proxy-Zeile `X-Real-IP`** (`docs/DEPLOYMENT.md`). `test/proxy.test.js`
+- Bereich einer Aufgabe mit Pflichtfotokontrolle ändert nur der Betreiber. `test/templates-edit.test.js`
+- Standort und andere Zusatzdaten werden bei allen Foto-Uploads (JPEG, PNG, WEBP) auf dem Server entfernt; nur Ausrichtung (JPEG) und Farbprofil bleiben, das Bild selbst wird nicht verändert. Beschädigte Fotos werden abgelehnt. Gilt nicht für PDF, Videos und schon gespeicherte Fotos. `test/media-metadata.test.js`
+- Offen (Entscheidung Betreiber): Darf die Filialleitung eine Aufgabe mit Pflichtfotokontrolle ganz ausschalten? Das geht heute.

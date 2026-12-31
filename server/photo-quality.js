@@ -40,3 +40,77 @@ export function inspectPhoto(buf){
  const clean=Buffer.alloc((w*3+1)*h);for(let y=0;y<h;y++)rgb.copy(clean,y*(w*3+1)+1,y*w*3,(y+1)*w*3);
  return {bytes:Buffer.concat([SIG,chunk('IHDR',ihdr),chunk('IDAT',deflateSync(clean)),chunk('IEND',Buffer.alloc(0))]),digest:createHash('sha256').update(ihdr).update(rgb).digest('hex'),quality:{width:w,height:h,brightness:Math.round(mean),detail:Math.round(detail*10)/10}};
 }
+
+// --- Zusatzdaten entfernen (normale Fotos und Nachweise) ---------------------------------------
+// inspectPhoto oben nimmt nur die Kamerabilder der Pflichtfotos an (PNG, feste Größe, Helligkeit) und würde normale Handyfotos ablehnen.
+// Hier bleibt das Bild unverändert; behalten wird nur, was zur Darstellung nötig ist. Unlesbarer Aufbau → Fehler, nie ungeprüft speichern.
+const broken = () => Error('photo_format');
+const PNG_KEEP = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'iCCP', 'sBIT', 'bKGD', 'pHYs']);
+function stripPng(buf) {
+  const out = [SIG];
+  for (let i = 8, first = true; ; first = false) {
+    if (i + 12 > buf.length) throw broken();
+    const stop = i + 12 + buf.readUInt32BE(i), type = buf.toString('latin1', i + 4, i + 8);
+    if (stop > buf.length || (first && type !== 'IHDR')) throw broken();
+    if (PNG_KEEP.has(type)) out.push(buf.subarray(i, stop));
+    if (type === 'IEND') return Buffer.concat(out);
+    i = stop;
+  }
+}
+// Einzige Angabe, die aus EXIF bleibt: die Ausrichtung (1–8), sonst lägen Handyfotos quer
+function orientation(seg) {
+  const t = seg.subarray(6), le = t.toString('latin1', 0, 2) === 'II';
+  try {
+    const u16 = (o) => (le ? t.readUInt16LE(o) : t.readUInt16BE(o)), ifd = le ? t.readUInt32LE(4) : t.readUInt32BE(4);
+    for (let n = u16(ifd), o = ifd + 2; n > 0; n--, o += 12) if (u16(o) === 0x0112) { const v = u16(o + 8); return v >= 1 && v <= 8 ? v : 1; }
+  } catch { /* unlesbar: ohne Ausrichtung */ }
+  return 1;
+}
+function stripJpeg(buf) {
+  const out = []; let turn = 1, scan = false, i = 2;
+  const starts = (d, s) => d.toString('latin1', 0, s.length) === s;
+  for (;;) {
+    if (i >= buf.length && scan) break; // abgebrochene Übertragung nach den Bilddaten: Ende wird ergänzt
+    if (buf[i] !== 0xff) throw broken();
+    while (buf[i] === 0xff) i++;
+    const m = buf[i++];
+    if (m === 0xd9) break; // alles nach dem Bildende (z. B. zweites Bild mit eigenem EXIF) entfällt
+    if (m === undefined || m < 0xc0 || (m >= 0xd0 && m <= 0xd8) || i + 2 > buf.length) throw broken();
+    const stop = i + buf.readUInt16BE(i); if (stop < i + 2 || stop > buf.length) throw broken();
+    const d = buf.subarray(i + 2, stop), seg = [Buffer.from([0xff, m]), buf.subarray(i, stop)];
+    if (m === 0xe1 && starts(d, 'Exif\0\0')) turn = orientation(d);
+    const app = m >= 0xe0 && m <= 0xef;
+    if (app ? (m === 0xe0 && starts(d, 'JFIF\0')) || (m === 0xe2 && starts(d, 'ICC_PROFILE\0')) || (m === 0xee && starts(d, 'Adobe')) : m < 0xf0) out.push(...seg);
+    i = stop;
+    if (m === 0xda) { // Bilddaten bis zum nächsten echten Marker
+      scan = true;
+      while (i < buf.length && !(buf[i] === 0xff && i + 1 < buf.length && buf[i + 1] !== 0 && !(buf[i + 1] >= 0xd0 && buf[i + 1] <= 0xd7))) i++;
+      out.push(buf.subarray(stop, i));
+    }
+  }
+  if (!scan) throw broken();
+  const exif = Buffer.from('Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0' + String.fromCharCode(turn) + '\0\0\0\0\0\0', 'latin1');
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), ...(turn > 1 ? [Buffer.from([0xff, 0xe1, 0, exif.length + 2]), exif] : []), ...out, Buffer.from([0xff, 0xd9])]);
+}
+const WEBP_KEEP = new Set(['VP8X', 'VP8 ', 'VP8L', 'ALPH', 'ANIM', 'ANMF', 'ICCP']);
+function stripWebp(buf) {
+  const out = [Buffer.from('WEBP')], end = 8 + buf.readUInt32LE(4); let image = false;
+  if (end > buf.length) throw broken();
+  for (let i = 12; i < end;) {
+    if (i + 8 > end) throw broken();
+    const type = buf.toString('latin1', i, i + 4), n = buf.readUInt32LE(i + 4), stop = i + 8 + n + (n % 2);
+    if (i + 8 + n > end) throw broken();
+    if (WEBP_KEEP.has(type)) {
+      const c = Buffer.alloc(8 + n + (n % 2)); buf.copy(c, 0, i, i + 8 + n);
+      if (type === 'VP8X') c[8] &= ~0x0c; else if (type !== 'ICCP') image = true; // Kennzeichen für EXIF und XMP löschen
+      out.push(c);
+    }
+    i = stop;
+  }
+  if (!image) throw broken();
+  const body = Buffer.concat(out), head = Buffer.alloc(8); head.write('RIFF'); head.writeUInt32LE(body.length, 4);
+  return Buffer.concat([head, body]);
+}
+export function stripMetadata(buf, mime) {
+  return { 'image/jpeg': stripJpeg, 'image/png': stripPng, 'image/webp': stripWebp }[mime](buf);
+}

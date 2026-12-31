@@ -46,11 +46,18 @@ export class Client {
   patch(p, b = {}) { return this.req('PATCH', p, b); }
   async as(persona) { const r = await this.post('/api/demo/session', { persona }); if (r.status !== 200) throw new Error('login ' + r.status); return this; }
   async photo(branch, purpose = 'evidence') {
-    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)]);
+    const jpeg = testJpeg();
     const r = await this.req('POST', `/api/media?branch=${branch}&purpose=${purpose}`, undefined, { raw: { data: jpeg, type: 'image/jpeg' } });
     if (r.status !== 200) throw new Error('upload ' + r.status + JSON.stringify(r.data));
     return r.data.id;
   }
+}
+
+/** Aufgebaut wie ein echtes JPEG (Kopf, Tabellen, Bilddaten, Ende); extra = zusätzliche Segmente [Marker, Daten] */
+export function testJpeg(extra = [], fill = 1) {
+  const seg = (m, d) => { const h = Buffer.from([0xff, m, 0, 0]); h.writeUInt16BE(d.length + 2, 2); return Buffer.concat([h, d]); };
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), seg(0xe0, Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0', 'latin1')), ...extra.map(([m, d]) => seg(m, d)),
+    seg(0xdb, Buffer.alloc(65, 1)), seg(0xc0, Buffer.from([8, 0, 8, 0, 8, 1, 1, 0x11, 0])), seg(0xda, Buffer.from([1, 1, 0, 0, 63, 0])), Buffer.alloc(200, fill), Buffer.from([0xff, 0xd9])]);
 }
 
 export const HALLE = 1, LEUNA = 2;
