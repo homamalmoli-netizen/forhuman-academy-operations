@@ -26,12 +26,13 @@ export const queueFile = (db, mediaId, storageKey) => db.prepare('INSERT OR IGNO
 
 /** Offene Aufträge ausführen. Rückgabe: Anzahl der noch nicht gelöschten Dateien. */
 export function runFileDeletions(db, uploadDir, unlink = unlinkSync) {
-  // „Datei fehlt“ gilt nur im nachweislich richtigen Ordner als erledigt
-  const rightFolder = isRightFolder(db, uploadDir);
   // Sicherheitsnetz: nie eine Datei löschen, die noch als vorhanden geführt wird
   for (const f of db.prepare('SELECT f.* FROM file_deletions f WHERE NOT EXISTS (SELECT 1 FROM media m WHERE m.storage_key = f.storage_key AND m.purged_at IS NULL)').all()) {
-    try { unlink(join(uploadDir, f.storage_key)); } catch (err) {
-      const e = err?.code === 'ENOENT' && !rightFolder ? { code: 'ORDNER_FEHLT' } : err;
+    try {
+      // Vor jeder Datei: nur im nachweislich richtigen Ordner löschen. Im falschen kann eine fremde Datei gleich heißen, und „Datei fehlt“ sagt dort nichts
+      if (!isRightFolder(db, uploadDir)) throw Object.assign(new Error('Ordner'), { code: 'ORDNER_FEHLT' });
+      unlink(join(uploadDir, f.storage_key));
+    } catch (e) {
       if (e?.code !== 'ENOENT') {
         db.prepare("UPDATE file_deletions SET tries = tries + 1, last_error = ?, last_try_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE storage_key = ?").run(String(e?.code || 'Fehler').slice(0, 40), f.storage_key);
         if (!f.tries) { audit(db, { action: 'file_delete_failed', entity: 'media', id: f.media_id, payload: { error: String(e?.code || 'Fehler') } }); console.error(`Datei zu Medium ${f.media_id} nicht gelöscht (${e?.code || 'Fehler'}), wird wiederholt`); }

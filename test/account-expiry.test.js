@@ -124,6 +124,22 @@ test('kürzere Frist nur mit Bestätigung der genauen Zahl; METRO-Datei bleibt; 
     const { mkdirSync, copyFileSync } = await import('node:fs'), y = await m.photo(HALLE, 'problem'), leer = `${uploadDir}-leer`; assert.equal(runFileDeletions(db, `${uploadDir}-weg`), 1); mkdirSync(leer); copyFileSync(`${uploadDir}/${key(y)}`, `${leer}/${key(y)}`); assert.equal(runFileDeletions(db, leer), 1, 'falscher Ordner mit neuer Datei darin'); markUploadDir(db, leer); assert.equal(runFileDeletions(db, leer), 1, 'Kennung wird nie neu vergeben'); assert.equal(db.prepare('SELECT last_error e FROM file_deletions').get().e, 'ORDNER_FEHLT'); assert.equal(runFileDeletions(db, uploadDir), 0); assert.equal(da(x), false);
   } finally { await s.close(); }
 });
+test('gleichnamige Datei im falschen Ordner: nie löschen; Auftrag und Anzeige bleiben, bis das Original wirklich weg ist', async () => {
+  const s = await startServer(), { mkdirSync, writeFileSync } = await import('node:fs');
+  try {
+    const { db, uploadDir } = s, a = await s.client().as('admin'), m = await s.client().as('manager_halle'), x = await m.photo(HALLE, 'problem'), key = db.prepare('SELECT storage_key k FROM media WHERE id = ?').get(x).k, auftrag = () => ({ ...db.prepare('SELECT tries, last_error FROM file_deletions').get() });
+    db.prepare("UPDATE media SET purged_at = '2026-01-01' WHERE id = ?").run(x); db.prepare('INSERT INTO file_deletions (storage_key, media_id) VALUES (?,?)').run(key, x);
+    const falsch = `${uploadDir}-falsch`; mkdirSync(falsch); writeFileSync(`${falsch}/${key}`, 'fremd'); // Ordner ohne Kennung
+    assert.equal(runFileDeletions(db, falsch), 1); assert.deepEqual([existsSync(`${falsch}/${key}`), existsSync(`${uploadDir}/${key}`)], [true, true], 'nichts gelöscht'); assert.deepEqual(auftrag(), { tries: 1, last_error: 'ORDNER_FEHLT' }); assert.equal((await a.get('/api/admin/retained')).data.failed_files, 1);
+    writeFileSync(`${falsch}/.ordner-kennung`, '11111111-2222-4333-8444-555555555555'); // Ordner einer anderen Installation
+    assert.equal(runFileDeletions(db, falsch), 1); assert.ok(existsSync(`${falsch}/${key}`)); assert.equal(auftrag().tries, 2);
+    // Datenträger wird während des Laufs ausgetauscht: die Kennung gilt je Datei, nicht je Lauf
+    const y = await m.photo(HALLE, 'problem'), k2 = db.prepare('SELECT storage_key k FROM media WHERE id = ?').get(y).k; db.prepare("UPDATE media SET purged_at = '2026-01-01' WHERE id = ?").run(y); db.prepare('INSERT INTO file_deletions (storage_key, media_id) VALUES (?,?)').run(k2, y);
+    const { readFileSync } = await import('node:fs'), marke = `${uploadDir}/.ordner-kennung`, id = readFileSync(marke, 'utf8'), versucht = [];
+    assert.equal(runFileDeletions(db, uploadDir, (f) => { versucht.push(f); writeFileSync(marke, 'anderer Ordner'); throw Object.assign(new Error('x'), { code: 'EIO' }); }), 2); assert.equal(versucht.length, 1); writeFileSync(marke, id);
+    assert.equal(runFileDeletions(db, uploadDir), 0); assert.deepEqual([existsSync(`${falsch}/${key}`), existsSync(`${uploadDir}/${key}`)], [true, false]); assert.equal((await a.get('/api/admin/retained')).data.failed_files, 0);
+  } finally { await s.close(); }
+});
 test('Kennung des Datei-Ordners: falscher oder gesperrter Ordner hält den Start nicht auf und bekommt keine Kennung', async () => {
   const s = await startServer(), { mkdirSync, writeFileSync } = await import('node:fs'), { spawn } = await import('node:child_process'), { join } = await import('node:path');
   try {
