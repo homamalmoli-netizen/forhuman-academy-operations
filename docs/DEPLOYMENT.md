@@ -45,6 +45,7 @@ Environment=UPLOAD_DIR=/var/lib/forhuman/uploads
 Environment=PORT=3000
 Environment=HOST=127.0.0.1
 Environment=COOKIE_SECURE=1
+Environment=TRUST_LOCAL_PROXY=1
 Environment=TRUSTED_QR_HOSTS=metro.de
 # Optional: digitale Unterschrift über das Digital Office (ohne diese zwei Zeilen ist die Funktion aus)
 # Environment=OFFICE_SIGN_URL=https://office.example.de
@@ -68,12 +69,14 @@ Reverse Proxy (nginx oder Caddy) vor Port 3000, Zertifikat über Let's Encrypt. 
 server {
   server_name forhumanfriedchicken.org;
   client_max_body_size 10m;
-  location / { proxy_pass http://127.0.0.1:3000; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto https; }
+  location / { proxy_pass http://127.0.0.1:3000; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-Proto https; }
   listen 443 ssl; # Zertifikat per certbot --nginx
 }
 ```
 
 `COOKIE_SECURE=1` setzt das Sitzungs-Cookie nur über HTTPS.
+
+`TRUST_LOCAL_PROXY=1` nur zusammen mit `proxy_set_header X-Real-IP $remote_addr;` setzen (nginx überschreibt damit einen vom Browser mitgeschickten Wert). Dann gelten die Sperren nach falschen Codes, Passwörtern und Registrierungen je Besucheradresse. Fehlt eines von beiden, teilen sich alle Besucher die Adresse 127.0.0.1 und wenige falsche Codes sperren alle. Nur `TRUST_LOCAL_PROXY=1` ohne die nginx-Zeile ist unsicher: Der Header käme dann ungeprüft vom Browser. Ausgewertet wird er nur bei Verbindungen vom eigenen Rechner (127.0.0.1/::1). Bestehende Installationen: beide Zeilen nachtragen, danach nginx und Dienst neu laden.
 
 ## Öffentliche Demo getrennt betreiben (optional)
 

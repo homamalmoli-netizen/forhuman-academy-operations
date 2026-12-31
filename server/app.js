@@ -2,6 +2,7 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync, statSync, unlinkSync } from 'node:fs';
 import { join, normalize, extname, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
 import { tx, audit } from './db.js';
 import {
   verifyPassword, hashPassword, createSession, destroySession, userFromToken, rolesIn, can, branchIdsFor,
@@ -191,7 +192,16 @@ const SEC_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
-export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, log = () => {}, officeSign = null }) {
+// Adresse für die Sperren gegen Durchprobieren. X-Real-IP zählt nur, wenn der Betreiber den lokalen Proxy ausdrücklich
+// freigibt UND die Verbindung vom eigenen Rechner kommt; von außen ist der Header fälschbar.
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+export function clientIp(req, trustLocalProxy) {
+  const remote = req.socket?.remoteAddress || '';
+  const real = req.headers['x-real-ip'];
+  return trustLocalProxy && LOOPBACK.has(remote) && isIP(real || '') ? real : remote;
+}
+
+export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, log = () => {}, officeSign = null, trustLocalProxy = false }) {
   mkdirSync(uploadDir, { recursive: true });
   const routes = [];
   const route = (method, path, handler, opts = {}) => {
@@ -1261,7 +1271,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const token = cookies.fh_session;
     const ctx = {
       req, res, query: url.searchParams, params: {}, body: {}, token,
-      ip: req.socket?.remoteAddress || '',
+      ip: clientIp(req, trustLocalProxy),
       tokenHash: () => tokenHash(token),
       user: null,
       setCookie(value, clear = false) {
