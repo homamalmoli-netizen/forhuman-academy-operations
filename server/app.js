@@ -2,6 +2,7 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync, statSync, unlinkSync } from 'node:fs';
 import { join, normalize, extname, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
 import { tx, audit } from './db.js';
 import {
   verifyPassword, hashPassword, createSession, destroySession, userFromToken, rolesIn, can, branchIdsFor,
@@ -28,6 +29,7 @@ import { registerPurchasing } from './purchasing.js';
 import { registerDrivers } from './drivers.js';
 import { registerReports } from './reports.js';
 import { registerWaste } from './waste.js';
+import { registerOfficeSign } from './office-sign.js';
 import { registerMaintenance } from './maintenance.js';
 import { registerQuality } from './quality.js';
 import { registerAcademyMedia, checklistFor, checkChecklist, resolveSop, unapprovedMedia } from './academy-media.js';
@@ -159,7 +161,7 @@ function stockOf(db, branchId) {
 
 function parseCookies(h = '') {
   const out = {};
-  for (const p of h.split(';')) { const i = p.indexOf('='); if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()); }
+  for (const p of h.split(';')) { const i = p.indexOf('='); if (i > 0) { try { out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()); } catch { /* unlesbares Cookie zählt nicht */ } } }
   return out;
 }
 
@@ -190,7 +192,29 @@ const SEC_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
-export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, log = () => {} }) {
+// Adresse für die Sperren gegen Durchprobieren. X-Real-IP zählt nur, wenn der Betreiber den lokalen Proxy ausdrücklich
+// freigibt UND die Verbindung vom eigenen Rechner kommt; von außen ist der Header fälschbar.
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+export function clientIp(req, trustLocalProxy) {
+  const remote = req.socket?.remoteAddress || '';
+  const real = req.headers['x-real-ip'];
+  return trustLocalProxy && LOOPBACK.has(remote) && isIP(real || '') ? real : remote;
+}
+
+// Schlüssel für die Sperren: IPv6 je /64 (ein Anschluss hat beliebig viele Einzeladressen), IPv4-mapped als IPv4.
+export function limitIp(ip) {
+  const addr = ip.split('%')[0];
+  if (isIP(addr) !== 6) return ip;
+  const [head, tail] = new URL(`http://[${addr}]`).hostname.slice(1, -1).split('::');
+  const h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
+  const g = [...h, ...Array(8 - h.length - t.length).fill('0'), ...t];
+  if (g.slice(0, 5).every((x) => x === '0') && g[5] === 'ffff') {
+    return g.slice(6).flatMap((x) => { const n = parseInt(x, 16); return [n >> 8, n & 255]; }).join('.');
+  }
+  return g.slice(0, 4).join(':') + '::/64';
+}
+
+export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, log = () => {}, officeSign = null, trustLocalProxy = false }) {
   mkdirSync(uploadDir, { recursive: true });
   const routes = [];
   const route = (method, path, handler, opts = {}) => {
@@ -1217,6 +1241,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerAcademyMedia({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError, audit, branchIdsFor });
   registerMaintenance({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch, notify: ctlNotify });
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });
+  registerOfficeSign({ route, db, needUser, HttpError, bad, forbidden, officeSign });
   registerReports({ route, db, needUser, needBranch, bad, notFound, forbidden, can, branchIdsFor, SEC_HEADERS });
   registerIncidents({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, notify: ctlNotify, mediaInBranch, j });
   registerDrivers({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, mediaInBranch, can });
@@ -1253,12 +1278,13 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   }
 
   return async function handler(req, res) {
-    const url = new URL(req.url, 'http://local');
+    let url;
+    try { url = new URL(req.url, 'http://local'); } catch { res.writeHead(400, { ...SEC_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end('{"error":"bad_request","message":"Ungültige Anfrage"}'); }
     const cookies = parseCookies(req.headers.cookie);
     const token = cookies.fh_session;
     const ctx = {
       req, res, query: url.searchParams, params: {}, body: {}, token,
-      ip: req.socket?.remoteAddress || '',
+      ip: limitIp(clientIp(req, trustLocalProxy)),
       tokenHash: () => tokenHash(token),
       user: null,
       setCookie(value, clear = false) {
