@@ -1,7 +1,7 @@
 // POS-Anbindung Schritt 4–7: Vertragstest gegen ein nachgebautes POS, das genau die gemeinsamen Beispiele liefert
 // (test/fixtures/pos-vertrag-academy-v1.json – byte-gleich im POS-Repository, dort prüft der Integrationstest die echten Antworten dagegen).
 // Dazu Negativtests: falscher Schlüssel, fremde Filiale, fremde Gesellschaft, abweichende Antwort. Nur fiktive Daten.
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -58,7 +58,10 @@ async function fakePos() {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   return { state, url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(r)) };
 }
+// Die Beispiele haben feste Tage und Schichten werden nach 8 Tagen gelöscht: Die Uhr steht deshalb am Tag der Beispielschichten
+const UHR = Date.parse(FX.shifts.shifts[0].startsAt);
 async function setup() {
+  mock.timers.enable({ apis: ['Date'], now: UHR });
   const pos = await fakePos();
   const srv = await startServer({ pos: { secret: SECRET, allowLocalHttp: true } });
   const admin = await srv.client().as('admin');
@@ -69,7 +72,7 @@ async function setup() {
   link('demo.schichtfuehrer.halle', A); link('demo.leitung.halle', B);
   const uid = (username) => srv.db.prepare('SELECT id FROM users WHERE username = ?').get(username).id;
   return { pos, srv, admin, uid, lead: await srv.client().as('shift_lead_halle'), manager: await srv.client().as('manager_halle'), leuna: await srv.client().as('manager_leuna'),
-    employee: await srv.client().as('employee_halle'), close: async () => { await srv.close(); await pos.close(); } };
+    employee: await srv.client().as('employee_halle'), close: async () => { mock.timers.reset(); await srv.close(); await pos.close(); } };
 }
 const dump = (db) => JSON.stringify(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((t) => db.prepare(`SELECT * FROM "${t.name}"`).all()));
 

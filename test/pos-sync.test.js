@@ -375,6 +375,60 @@ test('Von Hand gesperrt und im POS heruntergestuft: zurückgehaltene Rollenverlu
   } finally { await t.close(); }
 });
 
+test('Handsperre auf ein schon vom POS gesperrtes Konto wird gemerkt und überlebt die Rückkehr im POS', async () => {
+  const t = await setup();
+  try {
+    const { admin, pos, srv } = t, alle = [person('ref-iiii-0001', 'Ada', 'Beispiel', 'kitchen', [11]), person('ref-iiii-0002', 'Bea', 'Beispiel', 'kitchen', [11])];
+    pos.state.staff = alle; await sync(admin, { create: 'all' });
+    pos.state.staff = [alle[1]]; assert.equal((await sync(admin)).data.locked, 1);
+    const ada = uid(srv.db, 'ada.beispiel'), stand = () => ({ ...srv.db.prepare('SELECT active, manual_locked_at AS hand, pos_deactivated_at IS NOT NULL AS pos FROM users WHERE id = ?').get(ada) });
+    assert.equal(stand().hand, null);
+    assert.equal((await admin.post(`/api/staff/${ada}/active`, { active: false })).status, 200);
+    const seit = stand().hand; assert.ok(seit, 'Handsperre gemerkt');
+    assert.equal((await admin.post(`/api/staff/${ada}/active`, { active: false })).status, 200);
+    assert.deepEqual(stand(), { active: 0, hand: seit, pos: 1 }, 'erneutes Sperren ändert den Zeitpunkt nicht');
+    pos.state.staff = alle; assert.equal((await sync(admin)).data.reactivated, 0);
+    assert.deepEqual(stand(), { active: 0, hand: seit, pos: 0 }, 'POS-Sperre endet, Handsperre bleibt');
+    assert.equal((await admin.post(`/api/staff/${ada}/active`, { active: true })).status, 200);
+    assert.deepEqual(stand(), { active: 1, hand: null, pos: 0 });
+  } finally { await t.close(); }
+});
+
+test('Rückkehr aus der POS-Sperre mit nicht zugeordneter POS-Rolle: keine alten Rechte, sichtbar gemeldet', async () => {
+  for (const auto of [false, true]) {
+    const t = await setup();
+    try {
+      const { admin, pos, srv } = t, { db } = srv;
+      assert.equal((await admin.req('PUT', '/api/pos/connections/1', { role_map: { chef: 'manager', lead: 'shift_lead', kitchen: 'employee' } })).status, 200);
+      const alt = [person('ref-jjjj-0001', 'Ada', 'Beispiel', 'chef', [11]), person('ref-jjjj-0002', 'Bea', 'Beispiel', 'lead', [11]), person('ref-jjjj-0003', 'Cem', 'Beispiel', 'lead', [11]), person('ref-jjjj-0004', 'Dan', 'Beispiel', 'kitchen', [11])];
+      pos.state.staff = alt; await sync(admin, { create: 'all' });
+      const [ada, bea, cem] = ['ada', 'bea', 'cem'].map((n) => uid(db, `${n}.beispiel`));
+      assert.deepEqual([roles(db, ada), roles(db, bea)], [['1:manager'], ['1:employee', '1:shift_lead']]);
+      // Bea ist zusätzlich von Hand gesperrt; Cem bleibt die ganze Zeit aktiv
+      assert.equal((await admin.post(`/api/staff/${bea}/active`, { active: false })).status, 200);
+      pos.state.staff = alt.slice(2); assert.equal((await sync(admin)).data.locked, 1);
+      pos.state.staff = alt.map((s) => ({ ...s, role: 'unbekannt' }));
+      const pre = (await admin.get('/api/pos/connections/1/staff')).data;
+      assert.deepEqual(pre.role_changes.map((d) => [d.user_id, d.from, d.to]), [[ada, 'manager', 'employee'], [bea, 'shift_lead', 'employee']], 'Vorschau zeigt den Wechsel');
+      assert.deepEqual(pre.unmapped_returns.map((p) => [p.user_id, p.pos_role]), [[ada, 'unbekannt'], [bea, 'unbekannt']]);
+      if (auto) await srv.posAuto(); else assert.equal((await sync(admin)).data.unmapped_returns, 2);
+      assert.deepEqual([roles(db, ada), roles(db, bea)], [['1:employee'], ['1:employee']]);
+      assert.deepEqual(roles(db, cem), ['1:employee', '1:shift_lead'], 'wer nie gesperrt war, behält ohne Zuordnung seine Rollen');
+      assert.deepEqual([ada, bea].map((id) => db.prepare('SELECT active FROM users WHERE id = ?').get(id).active), [1, 0]);
+      const log = JSON.parse(db.prepare("SELECT payload FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC LIMIT 1").get().payload);
+      assert.deepEqual(log.unmapped_return_ids, [ada, bea]);
+      if (auto) {
+        assert.match(db.prepare('SELECT auto_note FROM pos_connections WHERE company_id = 1').get().auto_note, /2 Personen .*ohne zugeordnete POS-Rolle/);
+        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE kind = 'pos' AND ref LIKE '%:unmapped:%'").get().n, 1);
+      }
+      // danach ist es der neue Stand: keine Wiederholung, auch nicht nach Aufheben der Handsperre
+      const again = (await sync(admin)).data; assert.deepEqual([again.unmapped_returns, again.role_loss], [0, 0]);
+      assert.equal((await admin.post(`/api/staff/${bea}/active`, { active: true })).status, 200);
+      assert.deepEqual(roles(db, bea), ['1:employee']);
+    } finally { await t.close(); }
+  }
+});
+
 test('Verknüpfte Person ohne zugeordnete Filiale verliert den Zugang; leere POS-Liste braucht Bestätigung', async () => {
   const t = await setup();
   try {
