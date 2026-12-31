@@ -1545,6 +1545,8 @@ const MIGRATIONS = [
   -- Ein gelöschtes Konto kommt nie zurück
   CREATE TRIGGER users_deleted_stays BEFORE UPDATE OF active ON users WHEN OLD.deleted_at IS NOT NULL AND NEW.active <> 0
   BEGIN SELECT RAISE(ABORT, 'account_deleted'); END;`,
+  // Sperre von Hand getrennt von der POS-Sperre (pos_deactivated_at): beide können zugleich gelten
+  'ALTER TABLE users ADD COLUMN manual_locked_at TEXT;',
   // Schichtübergabe: festgehaltener offener Stand je Filiale (und Gesellschaft), Tag und Schicht. Nur anfügen: eine Berichtigung ist eine neue
   // Fassung (nur bis zur Bestätigung), bestätigt wird genau einmal und nie durch die übergebende Person. Störungstexte stehen nie im Stand.
   // Ausnahmen, sonst lehnt die Datenbank alles ab: eine Notiz schwärzen (nur leeren, mit Zeitpunkt) und Löschen nach einer eingestellten Frist.

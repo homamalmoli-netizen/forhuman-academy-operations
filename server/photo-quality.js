@@ -9,8 +9,9 @@ function chunk(type,data){const t=Buffer.from(type);const b=Buffer.alloc(data.le
 function paeth(a,b,c){const p=a+b-c,pa=Math.abs(p-a),pb=Math.abs(p-b),pc=Math.abs(p-c);return pa<=pb&&pa<=pc?a:pb<=pc?b:c;}
 export function inspectPhoto(buf){
  if(buf.length>5*1024*1024||!buf.subarray(0,8).equals(SIG))throw Error('photo_format');
- let w,h,bpp,header=false,end=false;const idat=[];
+ let w,h,bpp,header=false,end=false,parts=0;const idat=[];
  for(let i=8;i+12<=buf.length;){
+  if(++parts>MAX_PARTS)throw Error('photo_format');
   const n=buf.readUInt32BE(i),stop=i+12+n;if(stop>buf.length)throw Error('photo_format');
   const type=buf.toString('ascii',i+4,i+8),d=buf.subarray(i+8,i+8+n);
   if(crc32(buf.subarray(i+4,i+8+n))!==buf.readUInt32BE(i+8+n))throw Error('photo_format');
@@ -45,11 +46,13 @@ export function inspectPhoto(buf){
 // inspectPhoto oben nimmt nur die Kamerabilder der Pflichtfotos an (PNG, feste Größe, Helligkeit) und würde normale Handyfotos ablehnen.
 // Hier bleibt das Bild unverändert; behalten wird nur, was zur Darstellung nötig ist. Unlesbarer Aufbau → Fehler, nie ungeprüft speichern.
 const broken = () => Error('photo_format');
+// Echte Fotos haben höchstens einige tausend Blöcke; Millionen kleinster Blöcke würden den Server aufhalten
+const MAX_PARTS = 10_000;
 const PNG_KEEP = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'iCCP', 'sBIT', 'bKGD', 'pHYs']);
 function stripPng(buf) {
   const out = [SIG];
-  for (let i = 8, first = true; ; first = false) {
-    if (i + 12 > buf.length) throw broken();
+  for (let i = 8, n = 0, first = true; ; first = false) {
+    if (++n > MAX_PARTS || i + 12 > buf.length) throw broken();
     const stop = i + 12 + buf.readUInt32BE(i), type = buf.toString('latin1', i + 4, i + 8);
     if (stop > buf.length || (first && type !== 'IHDR')) throw broken();
     if (PNG_KEEP.has(type)) out.push(buf.subarray(i, stop));
@@ -67,18 +70,21 @@ function orientation(seg) {
   return 1;
 }
 function stripJpeg(buf) {
-  const out = []; let turn = 1, scan = false, i = 2;
+  const out = []; let turn = 0, scan = false, i = 2, n = 0;
   const starts = (d, s) => d.toString('latin1', 0, s.length) === s;
   for (;;) {
+    if (++n > MAX_PARTS) throw broken();
+    while (buf[i] === 0) i++; // manche Kameras füllen zwischen den Segmenten mit Nullbytes auf
     if (i >= buf.length && scan) break; // abgebrochene Übertragung nach den Bilddaten: Ende wird ergänzt
     if (buf[i] !== 0xff) throw broken();
     while (buf[i] === 0xff) i++;
     const m = buf[i++];
     if (m === 0xd9) break; // alles nach dem Bildende (z. B. zweites Bild mit eigenem EXIF) entfällt
+    if (m === 0x01) continue; // TEM: Marker ohne Inhalt
     if (m === undefined || m < 0xc0 || (m >= 0xd0 && m <= 0xd8) || i + 2 > buf.length) throw broken();
     const stop = i + buf.readUInt16BE(i); if (stop < i + 2 || stop > buf.length) throw broken();
     const d = buf.subarray(i + 2, stop), seg = [Buffer.from([0xff, m]), buf.subarray(i, stop)];
-    if (m === 0xe1 && starts(d, 'Exif\0\0')) turn = orientation(d);
+    if (m === 0xe1 && !turn && starts(d, 'Exif\0\0')) turn = orientation(d);
     const app = m >= 0xe0 && m <= 0xef;
     if (app ? (m === 0xe0 && starts(d, 'JFIF\0')) || (m === 0xe2 && starts(d, 'ICC_PROFILE\0')) || (m === 0xee && starts(d, 'Adobe')) : m < 0xf0) out.push(...seg);
     i = stop;
@@ -96,8 +102,8 @@ const WEBP_KEEP = new Set(['VP8X', 'VP8 ', 'VP8L', 'ALPH', 'ANIM', 'ANMF', 'ICCP
 function stripWebp(buf) {
   const out = [Buffer.from('WEBP')], end = 8 + buf.readUInt32LE(4); let image = false;
   if (end > buf.length) throw broken();
-  for (let i = 12; i < end;) {
-    if (i + 8 > end) throw broken();
+  for (let i = 12, parts = 0; i < end;) {
+    if (++parts > MAX_PARTS || i + 8 > end) throw broken();
     const type = buf.toString('latin1', i, i + 4), n = buf.readUInt32LE(i + 4), stop = i + 8 + n + (n % 2);
     if (i + 8 + n > end) throw broken();
     if (WEBP_KEEP.has(type)) {

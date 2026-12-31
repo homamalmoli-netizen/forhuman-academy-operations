@@ -339,6 +339,27 @@ test('Von Hand gesperrt bleibt gesperrt; POS-Sperre hebt nur die Zentrale auf', 
   } finally { await t.close(); }
 });
 
+test('Erst von Hand gesperrt, dann im POS entfallen: beide Sperren gelten, die Leitung gibt nicht frei', async () => {
+  const t = await setup();
+  try {
+    const { admin, pos, srv } = t, mgr = await srv.client().as('manager_halle');
+    const alle = [person('ref-gggg-0001', 'Ada', 'Beispiel', 'kitchen', [11]), person('ref-gggg-0002', 'Bea', 'Beispiel', 'kitchen', [11]), person('ref-gggg-0003', 'Cem', 'Beispiel', 'kitchen', [11])];
+    pos.state.staff = alle; await sync(admin, { create: 'all' });
+    const [ada, bea] = ['ada.beispiel', 'bea.beispiel'].map((n) => uid(srv.db, n)), set = (id, active) => mgr.post(`/api/staff/${id}/active`, { active });
+    const stand = (id) => ({ ...srv.db.prepare('SELECT active, pos_deactivated_at IS NOT NULL AS pos FROM users WHERE id = ?').get(id) });
+    assert.equal((await set(ada, false)).status, 200);
+    pos.state.staff = [alle[2]];
+    assert.equal((await sync(admin)).data.locked, 1); // Bea; Ada war schon gesperrt
+    assert.deepEqual([stand(ada), stand(bea)], [{ active: 0, pos: 1 }, { active: 0, pos: 1 }]);
+    assert.equal((await set(ada, true)).data.error, 'pos_locked');
+    // zurück im POS: Bea wird frei, die Handsperre von Ada bleibt – jetzt darf die Leitung sie wieder aufheben
+    pos.state.staff = alle;
+    assert.equal((await sync(admin)).data.reactivated, 1);
+    assert.deepEqual([stand(ada), stand(bea)], [{ active: 0, pos: 0 }, { active: 1, pos: 0 }]);
+    assert.equal((await set(ada, true)).status, 200);
+  } finally { await t.close(); }
+});
+
 test('Verknüpfte Person ohne zugeordnete Filiale verliert den Zugang; leere POS-Liste braucht Bestätigung', async () => {
   const t = await setup();
   try {

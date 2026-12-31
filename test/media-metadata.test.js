@@ -36,3 +36,21 @@ test('JPEG, PNG und WEBP: Zusatzdaten sind weder gespeichert noch abrufbar, das 
     for (const data of [Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff]), exif]), png().subarray(0, 40), webp().subarray(0, 24)]) assert.equal((await up(data, 'image/jpeg', 'evidence')).data.error, 'file_type');
   } finally { await srv.close(); }
 });
+
+test('Kleine Unsauberkeiten echter Kameras sind erlaubt; Unmengen kleinster Blöcke werden abgelehnt', async () => {
+  const srv = await startServer();
+  try {
+    const emp = await srv.client().as('employee_halle');
+    const up = (data) => emp.req('POST', `/api/media?branch=${HALLE}&purpose=evidence`, undefined, { raw: { data, type: 'image/jpeg' } });
+    const j = testJpeg([[0xe1, exif]]), kopf = j.subarray(0, 2), rest = j.subarray(2), bild = testJpeg().subarray(2);
+    const app0 = 2 + rest.readUInt16BE(2); // Ende des ersten Segments
+    for (const zwischen of [Buffer.alloc(3), Buffer.from([0xff, 0x01]), Buffer.from([0, 0xff, 0x01, 0, 0])]) {
+      const r = await up(Buffer.concat([kopf, rest.subarray(0, app0), zwischen, rest.subarray(app0)])); assert.equal(r.status, 200, zwischen.toString('hex'));
+      const f = readFileSync(join(srv.uploadDir, srv.db.prepare('SELECT storage_key k FROM media WHERE id = ?').get(r.data.id).k)); assert.equal(f.includes('GPS-GEHEIM'), false); assert.ok(f.includes(Buffer.alloc(200, 1)));
+    }
+    assert.equal((await up(Buffer.concat([kopf, Buffer.from([7]), rest]))).data.error, 'file_type'); // anderes als Nullbytes: weiter abgelehnt
+    const viele = (b) => Buffer.concat(Array(200_000).fill(b)), w = webp(), mitte = Buffer.concat([Buffer.from('WEBP'), viele(riff('JUNK', Buffer.alloc(0))), w.subarray(12)]);
+    for (const data of [Buffer.concat([kopf, viele(Buffer.from([0xff, 0xfe, 0, 2])), bild]), Buffer.concat([kopf, viele(Buffer.from([0xff, 0x01])), bild]), png(viele(pngChunk('tEXt', Buffer.alloc(0)))), riff('RIFF', mitte)]) assert.equal((await up(data)).data.error, 'file_type');
+    assert.equal((await up(png(...Array(3000).fill(pngChunk('IDAT', Buffer.from('BILD')))))).status, 200); // große Fotos haben viele normale Blöcke
+  } finally { await srv.close(); }
+});
