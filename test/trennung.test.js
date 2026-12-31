@@ -19,7 +19,7 @@ async function aufbau(s) {
   assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 200);
   const halle = db.prepare('SELECT DISTINCT user_id AS id FROM memberships WHERE branch_id = ?').all(HALLE).map((r) => r.id);
   const e = await s.client().as('employee_halle'), m = await s.client().as('manager_halle');
-  for (const b of [HALLE, LEUNA]) await admin.get(`/api/shift?branch=${b}&shift=open`);
+  for (const b of [HALLE, LEUNA]) await admin.get(`/api/shift/tasks?branch=${b}&shift=open`);
   const photo = await e.photo(HALLE, 'problem'); await e.photo(HALLE, 'certificate');
   await e.post('/api/problems', { branch: HALLE, description: `${SPUR} Störung`, media_id: photo });
   await m.post('/api/pest/points', { branch: HALLE, code: `${SPUR}-1`, location: `${SPUR}-Ort`, kind: 'monitor' });

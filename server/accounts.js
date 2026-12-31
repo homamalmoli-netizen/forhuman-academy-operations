@@ -69,6 +69,7 @@ export function issueInvite(db, userId, purpose, by) {
 
 export function registerAccounts({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound, notify, setCookie }) {
   const manageable = (actor, targetId) => {
+    if (db.prepare('SELECT 1 FROM users WHERE id = ? AND deleted_at IS NOT NULL').get(targetId)) throw notFound(); // gelöschtes Konto
     if (actor.is_admin) return true;
     const t = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(targetId);
     if (!t || t.is_admin) return false;
@@ -134,7 +135,7 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     // Vom POS gesperrt (fehlt dort): nur der Betreiber darf wieder freigeben. Manuelle Sperre hat Vorrang vor dem Abgleich.
     if (active && !u.is_admin && db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_deactivated_at IS NOT NULL').get(id)) throw new HttpError(403, 'pos_locked', 'Dieses Konto wurde durch den POS-Abgleich gesperrt. Freigabe nur durch die Zentrale.');
     tx(db, () => {
-      db.prepare('UPDATE users SET active = ?, pos_deactivated_at = NULL WHERE id = ?').run(active, id);
+      db.prepare('UPDATE users SET active = ?, pos_lock_exempt = (? = 1 AND (pos_deactivated_at IS NOT NULL OR (active = 1 AND pos_lock_exempt = 1))), pos_deactivated_at = NULL WHERE id = ?').run(active, active, id);
       if (!active) {
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
         db.prepare('UPDATE invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(new Date().toISOString(), id);
@@ -151,6 +152,8 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     const branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin');
     if (!manageable(u, id) || id === u.id) throw new HttpError(403, 'forbidden', 'Keine Berechtigung');
     const allowed = u.is_admin ? ['employee', 'shift_lead', 'trainer', 'manager'] : ['employee', 'shift_lead', 'trainer'];
+    // Bei verbundener Kasse: Wer weder dort verknüpft ist noch hier schon dazugehört, kommt auch nicht über eine Rolle in die Gesellschaft
+    if (!db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_staff_ref IS NOT NULL').get(id) && !db.prepare('SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ? AND b.company_id = (SELECT company_id FROM branches WHERE id = ?)').get(id, branchId)) posLeads(db, branchId, HttpError);
     const roles = [...new Set((Array.isArray(ctx.body.roles) ? ctx.body.roles : []).filter((r) => allowed.includes(r)))];
     tx(db, () => {
       db.prepare(`DELETE FROM memberships WHERE user_id = ? AND branch_id = ? ${u.is_admin ? '' : "AND role <> 'manager'"}`).run(id, branchId);

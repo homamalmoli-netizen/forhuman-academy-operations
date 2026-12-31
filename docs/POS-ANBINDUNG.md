@@ -7,11 +7,12 @@ Lesekopien und bucht dort nichts. Ohne Anbindung arbeitet die Academy allein wei
 | Bereich | Verhalten |
 |---|---|
 | Verbindung | je Gesellschaft, nur der Betreiber; Schlüssel verschlüsselt (`POS_KEY_SECRET`) |
-| Automatischer Abgleich | alle 15 Minuten, abschaltbar. Neue Personen werden nur gemeldet. Würden ungewöhnlich viele Konten gesperrt, hält er an |
+| Automatischer Abgleich | alle 15 Minuten, abschaltbar. Neue Personen werden nur gemeldet. Er sperrt höchstens 2 Konten (oder 10 %) in 24 Stunden und meldet jede Sperre; darüber hält er an und wartet auf den Betreiber. Unlesbare Angaben brechen ab, nichts wird geändert. Hochstufungen zur Filialleitung bestätigt der Betreiber von Hand |
 | Mitarbeiter | nur im POS anlegen. In der Academy sind Neuanlagen dann gesperrt; die Selbstregistrierung ist ein Antrag, den der Betreiber einer Person im POS zuordnet. Name, Rolle und Filialen kommen aus dem POS |
-| Sperren | fehlt eine Person im POS, wird ihr Konto gesperrt. Eine Massensperre von Hand gilt nur für genau die gesehene Liste |
-| Schichtplan | „wer ist da“ in der Aufgabenverteilung: Öffnung = Beginn in den ersten zwei Stunden des Tages, Schließung = Ende in den letzten zwei Stunden, Betrieb = alle Eingeplanten. Eingetragene Abwesenheit geht vor |
-| Tagesinventur | der Betreiber wählt je Gesellschaft Artikel des POS. Ohne Auswahl gilt die Liste der Academy. Die Abgabe geht als Zählvorschlag ans POS; gebucht wird nur dort. Hat sich der Bestand seit dem Öffnen geändert, lehnt das POS ab |
+| Sperren | fehlt eine Person im POS, wird ihr Konto gesperrt. Gibt der Betreiber sie frei, gilt das, bis sie wieder im POS steht. Eine Massensperre von Hand gilt nur für genau die gesehene Liste |
+| Schichtplan | „wer ist da“ in der Aufgabenverteilung: Öffnung = Beginn in den ersten zwei Stunden des Tages, Schließung = Ende in den letzten zwei Stunden, Betrieb = alle Eingeplanten. Reine Nachtdienste (Beginn 22 bis 5 Uhr) zählen nicht für Öffnung und Schließung. Eingetragene Abwesenheit geht vor; Zuweisungen von Hand bleiben, auch wenn die Person nicht im Plan steht |
+| Tagesinventur | der Betreiber wählt je Gesellschaft Artikel des POS. Ohne Auswahl gilt die Liste der Academy. Die Abgabe geht als Zählvorschlag ans POS; gebucht wird nur dort. Ob sich der Bestand seit dem Zählen geändert hat, prüft das POS erst beim Übernehmen; das Ergebnis steht dort, nicht in der Academy. Kommt ein Vorschlag nicht an, bekommt die Leitung eine Meldung. Sie kann die Zählung des Tages neu öffnen. Ändert sich der Bestand zwischen Entwurf und Abgabe, muss neu gezählt werden |
+| Fleisch-Auswertung | läuft mit Kassenartikeln weiter, wenn der Betreiber ihnen bei der Auswahl den Fleischartikel der Academy zuordnet (g/kg und ml/l werden umgerechnet). Ohne Zuordnung fehlt der Artikel in der Auswertung |
 | Bestand | Anzeige aus dem POS; eigene Zählungen der Academy bleiben erhalten |
 | Schulungsstand | bestanden, Datum, Bereiche. Automatisch bei Änderung, sonst einmal am Tag |
 
@@ -21,6 +22,6 @@ Keine Arbeitszeiten, Pausen, Lohn- oder Kontaktdaten. Fällt das POS aus, gelten
 ## Kontolöschung
 
 Gesperrte Konten werden 90 Tage nach der Sperre gelöscht: Name, Benutzername, Zugang, Rollen, Nachweise samt Dateien,
-Führerschein-Angaben, Registrierung, POS-Kennung. HACCP- und Reinigungsnachweise bleiben und zeigen „Gelöschtes Konto“.
+Führerschein-Angaben, Registrierung, POS-Kennung, Meldungen über die Person und ihr Name in Störungsverläufen. HACCP- und Reinigungsnachweise bleiben und zeigen „Gelöschtes Konto“.
 Betreiber und Gesellschafts-Admins werden nie automatisch gelöscht. Grenzen: Das unveränderliche Protokoll und bereits
 erstellte Tagesberichte können ältere Namen enthalten; dafür ist eine Frist noch festzulegen (Datenschutz-Prüfung).

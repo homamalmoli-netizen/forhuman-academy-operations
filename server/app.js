@@ -235,7 +235,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   const mediaInBranch = (mediaId, branchId) => {
     if (mediaId == null) return null;
     const m = db.prepare('SELECT * FROM media WHERE id = ?').get(Number(mediaId));
-    if (!m || m.branch_id !== branchId || m.purged_at || m.purpose === 'photo_control') throw bad('media', 'Foto ungültig');
+    if (!m || m.branch_id !== branchId || m.purged_at || ['photo_control', 'certificate'].includes(m.purpose)) throw bad('media', 'Foto ungültig');
     return m.id;
   };
 

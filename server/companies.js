@@ -93,6 +93,8 @@ export function registerCompanies({ route, db, needUser, needAdmin, HttpError, b
     const u = needAdmin(ctx);
     const c = company(ctx.params.id);
     const n = db.prepare('DELETE FROM company_admins WHERE company_id = ? AND user_id = ?').run(c.id, Number(ctx.params.user)).changes;
+    // Als Gesellschafts-Admin war das Konto vor der Löschung geschützt: Die Frist gesperrter Konten beginnt erst jetzt
+    if (n) db.prepare('UPDATE users SET deactivated_at = ? WHERE id = ? AND active = 0').run(new Date().toISOString(), Number(ctx.params.user));
     if (n) audit(db, { actor: u.id, action: 'company_admin_remove', entity: 'company', id: c.id, payload: { user_id: Number(ctx.params.user) } });
     return view(company(c.id), true);
   });

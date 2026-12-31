@@ -13,25 +13,35 @@ export async function runPosAuto({ db, posApi, posData }) {
   } finally { running.delete(db); }
 }
 
+const STEP = { info: 'Verbindung', staff: 'Mitarbeiter', shifts: 'Schichtplan', counts: 'Zählungen', stock: 'Bestand', training: 'Schulungsstand' };
+const WHY = { pos_unreachable: 'POS nicht erreichbar', pos_key: 'POS lehnt den Schlüssel ab', pos_disabled: 'im POS ausgeschaltet', pos_rate: 'zu viele Abrufe', pos_error: 'POS meldet einen Fehler', pos_response: 'Antwort des POS nicht lesbar', pos_version: 'unbekannte Fassung der Schnittstelle',
+  pos_changed: 'Verbindung wurde gerade geändert', pos_not_configured: 'Adresse oder Schlüssel fehlt', pos_secret_missing: 'Server-Geheimnis fehlt', pos_rejected: 'vom POS abgelehnt' };
+const plain = (e) => { const [a, b] = e.split(':'); return `${STEP[a] || a} (${WHY[b] || 'unbekannter Fehler'})`; };
+
 async function runCompany({ db, posApi, posData, cid }) {
-  const res = { company_id: cid, done: [], errors: [], fresh: 0 }, still = () => posApi.conn(cid)?.enabled === 1;
+  const res = { company_id: cid, done: [], errors: [], fresh: 0, locked: 0, held: 0, exempt: 0 }, still = () => posApi.conn(cid)?.enabled === 1;
   const step = async (name, fn) => { if (!still()) return; try { const r = await fn(); res.done.push(name); return r; } catch (e) { res.errors.push(`${name}:${/^[a-z_]{2,40}$/.test(e?.code || '') ? e.code : 'fehler'}`); } };
   const info = await step('info', () => posApi.info(cid));
   if (info) {
-    if (info.data.staff) res.fresh = (await step('staff', () => posApi.syncStaff({ id: cid }, null)))?.fresh ?? 0;
+    if (info.data.staff) { const r = await step('staff', () => posApi.syncStaff({ id: cid }, null)); if (r) Object.assign(res, { fresh: r.fresh, locked: r.locked, held: r.held_leads, exempt: r.exempt }); }
     if (info.data.shifts) await step('shifts', () => posData.syncShifts(cid, null));
     if (info.data.stock) { await step('counts', () => posData.resendCounts(cid)); await step('stock', () => posData.syncStock(cid, null)); }
     if (info.data.training) await step('training', () => posData.pushTraining(cid, null));
   }
   const mass = res.errors.includes('staff:mass_lock');
   const note = [mass ? 'Mitarbeiter-Abgleich angehalten: Es würden ungewöhnlich viele Konten gesperrt. Bitte von Hand prüfen.' : '', res.fresh ? `${res.fresh} neue Mitarbeiter im POS warten auf Zuordnung.` : '',
-    res.errors.some((e) => e !== 'staff:mass_lock') ? `Nicht abgeglichen: ${res.errors.filter((e) => e !== 'staff:mass_lock').join(', ')}` : ''].filter(Boolean).join(' ') || null;
+    res.locked ? `${res.locked} Konten gesperrt, weil sie im POS nicht mehr aktiv sind.` : '', res.held ? `${res.held} Hochstufungen zur Filialleitung warten auf den Abgleich von Hand.` : '',
+    res.exempt ? `${res.exempt} Konten fehlen im POS, sind aber von der Zentrale freigegeben.` : '',
+    res.errors.some((e) => e !== 'staff:mass_lock') ? `Nicht abgeglichen: ${res.errors.filter((e) => e !== 'staff:mass_lock').map(plain).join(', ')}` : ''].filter(Boolean).join(' ') || null;
   db.prepare('UPDATE pos_connections SET auto_at = ?, auto_note = ? WHERE company_id = ?').run(new Date().toISOString(), note, cid);
-  // Betreiber einmal am Tag erinnern
-  if (mass || res.fresh) {
-    const branch = db.prepare('SELECT id FROM branches WHERE company_id = ? AND active = 1 ORDER BY id').get(cid), day = new Date().toISOString().slice(0, 10);
-    if (branch) for (const a of db.prepare('SELECT id FROM users WHERE is_admin = 1 AND active = 1').all())
-      db.prepare("INSERT OR IGNORE INTO notifications (branch_id, kind, message, ref, user_id, audience) VALUES (?,'pos',?,?,?,'admin')").run(branch.id, mass ? 'POS-Abgleich angehalten: ungewöhnlich viele Sperren – bitte prüfen' : 'Neue Mitarbeiter im POS warten auf Zuordnung', `remind:pos:${cid}:${mass ? 'mass' : 'fresh'}:${day}:${a.id}`, a.id);
-  }
+  // Betreiber benachrichtigen: jede Sperre sofort, alles andere einmal am Tag
+  const at = new Date().toISOString(), day = at.slice(0, 10), news = [
+    mass && ['mass', day, 'POS-Abgleich angehalten: ungewöhnlich viele Sperren – bitte prüfen'],
+    !mass && res.fresh && ['fresh', day, 'Neue Mitarbeiter im POS warten auf Zuordnung'],
+    res.held && ['lead', day, 'Hochstufung zur Filialleitung im POS – bitte beim Mitarbeiter-Abgleich bestätigen'],
+    res.locked && ['locked', at, `POS-Abgleich: ${res.locked} ${res.locked === 1 ? 'Konto' : 'Konten'} gesperrt (im POS nicht mehr aktiv)`]].filter(Boolean);
+  const branch = news.length && db.prepare('SELECT id FROM branches WHERE company_id = ? AND active = 1 ORDER BY id').get(cid);
+  if (branch) for (const a of db.prepare('SELECT id FROM users WHERE is_admin = 1 AND active = 1').all()) for (const [kind, when, text] of news)
+    db.prepare("INSERT OR IGNORE INTO notifications (branch_id, kind, message, ref, user_id, audience) VALUES (?,'pos',?,?,?,'admin')").run(branch.id, text, `remind:pos:${cid}:${kind}:${when}:${a.id}`, a.id);
   return res;
 }

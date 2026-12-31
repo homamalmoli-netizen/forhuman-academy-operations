@@ -70,7 +70,7 @@ export function registerIncidents({ route, db, needUser, needBranch, HttpError, 
     const due = b.due_at !== undefined ? localToUtc(b.due_at) : p.due_at;
     tx(db, () => {
       db.prepare('UPDATE problems SET category = ?, priority = ?, assigned_to = ?, due_at = ? WHERE id = ?').run(cat, prio, who, due, p.id);
-      const changes = [cat !== p.category && `Kategorie ${cat}`, prio !== p.priority && `Priorität ${prio}`, who !== p.assigned_to && `Verantwortlich ${who ? db.prepare('SELECT display_name FROM users WHERE id = ?').get(who).display_name : '–'}`, due !== p.due_at && `Frist ${due || '–'}`].filter(Boolean);
+      const changes = [cat !== p.category && `Kategorie ${cat}`, prio !== p.priority && `Priorität ${prio}`, who !== p.assigned_to && `Verantwortlich ${who ? `#${who}` : '–'}`, due !== p.due_at && `Frist ${due || '–'}`].filter(Boolean);
       if (changes.length) event(db, p.id, u.id, 'update', changes.join(', '));
       if (who && who !== p.assigned_to) notify(db, branchId, 'problem', `Dir zugewiesen: ${p.description.slice(0, 80)}`, `remind:prob-assign:${p.id}:${who}`, who, 'staff');
       if (prio === 'critical' && p.priority !== 'critical') notify(db, branchId, 'critical', `Kritische Störung: ${p.description.slice(0, 80)}`, `remind:prob-critical:${p.id}`, null, 'manager');
@@ -106,7 +106,9 @@ export function registerIncidents({ route, db, needUser, needBranch, HttpError, 
     const p = load(ctx.params.id);
     const u = ctx.user;
     if (p.assigned_to !== u.id && p.reported_by !== u.id) needBranch(ctx, p.branch_id, 'manager', 'admin', 'shift_lead'); else needBranch(ctx, p.branch_id);
-    return db.prepare('SELECT e.action, e.note, e.created_at, u.display_name actor FROM problem_events e LEFT JOIN users u ON u.id = e.actor WHERE e.problem_id = ? ORDER BY e.id').all(p.id);
+    return db.prepare('SELECT e.action, e.note, e.created_at, u.display_name actor FROM problem_events e LEFT JOIN users u ON u.id = e.actor WHERE e.problem_id = ? ORDER BY e.id').all(p.id)
+      // gespeichert wird die Kontonummer, angezeigt der heutige Name (nach einer Kontolöschung „Gelöschtes Konto“)
+      .map((e) => ({ ...e, note: e.note?.replace(/(Verantwortlich )#(\d+)/, (_, t, id) => t + (db.prepare('SELECT display_name FROM users WHERE id = ?').get(Number(id))?.display_name ?? '–')) ?? null }));
   });
 
   // Mir zugewiesene Störungen (Mitarbeiter)

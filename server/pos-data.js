@@ -15,6 +15,13 @@ const text = (v, max) => typeof v === 'string' && v.length >= 1 && v.length <= m
 const AREA = /^[\p{L}\p{N} .+&()/-]+$/u;
 export const MAX_AREAS = 20, MAX_TRAINING_RECORDS = 200, MAX_COUNT_LINES = 500, SHIFT_PAST_DAYS = 7, SHIFT_DAYS = 35;
 
+/** Umrechnung Einheit der Kasse → Einheit der Academy; null = passt nicht zusammen */
+export function unitFactor(from, to) {
+  const a = String(from ?? '').trim().toLowerCase(), b = String(to ?? '').trim().toLowerCase(), base = { g: ['m', 1], kg: ['m', 1000], ml: ['v', 1], l: ['v', 1000] };
+  if (a === b) return 1;
+  return base[a] && base[b] && base[a][0] === base[b][0] ? base[a][1] / base[b][1] : null;
+}
+
 export class PosContractError extends Error {}
 const must = (ok, what) => { if (!ok) throw new PosContractError(what); };
 
@@ -153,14 +160,16 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
 
   // --- Zählung als Vorschlag ---------------------------------------------------------------
   const countView = (r) => ({ id: r.id, branch_id: r.branch_id, status: r.status, pos_id: r.pos_id, error: r.error, created_at: r.created_at, sent_at: r.sent_at, lines: JSON.parse(r.payload).lines.length });
+  const tellLead = (branchId, message, ref) => db.prepare("INSERT OR IGNORE INTO notifications (branch_id, kind, message, ref, audience) VALUES (?,'daily_inventory',?,?,'manager')").run(branchId, message, `remind:pos:${ref}`);
   // Senden. Gleiche externalId und gleicher Inhalt bei jeder Wiederholung – das POS legt nie doppelt an (Antwort `replayed`).
   async function sendCount(row, companyId) {
-    const set = (status, extra = {}) => db.prepare('UPDATE pos_count_proposals SET status = ?, pos_id = ?, error = ?, sent_at = ? WHERE id = ?').run(status, extra.posId ?? null, extra.error ?? null, status === 'sent' ? now() : null, row.id);
+    const set = (status, extra = {}) => db.prepare('UPDATE pos_count_proposals SET status = ?, pos_id = ?, error = ?, sent_at = ?, tried_at = ? WHERE id = ?').run(status, extra.posId ?? null, extra.error ?? null, status === 'sent' ? now() : null, now(), row.id);
     let r;
     try { r = await call(companyId, '/counts', { method: 'POST', body: JSON.parse(row.payload), raw: true }); }
     catch (e) { if (!(e instanceof HttpError)) throw e; set('pending', { error: e.code }); return; } // nicht erreichbar, 401/403/429/5xx: bleibt offen, später erneut senden
+    if ([400, 404, 409, 422].includes(r.status)) tellLead(row.branch_id, `Die Kasse hat eine Zählung nicht angenommen (${r.status === 409 ? 'zu viele offene Zählungen oder schon vorhanden' : r.status === 404 ? 'Artikel, Filiale oder Person gilt dort nicht mehr' : 'Angaben ungültig'}). Bitte prüfen und neu zählen.`, `count:${row.id}`);
     if ((r.status === 200 || r.status === 201) && int(r.data?.id, 1)) set('sent', { posId: r.data.id });
-    else if (r.status === 409) set('rejected', { error: 'pos_conflict' });      // Bestand hat sich geändert / zu viele offene Vorschläge
+    else if (r.status === 409) set('rejected', { error: 'pos_conflict' });      // zu viele offene Vorschläge oder Nummer schon mit anderem Inhalt vorhanden; der Bestandsvergleich folgt im POS erst beim Übernehmen
     else if (r.status === 404) set('rejected', { error: 'pos_unknown' });       // Filiale, Artikel oder Mitarbeiter-Kennung gilt im POS nicht (mehr)
     else if (r.status === 400 || r.status === 422) set('rejected', { error: 'pos_invalid' });
     else set('pending', { error: 'pos_response' });
@@ -263,16 +272,26 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   // --- Tagesinventur mit den Artikeln des POS (Betreiberentscheidung 23.12.2026) -----------
   // Welche Artikel täglich gezählt werden, legt die Zentrale je Gesellschaft fest. Ohne Auswahl gilt weiter die Liste der Academy.
   const selected = (cid) => { try { return JSON.parse(conn(cid)?.daily_items || '[]'); } catch { return []; } };
+  const meatMap = (cid) => { try { return JSON.parse(conn(cid)?.daily_meat || '{}'); } catch { return {}; } };
+  const meatItems = () => db.prepare('SELECT id, name, unit FROM items WHERE active = 1 AND meat = 1 ORDER BY name').all();
   route('GET', '/api/pos/connections/:company/daily-items', (ctx) => {
     needAdmin(ctx); const cid = company(ctx.params.company), on = new Set(selected(cid));
-    return db.prepare('SELECT s.pos_item_id, MIN(s.name) AS name, MIN(s.unit) AS unit, MIN(s.kind) AS kind FROM pos_stock s JOIN branches b ON b.id = s.branch_id WHERE b.company_id = ? GROUP BY s.pos_item_id ORDER BY name').all(cid).map((i) => ({ ...i, daily: on.has(i.pos_item_id) }));
+    return db.prepare('SELECT s.pos_item_id, MIN(s.name) AS name, MIN(s.unit) AS unit, MIN(s.kind) AS kind FROM pos_stock s JOIN branches b ON b.id = s.branch_id WHERE b.company_id = ? GROUP BY s.pos_item_id ORDER BY name').all(cid).map((i) => ({ ...i, daily: on.has(i.pos_item_id), meat_item_id: meatMap(cid)[i.pos_item_id] ?? null,
+      meat_options: meatItems().filter((m) => unitFactor(i.unit, m.unit) !== null) }));
   });
   route('PUT', '/api/pos/connections/:company/daily-items', (ctx) => {
     const u = needAdmin(ctx), cid = company(ctx.params.company), ids = ctx.body.items; enabled(cid);
     if (!Array.isArray(ids) || ids.length > MAX_COUNT_LINES || new Set(ids).size !== ids.length || !ids.every((i) => int(i, 1))) throw bad('items', `Höchstens ${MAX_COUNT_LINES} Artikel`);
     const known = new Set(db.prepare('SELECT DISTINCT s.pos_item_id AS id FROM pos_stock s JOIN branches b ON b.id = s.branch_id WHERE b.company_id = ?').all(cid).map((r) => r.id));
     if (!ids.every((i) => known.has(i))) throw bad('items', 'Artikel gehört nicht zum Bestand dieser Gesellschaft – bitte Bestand neu holen');
-    db.prepare('UPDATE pos_connections SET daily_items = ? WHERE company_id = ?').run(JSON.stringify(ids), cid);
+    // Fleisch: welcher Kassenartikel welchem Fleischartikel der Academy entspricht (je höchstens einmal, Einheit muss passen)
+    const meat = ctx.body.meat ?? {}, options = new Map(meatItems().map((m) => [m.id, m]));
+    if (typeof meat !== 'object' || Array.isArray(meat) || new Set(Object.values(meat)).size !== Object.keys(meat).length) throw bad('meat', 'Jeder Fleischartikel darf nur einmal zugeordnet werden');
+    for (const [k, v] of Object.entries(meat)) {
+      const units = db.prepare('SELECT DISTINCT s.unit FROM pos_stock s JOIN branches b ON b.id = s.branch_id WHERE b.company_id = ? AND s.pos_item_id = ?').all(cid, Number(k));
+      if (!ids.includes(Number(k)) || !options.has(v) || !units.every((x) => unitFactor(x.unit, options.get(v).unit) !== null)) throw bad('meat', 'Fleisch-Zuordnung ungültig: Artikel oder Einheit passt nicht');
+    }
+    db.prepare('UPDATE pos_connections SET daily_items = ?, daily_meat = ? WHERE company_id = ?').run(JSON.stringify(ids), JSON.stringify(meat), cid);
     audit(db, { actor: u.id, action: 'pos_daily_items', entity: 'company', id: cid, payload: { items: ids.length } });
     return { ok: true, items: ids.length };
   });
@@ -281,11 +300,18 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     const b = db.prepare('SELECT company_id, pos_store_id FROM branches WHERE id = ?').get(branchId);
     if (!b?.pos_store_id || !conn(b.company_id)?.enabled) return null;
     const on = new Set(selected(b.company_id)); if (!on.size) return null;
-    const list = db.prepare('SELECT pos_item_id, name, unit, kind, stock_version FROM pos_stock WHERE branch_id = ? ORDER BY kind, name, pos_item_id').all(branchId).filter((i) => on.has(i.pos_item_id));
+    const meat = meatMap(b.company_id);
+    const list = db.prepare('SELECT pos_item_id, name, unit, kind, stock_version FROM pos_stock WHERE branch_id = ? ORDER BY kind, name, pos_item_id').all(branchId).filter((i) => on.has(i.pos_item_id)).map((i) => ({ ...i, meat_item_id: meat[i.pos_item_id] ?? null }));
     return list.length ? list : null;
   };
   /** Abgegebene Tagesinventur als Zählvorschlag ans POS. Wirft nie: Die Abgabe in der Academy gilt in jedem Fall. */
   async function proposeDaily(branchId, userId, countId) {
+    const code = await sendDaily(branchId, userId, countId);
+    // 'pending' geht später von selbst hinaus, 'rejected' meldet sendCount – alles andere kommt nie an und braucht die Leitung
+    if (!['sent', 'pending', 'rejected'].includes(code)) tellLead(branchId, `Tagesinventur nicht an die Kasse gesendet: ${code === 'pos_not_linked' ? 'Das Konto der zählenden Person ist dort keiner Person zugeordnet' : code === 'pos_not_enabled' ? 'Die Anbindung ist ausgeschaltet' : code === 'pos_store_missing' ? 'Der Filiale ist keine POS-Filiale zugeordnet' : 'Artikel oder Angaben passen nicht mehr zum Bestand der Kasse'}. Bitte prüfen und neu zählen.`, `daily:${countId}:${now()}`);
+    return code;
+  }
+  async function sendDaily(branchId, userId, countId) {
     try {
       const b = posBranch(branchId), me = db.prepare('SELECT id, pos_company_id, pos_staff_ref FROM users WHERE id = ?').get(userId);
       if (!me?.pos_staff_ref || me.pos_company_id !== b.company_id) return 'pos_not_linked';
@@ -298,7 +324,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   /** Offene Vorschläge (POS war nicht erreichbar) noch einmal senden – gleicher Schlüssel, nie doppelt */
   async function resendCounts(cid) {
     purge();
-    for (const row of db.prepare("SELECT * FROM pos_count_proposals WHERE company_id = ? AND status = 'pending' ORDER BY id LIMIT 20").all(cid)) if (row.company_id === companyOf(row.branch_id)) await sendCount(row, cid);
+    for (const row of db.prepare("SELECT * FROM pos_count_proposals WHERE company_id = ? AND status = 'pending' ORDER BY tried_at IS NOT NULL, tried_at, id LIMIT 20").all(cid)) if (row.company_id === companyOf(row.branch_id)) await sendCount(row, cid);
   }
   return { syncShifts, syncStock, pushTraining, resendCounts, dailyList, proposeDaily };
 }

@@ -1531,6 +1531,12 @@ const MIGRATIONS = [
   );
   ALTER TABLE users ADD COLUMN deactivated_at TEXT;
   ALTER TABLE users ADD COLUMN deleted_at TEXT;
+  ALTER TABLE users ADD COLUMN pos_lock_exempt INTEGER NOT NULL DEFAULT 0; -- von der Zentrale trotz Fehlen im POS freigegeben
+  ALTER TABLE pos_count_proposals ADD COLUMN tried_at TEXT;
+  ALTER TABLE pos_connections ADD COLUMN daily_meat TEXT NOT NULL DEFAULT '{}'; -- Artikel des POS → Fleischartikel der Academy (für die Fleisch-Auswertung)
+  ALTER TABLE daily_count_pos_lines ADD COLUMN meat_item_id INTEGER REFERENCES items(id);
+  ALTER TABLE daily_count_pos_lines ADD COLUMN marinated INTEGER CHECK (marinated IS NULL OR marinated >= 0);
+  ALTER TABLE daily_counts ADD COLUMN pos_result TEXT; -- Ausgang der Übergabe an die Kasse
   UPDATE users SET deactivated_at = COALESCE(pos_deactivated_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE active = 0;
   CREATE TRIGGER users_deactivated AFTER UPDATE OF active ON users WHEN OLD.active IS NOT NEW.active
   BEGIN UPDATE users SET deactivated_at = CASE WHEN NEW.active = 0 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END WHERE id = NEW.id; END;
@@ -1539,19 +1545,27 @@ const MIGRATIONS = [
   BEGIN SELECT RAISE(ABORT, 'account_deleted'); END;`,
 ];
 
-export function openDb(file = ':memory:') {
+/** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */
+export function openDb(file = ':memory:', { upTo = MIGRATIONS.length } = {}) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
   db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)');
   const row = db.prepare('SELECT version FROM schema_version').get();
   let version = row ? row.version : 0;
   if (!row) db.prepare('INSERT INTO schema_version (version) VALUES (0)').run();
-  for (let i = version; i < MIGRATIONS.length; i++) {
-    tx(db, () => {
-      db.exec(MIGRATIONS[i]);
-      db.prepare('UPDATE schema_version SET version = ?').run(i + 1);
-    });
-  }
+  // SQLite verlangt für Umbauten an gefüllten Tabellen ausgeschaltete Fremdschlüssel (nur außerhalb einer Transaktion möglich).
+  // Dafür wird jeder Schritt vor dem Festschreiben geprüft; bei einer verletzten Verknüpfung wird er zurückgenommen und der Start bricht ab.
+  if (version < upTo) db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    for (let i = version; i < upTo; i++) {
+      tx(db, () => {
+        db.exec(MIGRATIONS[i]);
+        if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error(`Migration ${i + 1}: Verknüpfung verletzt, nichts geändert`);
+        db.prepare('UPDATE schema_version SET version = ?').run(i + 1);
+      });
+    }
+  } catch (e) { db.close(); throw e; }
+  db.exec('PRAGMA foreign_keys = ON');
   return db;
 }
 

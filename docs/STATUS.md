@@ -275,12 +275,12 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 auf dem Hauptstand zusammen
 
 | Bereich (Hauptauftrag #20) | Technisch | Nachweis |
 |---|---|---|
-| 1 POS-Anbindung | fertig | `test/pos-*.test.js`, `e2e/pos-sync.mjs`, `e2e/kasse-inventur.mjs`; Probe gegen die echte POS-Software lokal |
-| 2 Franchise-Verwaltung | fertig | `test/trennung.test.js`: jeder Weg mit fremder Filiale, fremden Konten und Nummern; `test/companies.test.js` |
+| 1 POS-Anbindung | fertig | `test/pos-*.test.js`, `e2e/pos-sync.mjs`, `e2e/kasse-inventur.mjs` (nachgebautes POS). Zusätzlich einmalige lokale Probe gegen die echte POS-Software, nicht im Repository |
+| 2 Franchise-Verwaltung | fertig | `test/trennung.test.js`: jeder Weg mit fremden Angaben; `test/trennung-gezielt.test.js`: gültige Eingaben gegen echte Datensätze, auch zwischen Filialen derselben Gesellschaft; `test/companies.test.js` |
 | 3 Personal und Schulungen | fertig | `test/registration.test.js`, `metro`, `haccp-exam`, `health-checklist`, `account-expiry` |
 | 4 HACCP | fertig | Kontrollen, Reinigung, Schädlinge, Schichtübergabe; Grenzwerte bleiben leer bis zur fachlichen Freigabe |
 | 5 KI-Fotokontrolle | fertig, KI aus | `test/ai-gateway.test.js`, `e2e/zentrale.mjs`; Freigabe nur durch einen Menschen |
-| 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Handy und Tablet `e2e/tablet.mjs` |
+| 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Update einer gefüllten Datenbank `test/migration.test.js`; Handy und Tablet `e2e/tablet.mjs` |
 
 **Fachlich offen (blockiert den echten Betrieb, nicht die Programmierung):** HACCP-Grenzwerte, Verbrauchsfristen, rechtliche
 Arbeitssperren, Datenschutz-Prüfung mit Hinweis an die Mitarbeiter, echte Medien und Herstellerunterlagen.

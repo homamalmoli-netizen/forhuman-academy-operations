@@ -1,6 +1,8 @@
 # Personal: Selbstregistrierung und Freigabe
 
-Nur Academy & Operations; keine POS-Verbindung und keine POS-Berechtigung.
+Gilt für Gesellschaften ohne verbundene Kasse. Ist die Kasse verbunden, wird die Registrierung zu „Konto beantragen“:
+Der Betreiber ordnet den Antrag einer Person im POS zu, Name, Rolle und Filialen kommen von dort (`docs/POS-ANBINDUNG.md`).
+Im POS selbst entsteht dadurch nichts.
 Dieses Repository betreibt eine Organisation je Datenbank, mit getrennten Filialrollen.
 Die Mitarbeiternummer ist der eindeutige Benutzername der Organisation (3–40 Zeichen,
 a-z, Ziffern, Punkt, Unterstrich, Bindestrich; führende Nullen bleiben erhalten).

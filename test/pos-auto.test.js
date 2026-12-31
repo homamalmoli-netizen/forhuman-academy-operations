@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { startServer, HALLE, LEUNA } from './helpers.js';
-import { plannedByPos, shiftCandidates } from '../server/assign.js';
+import { autoAssign, plannedByPos, shiftCandidates } from '../server/assign.js';
 import { berlinDate } from '../server/app.js';
 
 const KEY = `fha_${'k'.repeat(43)}`, SECRET = 'test-geheimnis-nur-fuer-automatische-tests-0123456789', REF = (c) => `st_${c.repeat(22)}`;
@@ -13,7 +13,7 @@ async function setup({ mail = false } = {}) {
   const st = { mode: 'ok', data: { staff: true, shifts: true, stock: true, training: true }, staff: [], shifts: [], stock: [{ storeId: 11, items: [item(501, 'Pommes'), item(502, 'Öl', { unit: 'ml' })] }, { storeId: 22, items: [item(501, 'Pommes'), item(777, 'Nur Leuna')] }], counts: [], calls: [], countStatus: 201 };
   const pos = createServer((req, res) => { let raw = ''; req.on('data', (c) => { raw += c; }); req.on('end', () => {
     const send = (s, b) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); }, p = new URL(req.url, 'http://x').pathname.replace('/api/academy/v1', '');
-    st.calls.push(p); if (st.mode === 'down') return send(500, {});
+    st.calls.push(p); st.onCall?.(); if (st.mode === 'down') return send(500, {});
     if (p === '/info') return send(200, { version: 1, stores: [{ id: 11, name: 'A' }, { id: 22, name: 'B' }], data: st.data });
     if (p === '/staff') return send(200, { version: 1, staff: st.staff });
     if (p === '/shifts') return send(200, { version: 1, shifts: st.shifts });
@@ -41,7 +41,7 @@ test('automatischer Abgleich: aktualisiert, sperrt und holt Daten; neue Personen
     assert.equal(srv.db.prepare('SELECT COUNT(*) n FROM users').get().n, users, 'legt nie selbst Konten an');
     assert.equal(srv.db.prepare('SELECT display_name d FROM users WHERE id = ?').get(uid('demo.mitarbeiter.halle')).d, 'Neuer Name'); assert.equal(srv.db.prepare('SELECT active a FROM users WHERE id = ?').get(uid('demo.trainer')).a, 0);
     assert.match((await conn()).auto_note, /1 neue Mitarbeiter/); assert.equal(srv.db.prepare('SELECT COUNT(*) n FROM pos_stock').get().n, 4);
-    await srv.posAuto(); assert.equal(srv.db.prepare("SELECT COUNT(*) n FROM notifications WHERE kind = 'pos'").get().n, 1, 'eine Meldung am Tag');
+    await srv.posAuto(); assert.equal(srv.db.prepare("SELECT COUNT(*) n FROM notifications WHERE kind = 'pos'").get().n, 2, 'neue Person einmal am Tag, dazu die Sperre');
     st.staff = []; const [m] = await srv.posAuto(); assert.deepEqual(m.errors, ['staff:mass_lock']); assert.match((await conn()).auto_note, /angehalten/); assert.equal(srv.db.prepare('SELECT COUNT(*) n FROM users WHERE pos_staff_ref IS NOT NULL AND active = 1').get().n, 2);
   } finally { await t.close(); }
 });
@@ -108,4 +108,80 @@ test('Aufgabenverteilung nutzt den Schichtplan; Abwesenheit geht vor; andere Fil
 test('unerwartete Eingaben bei der Anmeldung: Ablehnung statt Serverfehler', async () => {
   const s = await startServer();
   try { assert.equal((await s.client().post('/api/login', { username: { a: 1 }, password: [] })).status, 400); for (const persona of ['__proto__', 'constructor', { a: 1 }]) assert.equal((await s.client().post('/api/demo/session', { persona })).status, 400); } finally { await s.close(); }
+});
+test('automatische Sperren: nur einzelne je Tag, jede gemeldet; Unsinn vom POS sperrt niemanden', async () => {
+  const t = await setup();
+  try {
+    const { st, srv } = t, L = 'ABCDEFGHIJKLMNOP'.split('');
+    for (const c of L) { const id = Number(srv.db.prepare("INSERT INTO users (username, display_name, pos_company_id, pos_staff_ref) VALUES (?,?,1,?)").run(`p.${c.toLowerCase()}`, c, REF(c)).lastInsertRowid); srv.db.prepare("INSERT INTO memberships VALUES (?,?,'employee')").run(id, HALLE); }
+    const aktiv = () => srv.db.prepare('SELECT COUNT(*) n FROM users WHERE pos_staff_ref IS NOT NULL AND active = 1').get().n, alle = () => L.map((c) => person(c, c, 'X'));
+    for (const kaputt of [{ active: 'true' }, { active: undefined }, { storeIds: ['11'] }, { storeIds: null }]) { st.staff = alle(); Object.assign(st.staff[0], kaputt); assert.deepEqual((await srv.posAuto())[0].errors, ['staff:pos_response'], JSON.stringify(kaputt)); assert.equal(aktiv(), 16); }
+    st.staff = alle().slice(0, 8); assert.deepEqual((await srv.posAuto())[0].errors, ['staff:mass_lock'], 'halbe Belegschaft fehlt'); assert.equal(aktiv(), 16);
+    st.staff = alle().slice(0, 15); assert.equal((await srv.posAuto())[0].locked, 1); st.staff = alle().slice(0, 14); assert.equal((await srv.posAuto())[0].locked, 1);
+    st.staff = alle().slice(0, 13); assert.deepEqual((await srv.posAuto())[0].errors, ['staff:mass_lock'], 'Grenze gilt über 24 Stunden, nicht je Lauf'); assert.equal(aktiv(), 14);
+    assert.equal(srv.db.prepare("SELECT COUNT(*) n FROM notifications WHERE kind = 'pos' AND message LIKE '%1 Konto gesperrt%'").get().n, 2, 'jede Sperre gemeldet');
+  } finally { await t.close(); }
+});
+test('Freigabe durch die Zentrale hält; Hochstufung zur Leitung nur von Hand; Rollenwechsel im Protokoll; Abschalten mitten im Abruf', async () => {
+  const t = await setup();
+  try {
+    const { st, srv, admin, link, uid } = t, A = uid('demo.mitarbeiter.halle'), B = uid('demo.schichtfuehrer.halle'); link('demo.mitarbeiter.halle', 'A'); link('demo.schichtfuehrer.halle', 'B');
+    const akt = (id) => srv.db.prepare('SELECT active a FROM users WHERE id = ?').get(id).a, rollen = (id) => srv.db.prepare('SELECT role FROM memberships WHERE user_id = ? AND branch_id = ? ORDER BY role').all(id, HALLE).map((r) => r.role);
+    st.staff = [person('B', 'B', 'B')]; await srv.posAuto(); assert.equal(akt(A), 0); assert.equal((await admin.post(`/api/staff/${A}/active`, { active: true })).status, 200);
+    for (let i = 0; i < 2; i++) { const [r] = await srv.posAuto(); assert.deepEqual([akt(A), r.locked, r.exempt], [1, 0, 1]); }
+    st.staff = [person('A', 'A', 'A'), person('B', 'B', 'B')]; await srv.posAuto(); st.staff = [person('B', 'B', 'B')]; await srv.posAuto(); assert.equal(akt(A), 0, 'war wieder im POS: danach gilt das POS');
+    await admin.req('PUT', '/api/pos/connections/1', { role_map: { store_manager: 'manager', trainerin: 'trainer' } });
+    st.staff = [person('B', 'B', 'B', [11], { role: 'store_manager' })]; const vor = rollen(B), [r] = await srv.posAuto(); assert.equal(r.held, 1); assert.deepEqual(rollen(B), vor); assert.match((await t.conn()).auto_note, /Hochstufungen/);
+    assert.equal((await admin.post('/api/pos/connections/1/staff/sync', {})).status, 200); assert.deepEqual(rollen(B), ['manager']);
+    st.staff = [person('B', 'B', 'B', [11], { role: 'trainerin' })]; await srv.posAuto(); assert.ok(rollen(B).includes('trainer')); assert.match(srv.db.prepare("SELECT payload p FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC").get().p, /"from":"manager","to":"trainer"/);
+    // ohne Rolle anlegen und danach eine Rolle geben ist kein Umweg um „nur im POS anlegen“
+    const neu = (await admin.post('/api/admin/users', { username: 'ohne.rolle', display_name: 'Ohne', password: 'fiktiv-passwort-1' })).data.id; assert.equal((await admin.req('PUT', `/api/staff/${neu}/roles`, { branch: HALLE, roles: ['employee'] })).data.error, 'pos_leads');
+    // während des Abrufs abgeschaltet: Antwort wird verworfen
+    st.staff = []; st.stock[0].items[0].name = 'Neuer Name'; const vorher = srv.db.prepare('SELECT COUNT(*) n FROM users WHERE active = 1').get().n; st.onCall = () => srv.db.prepare('UPDATE pos_connections SET enabled = 0').run();
+    const syn = await admin.post('/api/pos/connections/1/staff/sync', { confirm_mass_lock: true }); assert.equal(syn.data.error, 'pos_changed'); assert.equal(srv.db.prepare('SELECT COUNT(*) n FROM users WHERE active = 1').get().n, vorher);
+    srv.db.prepare('UPDATE pos_connections SET enabled = 1').run(); assert.equal((await admin.post('/api/pos/connections/1/stock/sync', {})).data.error, 'pos_changed'); assert.equal(srv.db.prepare("SELECT 1 FROM pos_stock WHERE name = 'Neuer Name'").get(), undefined);
+  } finally { await t.close(); }
+});
+test('Tagesinventur mit Kassenartikeln: Artikel fällt weg, veralteter Entwurf, neu öffnen, Meldungen, Fleisch-Auswertung', async () => {
+  const t = await setup();
+  try {
+    const { st, srv, admin, link } = t, e = await srv.client().as('employee_halle'), m = await srv.client().as('manager_halle'), I = '/api/pos/connections/1/daily-items';
+    const D = async (s = 'early') => (await e.get(`/api/daily?branch=${HALLE}&shift=${s}`)).data, post = (lines, x = {}) => e.post('/api/daily', { branch: HALLE, shift: 'early', source: 'pos', submit: true, lines, ...x }), meldungen = () => srv.db.prepare("SELECT group_concat(message, '|') t FROM notifications WHERE kind = 'daily_inventory'").get().t || '';
+    link('demo.mitarbeiter.halle', 'A'); st.staff = [person('A', 'Demo', 'Koch')]; st.stock[0].items.push(item(503, 'Hähnchen')); await srv.posAuto();
+    const kg = srv.db.prepare("SELECT id FROM items WHERE meat = 1 AND unit = 'kg' ORDER BY id").all().map((r) => r.id), opt = (await admin.get(I)).data; assert.ok(opt.find((i) => i.pos_item_id === 503).meat_options.some((o) => o.id === kg[0])); assert.equal(opt.find((i) => i.pos_item_id === 502).meat_options.some((o) => o.id === kg[0]), false, 'ml passt nicht zu kg');
+    for (const meat of [{ 502: kg[0] }, { 777: kg[0] }, { 503: 999999 }, { 501: kg[0], 503: kg[0] }, []]) if (!Array.isArray(meat) || meat.length) assert.equal((await admin.req('PUT', I, { items: [501, 502, 503], meat })).status, 400, JSON.stringify(meat));
+    assert.equal((await admin.req('PUT', I, { items: [501, 502, 503], meat: { 503: kg[0] } })).status, 200);
+    // Entwurf, dann Verkauf (neuer Stand) und ein Artikel verschwindet
+    assert.equal((await post([{ item_id: 501, counted: 700, stock_version: 3 }, { item_id: 502, counted: 20, stock_version: 3 }], { submit: false })).status, 200);
+    st.stock[0].items = [item(501, 'Pommes', { stockVersion: 9 }), item(503, 'Hähnchen')]; await srv.posAuto();
+    const d = await D(); assert.deepEqual(d.items.map((i) => [i.item_id, i.counted, i.recount ?? null, i.meat]).sort(), [[501, null, 700, false], [503, null, null, true]], 'alte Menge wird nicht mit neuem Stand angeboten');
+    const r = await post([{ item_id: 501, counted: 650, stock_version: 9 }, { item_id: 503, counted: 4000, marinated: 1500, unusable: 500, stock_version: 3 }]); assert.equal(r.data.pos, 'sent'); assert.deepEqual(st.counts[0].lines.map((l) => [l.itemId, l.stockVersion]), [[501, 9], [503, 3]]);
+    assert.match(meldungen(), /Hähnchen \(500 g\)/); const rep = (await m.get(`/api/daily/report?branch=${HALLE}`)).data; const z = rep.meat.lines[0]; assert.deepEqual([z.unit, z.rest, z.marinated, z.unusable], ['kg', 4, 1.5, 0.5]); assert.deepEqual(rep.unusable.map((x) => ({ ...x })), [{ name: 'Hähnchen', unit: 'g', unusable: 500 }]); assert.deepEqual(rep.pos.map((x) => ({ ...x })), [{ shift: 'early', result: 'sent' }]);
+    // neu öffnen: nur Leitung der Filiale; neuer Vorschlag mit neuer Nummer
+    assert.equal((await e.post('/api/daily/reopen', { branch: HALLE, shift: 'early' })).status, 403); assert.equal((await (await srv.client().as('manager_leuna')).post('/api/daily/reopen', { branch: HALLE, shift: 'early' })).status, 403); assert.equal((await m.post('/api/daily/reopen', { branch: HALLE, shift: 'late' })).status, 409); assert.equal((await m.post('/api/daily/reopen', { branch: HALLE, shift: 'early' })).status, 200);
+    assert.match(srv.db.prepare("SELECT payload p FROM audit_log WHERE action = 'daily_reopen'").get().p, /"submitted_by":\d+/); st.countStatus = 409; const r2 = await post([{ item_id: 501, counted: 640 }, { item_id: 503, counted: 3900 }]); assert.equal(r2.data.pos, 'rejected'); assert.notEqual(st.counts[1].externalId, st.counts[0].externalId); assert.match(meldungen(), /nicht angenommen/);
+    // Spätschicht: Wareneingang und Verbrauch in kg gegen die vorige Kassenzählung; nicht verknüpftes Konto wird der Leitung gemeldet
+    st.countStatus = 201; srv.db.prepare("UPDATE users SET pos_company_id = NULL, pos_staff_ref = NULL WHERE username = 'demo.mitarbeiter.halle'").run(); await new Promise((x) => setTimeout(x, 5));
+    const r3 = await post([{ item_id: 501, counted: 1 }, { item_id: 503, counted: 2900 }], { shift: 'late' }); assert.equal(r3.data.pos, 'pos_not_linked'); assert.match(meldungen(), /keiner Person zugeordnet/); const l3 = (await m.get(`/api/daily/report?branch=${HALLE}`)).data.meat.lines[0]; assert.deepEqual([l3.start, l3.usage], [3.9, 1]);
+  } finally { await t.close(); }
+});
+test('halber Entwurf der Kassenliste wird nie als vollständig abgegeben, wenn die Kassenliste wegfällt', async () => {
+  const t = await setup();
+  try {
+    const { srv, admin } = t, e = await srv.client().as('employee_halle'); await srv.posAuto(); await admin.req('PUT', '/api/pos/connections/1/daily-items', { items: [501, 502] });
+    const b = { branch: HALLE, shift: 'early', source: 'pos', lines: [{ item_id: 501, counted: 5 }] }; await e.post('/api/daily', b); await admin.req('PUT', '/api/pos/connections/1/daily-items', { items: [] });
+    assert.equal((await e.get(`/api/daily?branch=${HALLE}&shift=early`)).data.source, 'academy'); assert.equal((await e.post('/api/daily', { ...b, submit: true })).data.error, 'daily_list_changed');
+  } finally { await t.close(); }
+});
+test('Schichtplan löst keine Zuweisung von Hand; Putzdienst in der Nacht bestimmt nicht die Schließung', async () => {
+  const t = await setup();
+  try {
+    const { st, srv, link, uid } = t, { db } = srv, day = berlinDate(), at = (h) => new Date(Date.parse(`${day}T00:00:00Z`) + h * 3600e3).toISOString(), shift = (c, a, b) => ({ staffRef: REF(c), storeId: 11, startsAt: at(a), endsAt: at(b), position: null });
+    link('demo.mitarbeiter.halle', 'A'); link('demo.schichtfuehrer.halle', 'B'); const [A, B] = [uid('demo.mitarbeiter.halle'), uid('demo.schichtfuehrer.halle')];
+    st.staff = [person('A', 'A', 'A'), person('B', 'B', 'B')]; st.shifts = [shift('B', 9, 20), shift('A', 22, 28)]; await srv.posAuto();
+    assert.deepEqual(plannedByPos(db, HALLE, day, 'close'), [B]); assert.deepEqual(plannedByPos(db, HALLE, day, 'open'), [B]);
+    const m = await srv.client().as('manager_halle'); await m.get(`/api/shift/tasks?branch=${HALLE}&shift=open`); const o = db.prepare("SELECT o.id FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id WHERE o.branch_id = ? AND o.work_date = ? AND o.shift = 'open' AND o.status = 'open' AND t.role <> 'shift_lead' LIMIT 1").get(HALLE, day).id;
+    const wer = () => db.prepare('SELECT assigned_to a FROM task_occurrences WHERE id = ?').get(o).a; db.prepare("UPDATE task_occurrences SET assigned_to = ?, assignment_mode = 'manual' WHERE id = ?").run(A, o);
+    autoAssign(db, HALLE, day, 'open'); assert.equal(wer(), A, 'Aushilfe bleibt zugewiesen'); db.prepare("INSERT INTO shift_presence (branch_id, work_date, shift, user_id, status, source, updated_by) VALUES (?,?,'open',?,'absent','manager',?)").run(HALLE, day, A, B); autoAssign(db, HALLE, day, 'open'); assert.notEqual(wer(), A, 'eingetragene Abwesenheit löst');
+  } finally { await t.close(); }
 });

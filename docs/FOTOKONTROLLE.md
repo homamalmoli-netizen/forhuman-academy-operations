@@ -29,14 +29,14 @@ Geräte-/Raumbestand und Datenschutz geprüft werden.
   oder manipulierte Bilder sind damit nicht zuverlässig erkennbar.
 - Lokale technische Qualitätsheuristik (Größe, Helligkeit, Kontrast, Detail).
   Keine Aussage über Hygiene oder tatsächliche Schädlinge ohne Sichtprüfung.
-- Zweite berechtigte Person der Filialleitung prüft alle Fotos, bestätigt
+- Eine zweite Person (Schichtleitung oder Leitung) prüft alle Fotos, bestätigt
   Datenschutz, gibt frei oder verlangt eine frische Runde. Eigene Freigabe
   gesperrt. Nach Freigabe schließt der Mitarbeiter seine bestehende Aufgabe
   inkl. Pflichtcheckliste ab. Neue Zuweisung/Nachreinigung erzwingt neue Bilder.
   Offene strikte Fotoaufgaben blockieren Schichtfreigabe. Alte Aufgabenberichte
   bleiben unverändert. Normale Sichtkontrolle ist keine Schädlingsfreiheits-
   bescheinigung, professionelle Überwachung bleibt erforderlich.
-- Fotos sind nur für Uploader und berechtigte Filialleitung abrufbar, keine
+- Fotos sind nur für Uploader, Schichtleitung und Leitung der Filiale abrufbar, keine
   HTTP-Zwischenspeicherung; vorhandene Medien-Aufbewahrungsfrist greift,
   gelöschte Bilder/Digests sind für neue Freigaben nicht gültig. Vor
   Produktivfreigabe Aufbewahrung, Backup-Löschung und Betriebsdatenschutz prüfen.
@@ -55,7 +55,7 @@ in der Demo immer.
   Firma und die Benutzernummer der prüfenden Person (ohne Namen). Keine Filiale, keine Namen.
 - Mögliche Ergebnisse: Schmutz, Schädlingsspuren, unklar, nichts Sichtbares, private Inhalte.
 - Das Ergebnis ist nur ein Hinweis. Freigeben kann nur ein Mensch, nie die eigenen Fotos. Bei einem
-  Verdacht muss die Freigabe begründet werden.
+  Verdacht der KI muss die Freigabe begründet werden. Meldet der Mitarbeiter selbst einen Verdacht, ist die Freigabe gesperrt.
 - Je Foto höchstens zwei KI-Versuche; nach einem brauchbaren Ergebnis keiner mehr. Auch eine unbrauchbare oder
   verlorene Antwort kostet. Während die KI prüft, kann der Vorgang nicht freigegeben werden.
 - Vor dem echten Einsatz: Datenschutz-Prüfung, Hinweis an die Mitarbeiter und Probe mit freigegebenen Testfotos.

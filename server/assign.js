@@ -12,23 +12,27 @@ import { dailyStatus } from './daily.js';
 
 const SHIFTS = ['open', 'run', 'close'];
 
+// Reine Nachtdienste (Beginn 22–5 Uhr, z. B. Putzdienst) bestimmen weder Öffnung noch Schließung, solange andere eingeplant sind
+const nightStart = (iso) => { const h = Number(new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', hour12: false }).format(new Date(iso)).slice(0, 2)); return h >= 22 || h < 5; };
+
 /** Wer laut Schichtplan des POS (nur Soll) in dieser Schicht da ist: Öffnung = Beginn in den ersten zwei Stunden des Tages,
  *  Schließung = Ende in den letzten zwei Stunden, Betrieb = alle Eingeplanten. */
 export function plannedByPos(db, branchId, date, shift) {
   const rows = db.prepare('SELECT s.user_id, s.starts_at, s.ends_at FROM pos_shifts s JOIN branches b ON b.id = s.branch_id AND b.company_id = s.company_id WHERE s.branch_id = ? AND s.starts_at >= ? AND s.starts_at < ?')
     .all(branchId, `${addDays(date, -1)}T00:00:00.000Z`, `${addDays(date, 2)}T00:00:00.000Z`).filter((r) => berlinDate(new Date(r.starts_at)) === date);
   if (!rows.length) return [];
-  const t = (v) => Date.parse(v), first = Math.min(...rows.map((r) => t(r.starts_at))), last = Math.max(...rows.map((r) => t(r.ends_at))), near = 2 * 3600e3;
-  return [...new Set(rows.filter((r) => shift === 'run' || (shift === 'open' ? t(r.starts_at) <= first + near : t(r.ends_at) >= last - near)).map((r) => r.user_id))];
+  const day = rows.filter((r) => !nightStart(r.starts_at)), base = shift === 'run' || !day.length ? rows : day;
+  const t = (v) => Date.parse(v), first = Math.min(...base.map((r) => t(r.starts_at))), last = Math.max(...base.map((r) => t(r.ends_at))), near = 2 * 3600e3;
+  return [...new Set(base.filter((r) => shift === 'run' || (shift === 'open' ? t(r.starts_at) <= first + near : t(r.ends_at) >= last - near)).map((r) => r.user_id))];
 }
 
-export function shiftCandidates(db, branchId, date, shift) {
+export function shiftCandidates(db, branchId, date, shift, { pos = true } = {}) {
   // Positionsplan zählt als eingeteilt; ausdrücklich "abwesend" schließt aus
   const fromPlan = db.prepare(`SELECT DISTINCT a.user_id FROM position_plans p JOIN position_assignments a ON a.plan_id = p.id
     WHERE p.branch_id = ? AND p.work_date = ? AND p.shift = ?`).all(branchId, date, shift).map((r) => r.user_id);
   const pres = db.prepare('SELECT user_id, status FROM shift_presence WHERE branch_id = ? AND work_date = ? AND shift = ?').all(branchId, date, shift);
   const absent = new Set(pres.filter((p) => p.status === 'absent').map((p) => p.user_id));
-  const ids = new Set([...fromPlan, ...plannedByPos(db, branchId, date, shift), ...pres.filter((p) => p.status === 'present').map((p) => p.user_id)]);
+  const ids = new Set([...fromPlan, ...(pos ? plannedByPos(db, branchId, date, shift) : []), ...pres.filter((p) => p.status === 'present').map((p) => p.user_id)]);
   return [...ids].filter((id) => !absent.has(id));
 }
 
@@ -67,8 +71,12 @@ export function autoAssign(db, branchId, date, shift, notify, { rebalance = fals
         }
       }
     }
+    // Von Hand zugewiesen (Tausch, Aushilfe, Nacharbeit): Fehlen im Schichtplan des POS löst nichts, nur Abwesenheit oder ein eigener Plan der Leitung
+    const own = shiftCandidates(db, branchId, date, shift, { pos: false });
+    const absent = new Set(db.prepare("SELECT user_id FROM shift_presence WHERE branch_id = ? AND work_date = ? AND shift = ? AND status = 'absent'").all(branchId, date, shift).map((r) => r.user_id));
+    const keep = (o) => o.assignment_mode === 'manual' && !own.length && !absent.has(o.assigned_to);
     for (const o of occs) {
-      if (o.assigned_to && !cands.includes(o.assigned_to)) {
+      if (o.assigned_to && !cands.includes(o.assigned_to) && !keep(o)) {
         db.prepare('UPDATE task_occurrences SET assigned_to = NULL, assignment_mode = NULL WHERE id = ?').run(o.id);
         o.assigned_to = null;
       }

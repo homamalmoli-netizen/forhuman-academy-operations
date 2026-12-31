@@ -35,16 +35,19 @@ try {
   const admin = await as('admin'); await admin.goto(srv.base + '/#/manage/users');
   const card = admin.locator('.pos-card').first(); await card.getByText('1 neue Mitarbeiter im POS warten auf Zuordnung').waitFor(); assert.ok(await card.locator('[name=auto_sync]').isChecked());
   await card.getByTestId('pos-daily-load').click(); const pick = card.locator('form[data-submit=pos-daily-save]'); await pick.waitFor();
-  for (const n of ['Pommes (fiktiv)', 'Frittieröl (fiktiv)']) await pick.getByText(n).click(); await pick.locator('button').click(); await admin.locator('.flash.ok', { hasText: '2 Artikel aus der Kasse' }).waitFor();
+  for (const n of ['Pommes (fiktiv)', 'Frittieröl (fiktiv)']) await pick.locator('label.check', { hasText: n }).click(); assert.equal(await pick.locator('[name=meat502]').count(), 0, 'ml ist kein Fleisch'); await pick.locator('[name=meat501]').selectOption({ index: 1 }); assert.ok(await breit(admin) <= 0); await pick.locator('button').click(); await admin.locator('.flash.ok', { hasText: '2 Artikel aus der Kasse' }).waitFor();
 
   const emp = await as('employee_halle'); await emp.goto(srv.base + '/#/daily/early');
   const form = emp.locator('form[data-submit=daily]'); await emp.getByText('Artikel aus der Kasse – bitte').waitFor(); assert.equal(await form.locator('.daily-row').count(), 2);
-  await form.locator('[name=c501]').fill('4200'); await form.locator('[name=c502]').fill('0'); assert.ok(await breit(emp) <= 0);
+  // Vergessener Artikel: Meldung in der Sprache der Person, die übrigen Eingaben bleiben stehen
+  await form.locator('[name=c501]').fill('4200'); await form.locator('button[value=submit]').click(); await emp.locator('.flash.error', { hasText: 'Noch nicht eingetragen: Frittieröl' }).waitFor(); assert.equal(await form.locator('[name=c501]').inputValue(), '4200');
+  await form.locator('[name=c502]').fill('0'); assert.ok(await breit(emp) <= 0);
   await emp.screenshot({ path: 'docs/screenshots/99-tagesinventur-kasse-mobile.png', fullPage: true });
   await form.locator('button[value=submit]').click(); await emp.locator('.flash', { hasText: 'An die Kasse gesendet.' }).waitFor();
   assert.deepEqual(counts[0].lines, [{ itemId: 501, quantity: 4200, stockVersion: 2 }, { itemId: 502, quantity: 0, stockVersion: 2 }]);
 
-  await admin.goto(srv.base + '/#/manage/daily'); await admin.getByText('in der Kasse, wartet dort auf Buchung').waitFor();
+  await admin.goto(srv.base + '/#/manage/daily'); await admin.getByText('an die Kasse übergeben – übernommen wird dort').waitFor(); assert.ok(await breit(admin) <= 0);
+  await admin.locator('form[data-submit=daily-reopen] button').click(); await admin.getByText('Zählung ist wieder offen').waitFor(); await emp.goto(srv.base + '/#/daily/late'); await emp.goto(srv.base + '/#/daily/early'); await form.locator('[name=c501]:enabled').waitFor(); assert.equal(await form.locator('[name=c501]').inputValue(), '4200');
   await admin.goto(srv.base + '/#/manage/lager'); await admin.getByText('Bestand aus der Kasse').waitFor(); assert.ok(await breit(admin) <= 0);
   await admin.goto(srv.base + '/#/manage/staff'); const step = admin.locator('form[data-submit=registration-pos]'); await step.locator('[name=branch]').selectOption(String(HALLE)); await step.locator('button').click();
   const ok = admin.locator('form[data-submit=registration-approve]'); await ok.locator('[name=staff_ref]').selectOption({ label: 'Ada Beispiel' }); assert.ok(await breit(admin) <= 0); await admin.screenshot({ path: 'docs/screenshots/100-konto-beantragt-mobile.png' });
