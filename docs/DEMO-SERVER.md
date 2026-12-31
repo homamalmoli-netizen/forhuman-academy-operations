@@ -26,8 +26,13 @@ Das GitHub-Projekt ist privat. Beim ersten Mal (und zum Umstellen einer älteren
 
 ```
 sudo git -C /opt/forhuman-academy-werkzeug pull --ff-only origin main
+```
+
+```
 sudo bash /opt/forhuman-academy-werkzeug/scripts/demo-update.sh --tests
 ```
+
+Jeden Kasten einzeln einfügen. Gibt es auf dem Server `/opt/forhuman-academy` (Echtbetrieb), stattdessen: [SERVER-ZUGANG.md](SERVER-ZUGANG.md), „Später aktualisieren“ in **Fall B**.
 
 Das Skript
 
@@ -72,6 +77,9 @@ Passwort davor (empfohlen):
 
 ```
 sudo apt install -y apache2-utils
+```
+
+```
 sudo htpasswd -c /etc/nginx/.forhuman-demo betreiber
 ```
 

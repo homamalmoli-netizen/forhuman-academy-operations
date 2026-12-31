@@ -114,6 +114,59 @@ describe('Skript und Anleitungen: kein Zugang ohne Anmeldung mehr, kein Token', 
   });
 });
 
+describe('Anleitung SERVER-ZUGANG.md', { skip: !hasTools && 'bash/git fehlt' }, () => {
+  const root = join(dirname(SCRIPT), '..');
+  const boxes = (t) => [...t.matchAll(/^```(\w*)\n([\s\S]*?)^```$/gm)].filter((m) => !['ini', 'nginx'].includes(m[1])).map((m) => m[2].trim());
+  const doc = readFileSync(join(root, 'docs/SERVER-ZUGANG.md'), 'utf8');
+
+  test('Kästen mit sudo haben nur eine Zeile (die Passwortfrage verschluckt sonst den Rest)', () => {
+    for (const f of ['docs/SERVER-ZUGANG.md', 'docs/DEMO-SERVER.md', 'docs/DEPLOYMENT.md']) {
+      const all = boxes(readFileSync(join(root, f), 'utf8')).filter((b) => /\bsudo\b/.test(b));
+      assert.ok(all.length > 0, f);
+      for (const b of all) { assert.equal(b.split('\n').length, 1, `${f}: ${b}`); assert.equal(spawnSync('bash', ['-n', '-c', b]).status, 0, `${f}: ${b}`); }
+    }
+  });
+
+  test('Fall A: Sicherung (A2, A3), Update und Rückweg (R1–R6) laufen genau so, wie sie dastehen', () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'fh-rueckweg-')));
+    try {
+      const app = join(base, 'app'), data = join(base, 'data'), backups = join(base, 'backups'), bin = join(base, 'bin'), log = join(base, 'log');
+      for (const d of [join(app, 'scripts'), join(data, 'uploads'), bin]) mkdirSync(d, { recursive: true });
+      const stub = (n, body) => writeFileSync(join(bin, n), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+      stub('sudo', 'exec "$@"'); stub('sleep', ':'); stub('curl', 'echo 200'); stub('chown', `echo "chown $*" >> '${log}'`);
+      stub('systemctl', `echo "systemctl $*" >> '${log}'; case "$1" in stop) echo inactive > '${base}/dienst' ;; start|restart) echo active > '${base}/dienst' ;; is-active) cat '${base}/dienst' ;; esac`);
+      const env = { PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, HOME: base, LANG: 'C.UTF-8' };
+      const go = (cmd) => { const r = spawnSync('bash', ['-c', cmd.replaceAll('/opt/forhuman-academy', app).replaceAll('/var/lib/forhuman', data).replaceAll('/var/backups/forhuman', backups)], { env, encoding: 'utf8' }); return r.stdout + r.stderr; };
+      const section = (from, to) => { const a = doc.indexOf(from), b = doc.indexOf(to, a + 1); assert.ok(a >= 0 && b > a, from); return boxes(doc.slice(a, b)); };
+      const git = (...a) => execFileSync('git', ['-C', app, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' }).trim();
+      const sql = (q) => execFileSync(process.execPath, ['--no-warnings', '-e', "const { DatabaseSync } = require('node:sqlite'); const d = new DatabaseSync(process.argv[1]); if (process.argv[2].startsWith('SELECT')) console.log(JSON.stringify(d.prepare(process.argv[2]).all())); else d.exec(process.argv[2]); d.close();", join(data, 'app.db'), q], { encoding: 'utf8' }).trim();
+      for (const f of ['backup.js', 'restore.js']) writeFileSync(join(app, 'scripts', f), readFileSync(join(root, 'scripts', f)));
+      writeFileSync(join(app, 'package.json'), '{"type":"module"}'); writeFileSync(join(app, 'code.txt'), 'alt');
+      execFileSync('git', ['init', '-q', '-b', 'main', app]); git('add', '-A'); git('commit', '-qm', 'alt'); const alt = git('rev-parse', 'HEAD');
+      sql("CREATE TABLE users (n TEXT); CREATE TABLE branches (n TEXT); CREATE TABLE task_occurrences (n TEXT); INSERT INTO users VALUES ('DEMO alt')");
+      writeFileSync(join(data, 'uploads', 'a.jpg'), 'alt'); writeFileSync(join(base, 'dienst'), 'active');
+
+      const a2 = section('**A2.', '**A3.'); assert.equal(a2.length, 1); assert.equal(go(a2[0]), 'Ende\n');
+      writeFileSync(join(app, 'code.txt'), 'von Hand'); assert.match(go(a2[0]), /code\.txt/); git('checkout', '-q', '--', 'code.txt');
+      const a3 = section('**A3.', '**A4.'); assert.equal(a3.length, 2); go(a3[0]); const noted = go(a3[1]);
+      assert.match(noted, new RegExp(`^Sicherung: ${backups}/\\d{4}-\\S+\nStand: ${alt}\n$`));
+
+      // Update: neuer Code, umgebaute Datenbank, neues Foto
+      writeFileSync(join(app, 'code.txt'), 'neu'); git('commit', '-qam', 'neu');
+      sql('ALTER TABLE users ADD COLUMN neu TEXT'); writeFileSync(join(data, 'uploads', 'a.jpg'), 'neu');
+
+      const back = section('### Zurück zum alten Stand (Fall A)', '## Fall B'); assert.equal(back.length, 6);
+      const out = back.map(go);
+      assert.equal(out[0], noted); assert.match(out[1], /^inactive$/m); assert.match(out[2], /HEAD is now at/);
+      assert.match(out[3], /Integrität ok[\s\S]*Wiederhergestellt\./); assert.equal(out[4], 'Rechte ok\n'); assert.equal(out[5], 'active\n200\n');
+      assert.equal(git('rev-parse', 'HEAD'), alt); assert.equal(readFileSync(join(app, 'code.txt'), 'utf8'), 'alt');
+      assert.equal(sql('SELECT * FROM users'), '[{"n":"DEMO alt"}]'); assert.equal(readFileSync(join(data, 'uploads', 'a.jpg'), 'utf8'), 'alt');
+      const l = readFileSync(log, 'utf8');
+      assert.ok(l.includes(`chown -R forhuman:forhuman ${data}\n`)); assert.ok(l.indexOf('systemctl stop') < l.indexOf('chown -R forhuman') && l.indexOf('chown -R forhuman') < l.indexOf('systemctl start'));
+    } finally { rmSync(base, { recursive: true, force: true }); }
+  });
+});
+
 // Ganzer Ablauf gegen einen lokalen SSH-Git-Server als Ersatz für GitHub. Root-Befehle (useradd, systemctl …) sind Attrappen.
 // Übersprungen wird nur, wo das technisch nicht geht (z. B. Dienstbenutzer ohne Shell auf dem Server) – in der CI nie.
 const SSHD = ['/usr/sbin/sshd', ...(process.env.PATH || '').split(':').map((d) => join(d, 'sshd'))].find((f) => existsSync(f));
@@ -130,7 +183,7 @@ describe('Demo-Skript: privates Projekt über Deploy-Key', { skip: !process.env.
   const commit = (n, server) => { if (server) writeFileSync(join(work, 'server/index.js'), server); writeFileSync(join(work, 'stand.txt'), String(n)); git('add', '-A'); git('commit', '-qm', `Stand ${n}`); git('push', '-q', bare, 'HEAD:main'); return git('rev-parse', 'HEAD'); };
   const makeScript = (fp) => { // nur die Konstanten austauschen, die Logik bleibt die echte
     let t = readFileSync(SCRIPT, 'utf8');
-    for (const [k, v] of Object.entries({ GITHUB_HOST: '"127.0.0.1"', GITHUB_PORT: port, GITHUB_USER: `"${me.username}"`, GITHUB_ED25519_FINGERPRINT: `"${fp}"`, KEY_DIR: `"${keys}"`, UNIT_TARGET: `"${units}"` })) {
+    for (const [k, v] of Object.entries({ GITHUB_HOST: '"127.0.0.1"', GITHUB_PORT: port, GITHUB_TIMEOUT: 2, GITHUB_USER: `"${me.username}"`, GITHUB_ED25519_FINGERPRINT: `"${fp}"`, KEY_DIR: `"${keys}"`, UNIT_TARGET: `"${units}"` })) {
       const re = new RegExp(`^${k}=.*$`, 'm'); assert.match(t, re, k); t = t.replace(re, () => `${k}=${v}`);
     }
     const f = join(base, 'demo-update.sh'); writeFileSync(f, t); return f;
@@ -157,7 +210,14 @@ describe('Demo-Skript: privates Projekt über Deploy-Key', { skip: !process.env.
     writeFileSync(join(base, 'forced'), `#!/bin/bash
 case "$SSH_ORIGINAL_COMMAND" in
   "git-upload-pack 'homamalmoli-netizen/forhuman-academy-operations.git'") exec git-upload-pack '${bare}' ;;
-  "git-receive-pack 'homamalmoli-netizen/forhuman-academy-operations.git'") [ -e '${writable}' ] && exec git-receive-pack '${bare}'; echo 'ERROR: read only' >&2; exit 1 ;;
+  "git-receive-pack 'homamalmoli-netizen/forhuman-academy-operations.git'")
+    [ -e '${writable}' ] && exec git-receive-pack '${bare}'
+    case "$(cat '${base}/stoerung' 2>/dev/null)" in
+      weg) kill -9 $PPID ;;
+      haengt) exec sleep 8 ;;
+      unklar) echo 'ERROR: Internal error' >&2; exit 1 ;;
+    esac
+    echo 'ERROR: The key you are authenticating with has been marked as read only.' >&2; exit 1 ;;
   *) echo 'ERROR: Repository not found.' >&2; exit 1 ;;
 esac
 `, { mode: 0o755 });
@@ -177,7 +237,8 @@ stop() { [ -f '${base}/pid' ] && kill "$(cat '${base}/pid')" 2>/dev/null; rm -f 
 case "$1" in
   stop) stop ;;
   restart) stop; U='${units}/forhuman-academy-demo.service'; cd "$(sed -n 's/^WorkingDirectory=//p' "$U")" || exit 1
-    env $(sed -n 's/^Environment=//p' "$U") node server/index.js >/dev/null 2>&1 & echo $! > '${base}/pid' ;;
+    env $(sed -n 's/^Environment=//p' "$U") node server/index.js >/dev/null 2>&1 & echo $! > '${base}/pid'
+    if [ -e '${base}/abbruch' ]; then rm '${base}/abbruch'; kill -HUP $PPID; fi ;; # Verbindung weg, bevor der Schnelltest lief
 esac
 exit 0`);
     env = { PATH: `${bin}:${process.env.PATH}`, HOME: base, LANG: 'C.UTF-8', TMPDIR: base, DEMO_DIR: demo(), DEMO_PORT: String(appPort), DEMO_UNIT_DIRS: units };
@@ -221,6 +282,15 @@ exit 0`);
     assert.equal(r.status, 1); assert.match(r.stderr, /auch schreiben/); assert.equal(calls(), '');
   });
 
+  test('Prüfung „nur lesen“ gestört (Verbindung weg, Zeitüberschreitung, unklare Antwort): Abbruch statt durchlassen', { timeout: 90000 }, () => {
+    for (const s of ['weg', 'haengt', 'unklar']) {
+      writeFileSync(join(base, 'stoerung'), s);
+      const r = run(); rmSync(join(base, 'stoerung'));
+      assert.equal(r.status, 1, s); assert.match(r.stderr, /ließ sich nicht prüfen/, s); assert.doesNotMatch(r.stdout + r.stderr, /auch schreiben/, s);
+      assert.equal(existsSync(demo()), false, s); assert.equal(calls(), '', s);
+    }
+  });
+
   test('--check-access: prüft nur, App unberührt', () => {
     const r = run(['--check-access']);
     assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /Zugang steht/);
@@ -232,7 +302,8 @@ exit 0`);
     mkdirSync(join(demo(), 'repo'), { recursive: true }); writeFileSync(join(demo(), '.forhuman-demo'), 'forhuman-academy-demo v2\n');
     execFileSync('git', ['init', '-q', join(demo(), 'repo')]); execFileSync('git', ['-C', join(demo(), 'repo'), 'remote', 'add', 'origin', REPO]);
     const r = run(['--tests'], { umask: '077' });
-    assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /Fertig/); assert.match(r.stdout, /pass 1/);
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /Fertig/); assert.match(r.stdout, /^# pass 1$/m); assert.match(r.stdout, /^# fail 0$/m);
+    assert.equal(existsSync(join(demo(), '.rueckfall')), false, 'nach bestandenem Schnelltest kein Merker mehr');
     const rel = readlinkSync(join(demo(), 'current'));
     for (const d of [demo(), join(demo(), 'releases'), rel, join(rel, 'server')]) assert.equal(statSync(d).mode & 0o777, 0o755, d);
     for (const f of [join(rel, 'server/index.js'), join(units, 'forhuman-academy-demo.service')]) assert.equal(statSync(f).mode & 0o777, 0o644, f);
@@ -264,6 +335,21 @@ exit 0`);
     const r = run();
     assert.equal(r.status, 1); assert.match(r.stdout, /vorheriger Stand läuft wieder/);
     assert.equal(readlinkSync(join(demo(), 'current')), cur);
+    assert.equal((await fetch(`http://127.0.0.1:${appPort}/`)).status, 200);
+  });
+
+  test('Abbruch zwischen Umschalten und Schnelltest: der geprüfte Stand bleibt Rückfall', { timeout: 90000 }, async () => {
+    const cur = readlinkSync(join(demo(), 'current'));
+    const sha = commit('4b', 'process.exit(2);\n');
+    writeFileSync(join(base, 'abbruch'), '');
+    const r1 = run();
+    assert.equal(r1.status, 143, r1.stdout + r1.stderr);
+    assert.ok(readlinkSync(join(demo(), 'current')).endsWith(sha), 'neuer Stand ist ungeprüft aktiv');
+    assert.equal(readFileSync(join(demo(), '.rueckfall'), 'utf8').trim(), cur);
+    const r2 = run();
+    assert.equal(r2.status, 1); assert.match(r2.stdout, /abgebrochen/); assert.match(r2.stdout, /vorheriger Stand läuft wieder/);
+    assert.equal(readlinkSync(join(demo(), 'current')), cur);
+    assert.equal(existsSync(join(demo(), '.rueckfall')), false);
     assert.equal((await fetch(`http://127.0.0.1:${appPort}/`)).status, 200);
   });
 

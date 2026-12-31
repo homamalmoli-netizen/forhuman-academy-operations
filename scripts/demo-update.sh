@@ -19,6 +19,7 @@
 #     von keinem anderen systemd-Dienst benutzt. Sonst Abbruch, bevor irgendetwas verändert wird.
 #   - jeder Stand wird in releases/<commit> ausgepackt, dort getestet und erst danach umgeschaltet;
 #     schlägt der Schnelltest fehl, wird automatisch auf den vorigen Stand zurückgeschaltet.
+#     Bricht ein Lauf nach dem Umschalten ab, merkt sich .rueckfall den letzten geprüften Stand für den nächsten Lauf.
 #   - DEMO_MODE=1: Datenbank nur im Arbeitsspeicher, nur erfundene Daten. Keine Produktionsdatenbank, kein POS.
 #   - Standard nur 127.0.0.1 (Zugriff per https-Proxy mit Passwort, siehe docs/DEMO-SERVER.md); öffentlich nur mit --public.
 set -euo pipefail
@@ -27,6 +28,7 @@ umask 022   # Release und Dienstdatei müssen für den Demo-Benutzer lesbar sein
 GITHUB_HOST="github.com"
 GITHUB_PORT=22
 GITHUB_USER="git"
+GITHUB_TIMEOUT=30   # Sekunden je Versuch bei der Prüfung „nur lesen“
 GITHUB_PATH="homamalmoli-netizen/forhuman-academy-operations"
 # SHA256-Fingerabdruck von GitHubs Ed25519-Host-Schlüssel, Format SHA256:… (50 Zeichen).
 # Eingetragen am 31.12.2026 aus der offiziellen Dokumentation und gegen den dort genannten Schlüssel nachgerechnet.
@@ -179,7 +181,7 @@ ensure_access() {
   ensure_key
   ensure_host_key
   local ssh_opts=(-F /dev/null -p "$GITHUB_PORT" -i "$KEY" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes
-    -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UpdateHostKeys=no
+    -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=2 -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UpdateHostKeys=no
     -o "UserKnownHostsFile=$KNOWN_HOSTS" -o GlobalKnownHostsFile=/dev/null)
   export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh ${ssh_opts[*]}"
   local err; err=$(mktemp); TMP_FILES+=("$err")
@@ -192,11 +194,18 @@ ensure_access() {
     fail "GitHub antwortet nicht wie erwartet. Die laufende App ist unverändert."
   fi
   # Darf der Schlüssel schreiben? Dann meldet der Schreibdienst seinen Stand (Länge + Commit). Es wird nichts gesendet.
-  local answer
-  answer=$(ssh "${ssh_opts[@]}" "$GITHUB_USER@$GITHUB_HOST" "git-receive-pack '$GITHUB_PATH.git'" </dev/null 2>/dev/null | head -c 44 | tr -d '\0' || true)
-  if [[ "$answer" =~ ^[0-9a-f]{44}$ ]]; then
-    fail "Der Schlüssel darf bei GitHub auch schreiben. Bitte unter Settings → Deploy keys löschen und ohne „Allow write access“ neu eintragen. Die laufende App ist unverändert."
-  fi
+  # Weiter geht es nur, wenn GitHub das Schreiben ausdrücklich ablehnt. Keine oder eine unklare Antwort zählt nicht als „nur lesen“.
+  local answer try
+  for try in 1 2 3; do
+    [ "$try" -eq 1 ] || sleep 2
+    answer=$(timeout --foreground -k 5 "$GITHUB_TIMEOUT" ssh "${ssh_opts[@]}" "$GITHUB_USER@$GITHUB_HOST" "git-receive-pack '$GITHUB_PATH.git'" </dev/null 2>"$err" | head -c 44 | tr -d '\0' || true)
+    if [[ "$answer" =~ ^[0-9a-f]{44}$ ]]; then
+      fail "Der Schlüssel darf bei GitHub auch schreiben. Bitte unter Settings → Deploy keys löschen und ohne „Allow write access“ neu eintragen. Die laufende App ist unverändert."
+    fi
+    if [ -z "$answer" ] && grep -qiE '^ERROR: .*(read[- ]only|denied to )' "$err"; then return 0; fi
+  done
+  tail -n 3 "$err" | sed 's/^/  /' >&2
+  fail "Es ließ sich nicht prüfen, ob der Schlüssel nur lesen darf (Verbindung gestört?). In ein paar Minuten noch einmal starten. Die laufende App ist unverändert."
 }
 
 check_dir
@@ -274,7 +283,8 @@ chmod -R u=rwX,go=rX -- "$REL"
 if [ "$RUN_TESTS" -eq 1 ]; then
   say "Automatische Tests im neuen Release (vor dem Umschalten)"
   TEST_LOG=$(mktemp); TMP_FILES+=("$TEST_LOG")
-  if ! ( cd "$REL" && sudo -u fhdemo env HOME=/tmp "$NODE_BIN" --no-warnings --test test/*.test.js > "$TEST_LOG" 2>&1 ); then
+  # Format fest vorgeben: ohne Angabe schreibt Node 22 „# pass“, Node 24 aber „ℹ pass“
+  if ! ( cd "$REL" && sudo -u fhdemo env HOME=/tmp "$NODE_BIN" --no-warnings --test --test-reporter=tap test/*.test.js > "$TEST_LOG" 2>&1 ); then
     tail -n 20 "$TEST_LOG"
     [ "$NEW_REL" -eq 1 ] && rm -rf -- "$REL"
     fail "Tests fehlgeschlagen – die laufende Demo bleibt unverändert"
@@ -283,6 +293,16 @@ if [ "$RUN_TESTS" -eq 1 ]; then
 fi
 
 PREV=$(readlink "$DIR/current" 2>/dev/null || true)
+# .rueckfall gibt es nur zwischen Umschalten und bestandenem Schnelltest. Liegt sie noch da, wurde der letzte Lauf
+# abgebrochen: „current“ ist dann ungeprüft, der Rückfall ist der dort notierte Stand (leer = es gab noch keinen).
+FALLBACK="$DIR/.rueckfall"
+if [ -f "$FALLBACK" ] && [ ! -L "$FALLBACK" ]; then
+  PREV=$(head -n1 "$FALLBACK")
+  if [[ ! "$PREV" =~ ^$DIR/releases/[0-9a-f]{40}$ ]] || [ ! -d "$PREV" ]; then PREV=""; fi
+  echo "  Der letzte Lauf wurde vor dem Schnelltest abgebrochen. Rückfall: ${PREV:-keiner}"
+fi
+printf '%s\n' "$PREV" > "$FALLBACK.neu"
+mv -T -- "$FALLBACK.neu" "$FALLBACK"
 say "Umschalten auf ${SHA:0:7}${PREV:+ (vorher ${PREV##*/})}"
 ln -sfn "$REL" "$DIR/.current-new"
 mv -T -- "$DIR/.current-new" "$DIR/current"
@@ -346,6 +366,7 @@ if ! smoke; then
   if [ -n "$PREV" ] && [ -d "$PREV" ]; then
     say "Zurückschalten auf ${PREV##*/}"
     ln -sfn "$PREV" "$DIR/.current-new"; mv -T -- "$DIR/.current-new" "$DIR/current"
+    rm -f -- "$FALLBACK"
     systemctl restart "$SERVICE"
     if smoke; then echo "  vorheriger Stand läuft wieder"; else echo "  ACHTUNG: auch der vorherige Stand antwortet nicht"; fi
   else
@@ -353,6 +374,7 @@ if ! smoke; then
   fi
   fail "Schnelltest fehlgeschlagen – neuer Stand ${SHA:0:7} ist NICHT aktiv"
 fi
+rm -f -- "$FALLBACK"
 
 # alte Releases aufräumen (nur 40-stellige Commit-Ordner in $DIR/releases, die letzten 3 bleiben)
 while IFS= read -r o; do
