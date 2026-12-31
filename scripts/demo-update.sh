@@ -28,11 +28,12 @@ GITHUB_HOST="github.com"
 GITHUB_PORT=22
 GITHUB_USER="git"
 GITHUB_PATH="homamalmoli-netizen/forhuman-academy-operations"
-# OFFEN: SHA256-Fingerabdruck von GitHubs Ed25519-Host-Schlüssel, Format SHA256:… (50 Zeichen).
+# SHA256-Fingerabdruck von GitHubs Ed25519-Host-Schlüssel, Format SHA256:… (50 Zeichen).
+# Eingetragen am 31.12.2026 aus der offiziellen Dokumentation und gegen den dort genannten Schlüssel nachgerechnet.
 # Nur von der offiziellen Seite übernehmen, nie aus ssh-keyscan oder aus dem Gedächtnis:
 # https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
-# Solange der Wert leer ist, bricht das Skript vor jeder Verbindung ab.
-GITHUB_ED25519_FINGERPRINT=""
+# Ist der Wert leer, bricht das Skript vor jeder Verbindung ab.
+GITHUB_ED25519_FINGERPRINT="SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"
 KEY_DIR="/etc/forhuman-academy"
 UNIT_TARGET="/etc/systemd/system"
 
