@@ -504,7 +504,8 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     }
     if (action === 'inventory' && inventoryStatus(db, branchId).state !== 'done') throw new HttpError(409, 'inventory_missing', 'Erst die Inventur dieser Woche abschließen');
     if (action === 'daily_early' || action === 'daily_late') {
-      const st = dailyStatus(db, branchId)[action === 'daily_early' ? 'early' : 'late'];
+      // Es zählt der Tag der Aufgabe: Nach Mitternacht hakt die Zählung des Vortags nicht die Aufgabe des neuen Tages ab
+      const st = dailyStatus(db, branchId, row.work_date)[action === 'daily_early' ? 'early' : 'late'];
       if (!['on_time', 'late_done'].includes(st.state)) throw new HttpError(409, 'daily_missing', 'Erst die Tagesinventur abschließen');
     }
     if (action === 'marinade') {

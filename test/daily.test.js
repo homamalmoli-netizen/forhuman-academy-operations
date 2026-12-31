@@ -1,6 +1,6 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, HALLE, LEUNA } from './helpers.js';
+import { startServer, HALLE, LEUNA, tagsueber } from './helpers.js';
 import { runDailyReminders, berlinTime } from '../server/daily.js';
 import { PEST_AREAS, ONBOARDING_AREAS, DAILY_ITEMS } from '../server/handbook.js';
 
@@ -65,7 +65,8 @@ describe('Tägliche Inventur, Schädlingskontrolle, Handbuch', () => {
     assert.equal((await mgr.get(`/api/daily/report?branch=${LEUNA}`)).data.days[0].early.state, 'missed');
   });
 
-  test('Tagesinventur-Aufgabe erst nach Abgabe erledigbar', async () => {
+  test('Tagesinventur-Aufgabe erst nach Abgabe erledigbar', async (t) => {
+    t.after(tagsueber());
     const empL = await srv.client().as('employee_leuna');
     const task = (await (await srv.client().as('manager_leuna')).get(`/api/shift/tasks?branch=${LEUNA}&shift=run`)).data.find((t) => t.link === 'daily_early');
     assert.ok(task);

@@ -306,6 +306,7 @@ Arbeitssperren, Datenschutz-Prüfung mit Hinweis an die Mitarbeiter, echte Medie
 - Aufbewahrungsfrist je Filiale stellt nur der Betreiber ein; Standard leer = nichts wird gelöscht. Offen: Frist fachlich festlegen
 - Nach einem Gesellschaftswechsel sieht der Betreiber alte Übergaben weiter im Verlauf (mit Name der früheren Gesellschaft) und kann dort schwärzen; die neue Leitung sieht sie nicht
 - Tagesinventur zählt zum Betriebstag: Abgabe vor 06:00 gehört zum Vortag. Fristen von 00:01 bis 05:59 liegen am Ende des Betriebstags; 00:00 gilt wie bisher als Tagesanfang. Aufgabenliste und Schädlingskontrolle rechnen weiter mit dem Kalendertag
+- Inventur-Aufgaben zählen für ihren eigenen Tag: Nach Mitternacht hakt die Zählung des Vortags nicht die Aufgabe des neuen Tages ab, die Zählung von heute nicht die von gestern. `test/betriebstag.test.js`
 - Offen: Geschwärzter Text kann in freien Seiten der Datenbankdatei stehen bleiben (`secure_delete` ist nicht gesetzt)
 - Arbeitstag endet wie im Tagesbericht um 06:00. Keine Arbeitszeiterfassung. Die Schichtfreigabe durch die Leitung bleibt getrennt
 - Migration 41 (additiv); Tests: `test/handover.test.js`, `test/handover-schutz.test.js`, `test/betriebstag.test.js`, `e2e/handover.mjs`
