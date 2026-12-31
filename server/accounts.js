@@ -137,7 +137,7 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     tx(db, () => {
       // Eine Sperre von Hand hat Vorrang, wenn das Konto vorher aktiv war. Wer schon vom POS gesperrt ist, bleibt vom POS gesperrt:
       // Sonst könnte die Leitung daraus eine eigene Sperre machen und sie aufheben. Kommt die Person im POS zurück, wird sie frei.
-      db.prepare('UPDATE users SET active = ?, pos_lock_exempt = (? = 1 AND (pos_deactivated_at IS NOT NULL OR (active = 1 AND pos_lock_exempt = 1))), pos_deactivated_at = CASE WHEN ? = 0 AND active = 0 THEN pos_deactivated_at END WHERE id = ?').run(active, active, active, id);
+      db.prepare('UPDATE users SET active = ?, manual_locked_at = CASE WHEN ? = 1 THEN NULL WHEN active = 1 THEN ? ELSE manual_locked_at END, pos_lock_exempt = (? = 1 AND (pos_deactivated_at IS NOT NULL OR (active = 1 AND pos_lock_exempt = 1))), pos_deactivated_at = CASE WHEN ? = 0 AND active = 0 THEN pos_deactivated_at END WHERE id = ?').run(active, active, new Date().toISOString(), active, active, id);
       if (!active) {
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
         db.prepare('UPDATE invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(new Date().toISOString(), id);

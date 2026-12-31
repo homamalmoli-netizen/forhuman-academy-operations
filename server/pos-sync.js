@@ -168,8 +168,8 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
       active.push({ staff_ref: s.staffRef, first: String(s.firstName ?? '').trim().slice(0, 40), last: String(s.lastName ?? '').trim().slice(0, 40), pos_role: posRole, role: ROLES.includes(map[posRole]) ? map[posRole] : null, branches });
     }
     const byRef = new Map(active.map((a) => [a.staff_ref, a]));
-    const linked = db.prepare('SELECT id, pos_staff_ref, active, is_admin, display_name, pos_deactivated_at, pos_lock_exempt FROM users WHERE pos_company_id = ?').all(cid);
-    const plan = { update: [], fresh: [], lock: [], protected: [], conflicts: [], linked_active: 0, no_branch: 0, exempt: 0, pos_roles: [...new Set(active.map((a) => a.pos_role).filter(Boolean))].sort(), role_map: map };
+    const linked = db.prepare('SELECT id, pos_staff_ref, active, is_admin, display_name, pos_deactivated_at, pos_lock_exempt, manual_locked_at FROM users WHERE pos_company_id = ?').all(cid);
+    const plan = { update: [], fresh: [], lock: [], mark: [], protected: [], conflicts: [], linked_active: 0, no_branch: 0, exempt: 0, pos_roles: [...new Set(active.map((a) => a.pos_role).filter(Boolean))].sort(), role_map: map };
     const linkedRefs = new Set();
     for (const u of linked) {
       linkedRefs.add(u.pos_staff_ref);
@@ -178,7 +178,8 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
       if (u.is_admin || db.prepare('SELECT 1 FROM company_admins WHERE user_id = ?').get(u.id)) { plan.protected.push(u.id); continue; }
       // Konto hat inzwischen Rollen in einer anderen Gesellschaft: überspringen und melden statt den ganzen Abgleich abzubrechen
       if (db.prepare('SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ? AND b.company_id <> ?').get(u.id, cid)) { plan.conflicts.push(u.id); continue; }
-      const posLocked = !u.active && !!u.pos_deactivated_at, manualLocked = !u.active && !u.pos_deactivated_at;
+      // Ältere Handsperren ohne Zeitpunkt: gesperrt ohne POS-Markierung
+      const manualLocked = !u.active && (!!u.manual_locked_at || !u.pos_deactivated_at), posLocked = !u.active && !manualLocked;
       if (u.active) plan.linked_active++;
       if (a && a.branches.length) {
         const cur = db.prepare('SELECT m.branch_id, m.role FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ? AND b.company_id = ?').all(u.id, cid);
@@ -188,6 +189,7 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
           new_lead: a.role === 'manager' && a.branches.some((br) => !cur.some((m) => m.branch_id === br && m.role === 'manager')), cur });
       } else if (u.active && u.pos_lock_exempt) plan.exempt++; // Zentrale hat ausdrücklich freigegeben: gilt, bis die Person wieder im POS steht
       else if (u.active) plan.lock.push(u.id); // fehlt im POS, dort deaktiviert oder ohne zugeordnete Filiale
+      else if (!u.pos_deactivated_at) plan.mark.push(u.id); // schon von Hand gesperrt: nur merken, dass auch das POS sperrt
     }
     for (const a of active) {
       if (linkedRefs.has(a.staff_ref)) continue;
@@ -283,8 +285,9 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
         db.prepare("UPDATE task_occurrences SET assigned_to = NULL, assignment_mode = NULL WHERE assigned_to = ? AND status IN ('open','rework')").run(id);
         out.locked++;
       }
+      for (const id of p.mark) db.prepare('UPDATE users SET pos_deactivated_at = ?, manual_locked_at = COALESCE(manual_locked_at, ?) WHERE id = ?').run(now(), now(), id);
       db.prepare('UPDATE pos_connections SET last_sync_at = ? WHERE company_id = ?').run(now(), c.id);
-      if (actorId || out.locked || out.reactivated || roleChanges.length) audit(db, { actor: actorId, action: 'pos_staff_sync', entity: 'company', id: c.id, payload: { auto: !actorId, created: out.created, linked: out.linked, updated: out.updated, locked: out.locked, reactivated: out.reactivated, no_branch: p.no_branch, locked_ids: p.lock, role_changes: roleChanges, conflict_ids: p.conflicts, protected: p.protected.length } });
+      if (actorId || out.locked || p.mark.length || out.reactivated || roleChanges.length) audit(db, { actor: actorId, action: 'pos_staff_sync', entity: 'company', id: c.id, payload: { auto: !actorId, created: out.created, linked: out.linked, updated: out.updated, locked: out.locked, reactivated: out.reactivated, no_branch: p.no_branch, locked_ids: p.lock, marked_ids: p.mark, role_changes: roleChanges, conflict_ids: p.conflicts, protected: p.protected.length } });
     });
     return { ...out, fresh: freshByRef.size - out.created, no_branch: p.no_branch, conflicts: p.conflicts, protected: p.protected.length, exempt: p.exempt, held_leads: held.size };
   }

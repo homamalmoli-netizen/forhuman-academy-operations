@@ -76,6 +76,38 @@ describe('Aufgaben vollständig bearbeitbar, mit Anleitung und Schulung', () => 
     assert.equal((await mgr.patch(`/api/templates/${putz}`, { category: 'cleaning', title_de: 'Neuer Titel' })).status, 200); // Formular schickt den Bereich unverändert mit
     assert.equal((await mgr.patch(`/api/templates/${routine}`, { category: 'cleaning' })).status, 200); // in die Kontrolle hinein geht
     assert.equal((await adm.patch(`/api/templates/${putz}`, { category: 'routine' })).status, 200);
-    await adm.req('PUT', '/api/photo-controls/config', { branch: HALLE, enabled: false, views: 4 });
+    srv.db.prepare("DELETE FROM branch_settings WHERE key = 'strict_photos'").run();
+  });
+
+  test('Pflichtfotokontrolle eingeschaltet: auch Ausschalten, Rhythmus und Rolle ändert nur der Betreiber; Ersatz mit gleichem Namen wird gemeldet', async () => {
+    const neu = async (c, body) => (await c.post('/api/templates', { branch: HALLE, shift: 'open', ...body })).data;
+    const id = (await neu(adm, { title_de: 'Kühlraum putzen Test', category: 'cleaning' })).id, frei = (await neu(adm, { title_de: 'Freie Aufgabe Test', category: 'routine' })).id;
+    const zeile = () => srv.db.prepare('SELECT * FROM task_templates WHERE id = ?').get(id), hinweise = () => srv.db.prepare("SELECT message, audience, user_id FROM notifications WHERE kind = 'photo_control'").all();
+    await neu(mgr, { title_de: 'Kühlraum putzen Test', category: 'routine' }); // Kontrolle aus: kein Hinweis
+    assert.equal(hinweise().length, 0);
+    await adm.req('PUT', '/api/photo-controls/config', { branch: HALLE, enabled: true, views: 4 });
+    const vorher = { ...zeile() };
+    for (const b of [{ active: false }, { frequency: 'weekly' }, { weekdays: '1' }, { frequency: 'monthly', month_day: 5 }, { month_day: 5 }, { interval_days: 365 }, { role: 'shift_lead' }]) {
+      const r = await mgr.patch(`/api/templates/${id}`, { title_de: 'Umbenannt', ...b });
+      assert.equal(r.status, 403, JSON.stringify(b)); assert.equal(r.data.error, 'photo_control_locked');
+      assert.deepEqual({ ...zeile() }, vorher); // nichts halb gespeichert
+    }
+    // Formular der Leitung schickt alles unverändert mit (leere Felder als Text), Texte und Reihenfolge der Tage egal
+    assert.equal((await mgr.patch(`/api/templates/${id}`, { hint_de: 'Neuer Hinweis', active: true, frequency: 'daily', weekdays: '7654321', month_day: '', interval_days: '', role: 'all', category: 'cleaning' })).status, 200);
+    assert.equal((await mgr.patch(`/api/templates/${frei}`, { active: false })).status, 200); // ohne Kontrolle wie bisher
+    const zeigen = async () => (await mgr.get(`/api/templates?branch=${HALLE}`)).data;
+    assert.equal((await zeigen()).find((t) => t.id === id).photo_locked, true); assert.equal((await zeigen()).find((t) => t.id === frei).photo_locked, false);
+    assert.equal((await adm.get(`/api/templates?branch=${HALLE}`)).data.find((t) => t.id === id).photo_locked, false);
+    // Ersatzvorlage: erlaubt, aber sichtbar – beim Anlegen, beim Umbenennen und in der Liste
+    const twin = await neu(mgr, { title_de: '  kühlraum  PUTZEN test ', category: 'routine' });
+    assert.match(twin.notice, /Betreiber/); assert.equal((await zeigen()).find((t) => t.id === twin.id).photo_twin, true);
+    const admins = srv.db.prepare('SELECT COUNT(*) n FROM users WHERE is_admin = 1 AND active = 1').get().n;
+    assert.equal(hinweise().length, admins); assert.ok(hinweise().every((h) => h.audience === 'admin' && h.user_id));
+    assert.match((await mgr.patch(`/api/templates/${frei}`, { title_de: 'Kühlraum putzen Test' })).data.notice, /Betreiber/); assert.equal(hinweise().length, 2 * admins);
+    assert.equal((await neu(mgr, { title_de: 'Kühlraum putzen Test', category: 'cleaning' })).notice, undefined); // selbst mit Kontrolle: kein Ersatz
+    assert.ok((await adm.get(`/api/dashboard?branch=${HALLE}`)).data[0].notifications.some((n) => n.kind === 'photo_control'));
+    // Einschalten und die Entscheidung des Betreibers bleiben möglich
+    assert.equal((await adm.patch(`/api/templates/${id}`, { active: false })).status, 200);
+    assert.equal((await mgr.patch(`/api/templates/${id}`, { active: true })).status, 200);
   });
 });

@@ -39,7 +39,7 @@ import { runPosAuto } from './pos-auto.js';
 import { stripMetadata } from './photo-quality.js';
 import { CONTROL_PATH, controlHandler, controlSetup, registerControl } from './control.js';
 import { createAi } from './ai-gateway.js';
-import { registerPhotoControls, photoPolicy, photoConfig, approvedPhotos,photoControlled} from './photo-controls.js';
+import { registerPhotoControls, photoPolicy, photoConfig, approvedPhotos,photoLocked,photoLockBroken,photoTwins,reportPhotoTwin} from './photo-controls.js';
 import { registerQuality } from './quality.js';
 import { registerAcademyMedia, checklistFor, checkChecklist, resolveSop, unapprovedMedia } from './academy-media.js';
 import { registerIncidents, event as problemEvent, checkRetraining, CATEGORIES as PROBLEM_CATEGORIES, PRIORITIES, TEMPLATE_CAT_TO_INCIDENT } from './incidents.js';
@@ -768,9 +768,9 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
 
   // --- Vorlagen (Manager) ------------------------------------------------------
   route('GET', '/api/templates', (ctx) => {
-    const branchId = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin');
+    const branchId = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin'), twins = photoTwins(db, branchId);
     return db.prepare('SELECT t.*, s.name AS station_name FROM task_templates t LEFT JOIN stations s ON s.id = t.station_id WHERE t.branch_id = ? ORDER BY t.shift, t.position').all(branchId)
-      .map((t) => ({ ...t, title: j(t.title), hint: j(t.hint), station_name: t.station_name ? j(t.station_name).de : null }));
+      .map((t) => ({ ...t, photo_locked: photoLocked(db, ctx.user, t, can), photo_twin: twins.has(t.id), title: j(t.title), hint: j(t.hint), station_name: t.station_name ? j(t.station_name).de : null }));
   });
   // Admin/Leitung pflegen jede Aufgabe vollständig: Texte DE/AR, Schicht, Häufigkeit, Bereich, Symbol, Station, Rolle,
   // Anleitung (SOP), Schulungslektion, Reinigung (Zone, Mittel), Foto-Pflicht, Messwert und Grenzwerte (nur mit Quelle).
@@ -850,7 +850,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const products = db.prepare('SELECT id, name, status FROM cleaning_products ORDER BY name').all();
     const materials = db.prepare('SELECT id, name, kind, active FROM materials ORDER BY kind, id').all().map((m) => ({ ...m, name: j(m.name).de }));
     const material_ids = db.prepare('SELECT material_id FROM template_materials WHERE template_id = ?').all(t.id).map((r) => r.material_id);
-    return { template: { ...t, title: j(t.title), hint: j(t.hint), material_ids }, sops, modules, stations, products, materials, zones: ZONES };
+    return { template: { ...t, photo_locked: photoLocked(db, ctx.user, t, can), title: j(t.title), hint: j(t.hint), material_ids }, sops, modules, stations, products, materials, zones: ZONES };
   });
   route('POST', '/api/templates', (ctx) => {
     const u = needUser(ctx);
@@ -866,18 +866,23 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       return nid;
     }));
     audit(db, { actor: u.id, branch: branchId, action: 'create', entity: 'template', id, payload: ctx.body });
-    return { id };
+    const notice = reportPhotoTwin(db, u, branchId, id, can);
+    return { id, ...(notice && { notice }) };
   });
   route('PATCH', '/api/templates/:id', (ctx) => {
     const u = needUser(ctx);
     const t = db.prepare('SELECT * FROM task_templates WHERE id = ?').get(Number(ctx.params.id));
     if (!t) throw notFound();
     const branchId = needBranch(ctx, t.branch_id, 'manager', 'admin');
-    // Der Bereich entscheidet, ob Pflichtfotos nötig sind. Die Kontrolle schaltet nur der Betreiber ab, also auch nicht auf diesem Umweg.
-    if (!u.is_admin && ctx.body.category !== undefined && ctx.body.category !== t.category && photoControlled(db, t)) throw new HttpError(403, 'photo_control_locked', 'Für diese Aufgabe gilt die Pflichtfotokontrolle. Den Bereich ändert nur der Betreiber.');
-    const fields = tx(db, () => applyTemplate(t, ctx.body, branchId));
+    // Pflichtfotokontrolle: ob und wann die Aufgabe kommt, ändert nur, wer die Kontrolle verwaltet (PHOTO_LOCK_ROLES in photo-controls.js)
+    const fields = tx(db, () => {
+      const f = applyTemplate(t, ctx.body, branchId);
+      if (photoLocked(db, u, t, can) && photoLockBroken(t, f)) throw new HttpError(403, 'photo_control_locked', 'Für diese Aufgabe gilt die Pflichtfotokontrolle. Bereich, Rhythmus, Rolle und Ausschalten ändert nur der Betreiber.');
+      return f;
+    });
+    const notice = fields.title !== t.title || (fields.category ?? t.category) !== t.category ? reportPhotoTwin(db, u, branchId, t.id, can) : undefined;
     audit(db, { actor: u.id, branch: branchId, action: 'update', entity: 'template', id: t.id, payload: fields });
-    return { ok: true };
+    return { ok: true, ...(notice && { notice }) };
   });
   route('POST', '/api/templates/:id/move', (ctx) => {
     const u = needUser(ctx);

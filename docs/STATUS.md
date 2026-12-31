@@ -289,6 +289,8 @@ Arbeitssperren, Datenschutz-Prüfung mit Hinweis an die Mitarbeiter, echte Medie
 
 ### Nachtrag Sicherheitsprüfung (31.12.2026, Branch claude/academy-57-rest-3112)
 - Versuchs-Grenzen hinter dem Proxy zählen je Besucheradresse (Lösung aus #59): Anmeldung, Einladungscode, Registrierung, abgelehnte Aufrufe der Zentrale. **Im Betrieb nötig: `TRUST_LOCAL_PROXY=1` und die Proxy-Zeile `X-Real-IP`** (`docs/DEPLOYMENT.md`). `test/proxy.test.js`
-- Bereich einer Aufgabe mit Pflichtfotokontrolle ändert nur der Betreiber. `test/templates-edit.test.js`
+- Aufgaben mit Pflichtfotokontrolle: Ausschalten, Bereich, Rhythmus und Rolle ändert nur der Betreiber. Legt die Leitung eine Aufgabe ohne Pflichtfotos mit gleichem Namen an, wird der Betreiber benachrichtigt und die Vorlage gekennzeichnet. Umstellbar an einer Stelle: `PHOTO_LOCK_ROLES` in `server/photo-controls.js`. `test/templates-edit.test.js`
 - Standort und andere Zusatzdaten werden bei allen Foto-Uploads (JPEG, PNG, WEBP) auf dem Server entfernt; nur Ausrichtung (JPEG) und Farbprofil bleiben, das Bild selbst wird nicht verändert. Beschädigte Fotos werden abgelehnt. Gilt nicht für PDF, Videos und schon gespeicherte Fotos. `test/media-metadata.test.js`
-- Offen (Entscheidung Betreiber): Darf die Filialleitung eine Aufgabe mit Pflichtfotokontrolle ganz ausschalten? Das geht heute.
+- Fotos mit mehr als 10.000 Blöcken werden abgelehnt (Schutz vor Überlastung); Nullbytes zwischen den Segmenten sind erlaubt
+- Fehlt ein von Hand gesperrtes Konto im POS, gilt zusätzlich die POS-Sperre. Kommt die Person zurück, bleibt die Handsperre (neue Spalte `manual_locked_at`, letzte Migration). `test/pos-sync.test.js`
+- Offen (Entscheidung Betreiber): Darf die Filialleitung Aufgaben mit Pflichtfotokontrolle ändern oder ausschalten? Bis dahin nein.
