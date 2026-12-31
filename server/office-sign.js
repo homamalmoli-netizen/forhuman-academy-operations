@@ -15,7 +15,9 @@ export function officeSignFromEnv(env = process.env) {
   if (!url || !key) return null;
   try { const u = new URL(url); if (u.protocol !== 'https:' || u.username || u.password) return null; } catch { return null; }
   if (!/^sgn_[A-Za-z0-9_-]{40,50}$/.test(key)) return null;
-  return { url, key };
+  // Zuordnung: Nummer der Gesellschaft hier ↔ unveränderliche Kennung (`tenantId`) derselben Gesellschaft im Office. Nur vollständig und gültig; ohne sie bleibt Senden gesperrt
+  const tenantId = String(env.OFFICE_SIGN_TENANT_ID || '').trim().toLowerCase(), company = String(env.OFFICE_SIGN_COMPANY_ID || '').trim();
+  return { url, key, ...(UUID.test(tenantId) && /^[1-9]\d{0,8}$/.test(company) ? { tenantId, companyId: Number(company) } : {}) };
 }
 
 export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbidden, officeSign }) {
@@ -24,6 +26,19 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
   // Der Schlüssel gehört zu EINER Gesellschaft im Office. Bei mehreren liefe ein Vertrag unter der falschen: dann nichts Neues senden.
   // Gesendete Verträge bleiben sichtbar und lassen sich zurückziehen.
   const several = () => db.prepare('SELECT COUNT(*) AS n FROM companies c WHERE active = 1 OR EXISTS (SELECT 1 FROM branches b WHERE b.company_id = c.id)').get().n > 1;
+  const LOCK = {
+    office_several_companies: 'Senden gesperrt: Es gibt mehrere Gesellschaften, die Verbindung zum Digital Office gilt aber nur für eine. Bitte den Vertrag direkt im Digital Office senden.',
+    office_company_unset: 'Senden gesperrt: Am Server fehlt die Zuordnung, zu welcher Gesellschaft der Schlüssel des Digital Office gehört. Bitte dort die „Kennung der Gesellschaft“ aus dem Digital Office eintragen.',
+    office_company_unverified: 'Senden gesperrt: Das Digital Office nennt keine Kennung der Gesellschaft. Es kann nicht geprüft werden, unter welcher Gesellschaft der Vertrag liefe. Bitte das Digital Office aktualisieren.',
+    office_company_mismatch: 'Senden gesperrt: Der Schlüssel des Digital Office gehört zu einer anderen Gesellschaft als diese Academy. Bitte Schlüssel und Zuordnung am Server prüfen.' };
+  /** Grund, warum nichts gesendet werden darf, oder null. health = frische Antwort des Office; der Name der Gesellschaft entscheidet nie. */
+  const localLock = () => {
+    if (several()) return 'office_several_companies';
+    if (!officeSign.tenantId || !officeSign.companyId) return 'office_company_unset';
+    return db.prepare('SELECT 1 FROM companies WHERE id = ? AND active = 1').get(officeSign.companyId) ? null : 'office_company_mismatch';
+  };
+  const lockReason = (health) => localLock() || (typeof health.tenantId !== 'string' || !UUID.test(health.tenantId) ? 'office_company_unverified' : health.tenantId.toLowerCase() === officeSign.tenantId.toLowerCase() ? null : 'office_company_mismatch');
+  const assertOpen = (reason) => { if (reason) throw new HttpError(409, reason, LOCK[reason]); };
   /** Ein Aufruf beim Office. Fehler des Office kommen als verständliche Meldung zurück – nie mit Schlüssel oder Adresse. */
   async function call(method, path, body, { pdf = false } = {}) {
     const c = cfg();
@@ -50,7 +65,7 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
   route('GET', '/api/office-sign', async (ctx) => {
     needAdmin(ctx);
     if (!officeSign) return { configured: false };
-    try { const h = await call('GET', '/health'); return { configured: true, ok: true, company: h.company || null, locked: several() }; }
+    try { const h = await call('GET', '/health'), reason = lockReason(h); return { configured: true, ok: true, company: h.company || null, locked: !!reason, ...(reason ? { reason, reason_text: LOCK[reason] } : {}) }; }
     catch (e) { return { configured: true, ok: false, message: e instanceof HttpError ? e.message : 'Das Digital Office ist nicht erreichbar' }; }
   });
   route('GET', '/api/office-sign/templates', async (ctx) => {
@@ -60,7 +75,7 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
   route('GET', '/api/office-sign/envelopes', async (ctx) => { needAdmin(ctx); return { envelopes: (await call('GET', '/envelopes')).map(short) }; });
   route('POST', '/api/office-sign/send', async (ctx) => {
     const u = needAdmin(ctx);
-    if (several()) throw new HttpError(409, 'office_several_companies', 'Senden gesperrt: Es gibt mehrere Gesellschaften, die Verbindung zum Digital Office gilt aber nur für eine. Bitte den Vertrag direkt im Digital Office senden.');
+    cfg(); assertOpen(localLock());
     const b = ctx.body;
     const templateId = String(b.templateId || '').slice(0, 60);
     if (!templateId) throw bad('templateId');
@@ -74,6 +89,8 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
     });
     // Eigene Nummer: bei einer Wiederholung (z. B. Netzabbruch) mit derselben Nummer verschickt das Office nicht doppelt
     const ref = /^[A-Za-z0-9._-]{6,80}$/.test(String(b.ref || '')) ? String(b.ref) : `ACA-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
+    // Vor jedem Versand frisch beim Office nachfragen, zu welcher Gesellschaft der Schlüssel gehört
+    assertOpen(lockReason(await call('GET', '/health')));
     // Protokoll VOR dem Aufruf (ohne Personendaten der Unterzeichner: Vorlage, Nummer, Anzahl): schlägt es fehl, geht nichts hinaus.
     // Lehnt das Office danach ab, bleibt der Eintrag als Versuch stehen; die Nummer verbindet ihn mit dem Vorgang im Office.
     audit(db, { actor: u.id, action: 'office_sign_send', entity: 'office_sign', payload: { ref, template: templateId, signers: signers.length } });

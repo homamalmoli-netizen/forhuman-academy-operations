@@ -49,6 +49,9 @@ Environment=TRUSTED_QR_HOSTS=metro.de
 # Optional: digitale Unterschrift über das Digital Office (ohne diese zwei Zeilen ist die Funktion aus)
 # Environment=OFFICE_SIGN_URL=https://office.example.de
 # Schlüssel NICHT hier eintragen, sondern in einer Datei nur für root: EnvironmentFile=/etc/forhuman/academy.env  (OFFICE_SIGN_KEY=sgn_…)
+# Pflicht zum Senden: zu welcher Gesellschaft der Schlüssel gehört. Ohne beide Zeilen oder bei Abweichung bleibt Senden gesperrt.
+# Environment=OFFICE_SIGN_TENANT_ID=…   (Digital Office → Verträge → Digitale Unterschrift → Einstellungen → „Kennung der Gesellschaft“; ab Office-PR #125)
+# Environment=OFFICE_SIGN_COMPANY_ID=1  (Nummer derselben Gesellschaft in der Academy: sudo -u forhuman sqlite3 -readonly /var/lib/forhuman/app.db 'SELECT id, name FROM companies')
 ExecStart=/usr/bin/node --no-warnings server/index.js
 Restart=always
 
