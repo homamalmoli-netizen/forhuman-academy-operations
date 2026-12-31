@@ -102,7 +102,9 @@ export function registerCompanies({ route, db, needUser, needAdmin, HttpError, b
         // Eine POS-Sperre (pos_deactivated_at) bleibt bestehen; aufheben kann sie nur die Zentrale.
         const unlinked = db.prepare('SELECT id FROM users WHERE pos_company_id <> ? AND id IN (SELECT user_id FROM memberships WHERE branch_id = ?) ORDER BY id').all(c.id, br.id).map((r) => r.id);
         for (const id of unlinked) db.prepare('UPDATE users SET pos_company_id = NULL, pos_staff_ref = NULL, pos_lock_exempt = 0 WHERE id = ?').run(id);
-        audit(db, { actor: u.id, branch: br.id, action: 'branch_company', entity: 'branch', id: br.id, payload: { from: br.company_id, to: c.id, pos_unlinked_ids: unlinked } });
+        // Offene Einladungs-/Reset-Codes der Filialmitglieder verfallen: die alte Gesellschaft darf kein Konto der neuen mehr übernehmen
+        const revoked = c.id === br.company_id ? 0 : Number(db.prepare("UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?)").run(br.id).changes);
+        audit(db, { actor: u.id, branch: br.id, action: 'branch_company', entity: 'branch', id: br.id, payload: { from: br.company_id, to: c.id, pos_unlinked_ids: unlinked, invites_revoked: revoked } });
       });
     } catch (e) { throw mismatch(e, HttpError); }
     return { ok: true, branch_id: br.id, company_id: c.id };

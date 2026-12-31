@@ -333,3 +333,25 @@ test('Konto mit Unterlagen aus einer Gesellschaft bekommt in einer anderen keine
     const neu = loginAs(srv, 'ohne.unterlagen', 'Ohne Unterlagen (fiktiv)'); assert.equal((await roles(neu.id, LEUNA, ['employee'])).status, 200);
   } finally { await srv.close(); }
 });
+
+test('Filialwechsel entwertet offene Einladungen der Filialmitglieder; andere Filialen und gleicher Wert bleiben unberührt', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin');
+    const cid = (await admin.post('/api/companies', { name: 'Franchise Test GmbH (fiktiv)', kind: 'franchise' })).data.id;
+    trainerOutOfLeuna(srv.db);
+    const invite = async (branch, username) => (await admin.post('/api/staff', { branch, role: 'employee', username, display_name: 'Fiktiv' })).data;
+    const leuna = await invite(LEUNA, 'neu.leuna'), halle = await invite(HALLE, 'neu.halle');
+    const open = (id) => srv.db.prepare('SELECT COUNT(*) AS n FROM invites WHERE user_id = ? AND used_at IS NULL').get(id).n;
+    assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: 1 })).status, 200);
+    assert.equal(open(leuna.user_id), 1, 'kein Wechsel, Code bleibt gültig');
+    assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 200);
+    assert.equal(open(leuna.user_id), 0);
+    assert.equal(open(halle.user_id), 1);
+    const redeem = (code) => srv.client().post('/api/invite/redeem', { code, password: 'fiktives-passwort-1' });
+    assert.equal((await redeem(leuna.invite_code)).data.error, 'invalid_code');
+    assert.equal((await redeem(halle.invite_code)).status, 200);
+    const log = srv.db.prepare("SELECT payload FROM audit_log WHERE action = 'branch_company' ORDER BY id DESC LIMIT 1").get();
+    assert.equal(JSON.parse(log.payload).invites_revoked, 1);
+  } finally { await srv.close(); }
+});
