@@ -85,6 +85,59 @@ describe('Detailed photo controls: signed review, rework, pest points and privac
   assert.equal((await emp.post(`/api/pest/points/${point}/check`,{result:'ok'})).status,200);
   assert.equal((await emp.post(`/api/pest/points/${point}/check`,{result:'ok'})).data.error,'photo_used');
  });
+ test('a later hazard report keeps its own new photo, never the approved control photo',async()=>{
+  const approved=srv.db.prepare("SELECT media_id FROM pest_point_checks WHERE point_id=? AND result='ok'").get(point).media_id;
+  for(const result of ['activity','damaged','missing']){
+   assert.equal((await emp.post(`/api/pest/points/${point}/check`,{result})).data.error,'photo');
+   const media=await emp.photo(HALLE,'problem'),r=await emp.post(`/api/pest/points/${point}/check`,{result,media_id:media});
+   assert.equal(r.status,200,JSON.stringify(r.data));
+   assert.equal(srv.db.prepare('SELECT media_id FROM pest_point_checks WHERE id=?').get(r.data.id).media_id,media);
+   assert.equal(srv.db.prepare('SELECT media_id FROM problems WHERE id=?').get(r.data.problem_id).media_id,media);
+   assert.notEqual(media,approved);
+  }
+ });
+ test('reassigned task hands the photo run to the new person in a new round; old evidence stays, no self approval',async()=>{
+  const uid=name=>srv.db.prepare('SELECT id FROM users WHERE username=?').get(name).id;
+  const A=uid('demo.mitarbeiter.halle'),M=uid('demo.leitung.halle');
+  const t=srv.db.prepare("SELECT o.id,o.shift FROM task_occurrences o JOIN task_templates t ON t.id=o.template_id WHERE o.branch_id=? AND o.work_date=? AND o.status='open' AND t.seed_key='photo:staff-room'").get(HALLE,berlinDate());
+  const assign=user_id=>admin.post(`/api/tasks/${t.id}/assign`,{user_id});
+  const ev=()=>srv.db.prepare('SELECT round,slot,media_id FROM photo_control_evidence WHERE run_id=? ORDER BY round,slot').all(run);
+  assert.equal((await assign(A)).status,200);
+  const run=(await emp.post('/api/photo-controls/task/'+t.id)).data.id;
+  for(let i=0;i<8;i++)assert.equal((await capture(emp,run,i,200+i)).status,200);
+  assert.equal((await emp.post('/api/photo-controls/'+run+'/submit',{result:'clear'})).status,200);
+  const old=ev();
+  assert.equal((await assign(A)).status,200);
+  assert.equal((await emp.get('/api/photo-controls/'+run)).data.status,'pending','gleiche Person: nichts ändert sich');
+  assert.equal((await assign(M)).status,200);
+  const opened=await manager.post('/api/photo-controls/task/'+t.id);
+  assert.equal(opened.status,200,JSON.stringify(opened.data));assert.equal(opened.data.id,run);
+  const r=(await manager.get('/api/photo-controls/'+run)).data;
+  assert.deepEqual([r.owner_id,r.round,r.status,r.evidence.length],[M,2,'rework',0]);
+  assert.deepEqual(ev(),old,'alte Nachweise unverändert');
+  assert.equal((await manager.get('/api/media/'+old[0].media_id)).status,200);
+  assert.equal((await capture(emp,run,0,220)).status,403);
+  assert.equal((await manager.post('/api/photo-controls/'+run+'/review',{decision:'approved',no_people:true})).status,403);
+  for(let i=0;i<8;i++)assert.equal((await capture(manager,run,i,230+i)).status,200);
+  assert.equal((await manager.post('/api/photo-controls/'+run+'/submit',{result:'clear'})).status,200);
+  assert.equal((await manager.post('/api/photo-controls/'+run+'/review',{decision:'approved',no_people:true})).status,403);
+  assert.equal((await admin.post('/api/photo-controls/'+run+'/review',{decision:'approved',no_people:true})).status,200);
+  assert.equal(ev().length,16);
+  const log=srv.db.prepare("SELECT payload FROM audit_log WHERE action='photo_handover' AND entity_id=?").all(run).map(x=>JSON.parse(x.payload));
+  assert.deepEqual(log.map(x=>[x.from,x.to,x.round,x.status]),[[A,M,1,'pending']]);
+  // Automatische Verteilung: begonnene Fotokontrolle bleibt bei der Person, bei Abwesenheit geht sie über
+  const S=uid('demo.schichtfuehrer.halle'),lead=await srv.client().as('shift_lead_halle');
+  const state=()=>{const x=srv.db.prepare('SELECT owner_id,round FROM photo_control_runs WHERE id=?').get(run);return [srv.db.prepare('SELECT assigned_to FROM task_occurrences WHERE id=?').get(t.id).assigned_to,x.owner_id,x.round];};
+  assert.equal((await assign(S)).status,200);
+  assert.deepEqual(state(),[S,S,3]);
+  srv.db.prepare("UPDATE task_occurrences SET assignment_mode='auto' WHERE id=?").run(t.id);
+  assert.equal((await lead.post('/api/presence',{branch:HALLE,shift:t.shift})).status,200);
+  assert.equal((await emp.post('/api/presence',{branch:HALLE,shift:t.shift})).status,200);
+  assert.deepEqual(state(),[S,S,3]);
+  assert.equal((await manager.post('/api/presence',{branch:HALLE,shift:t.shift,user_id:S,status:'absent'})).status,200);
+  assert.deepEqual(state(),[A,A,4]);
+  assert.equal((await emp.post('/api/photo-controls/task/'+t.id)).status,200);
+ });
  test('retention makes files unavailable; no fabricated evidence',async()=>{
   const r=(await emp.get('/api/photo-controls/'+pointRun)).data;
   const media=r.evidence[0].media_id;
