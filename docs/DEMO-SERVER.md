@@ -3,7 +3,7 @@
 Ein Befehl installiert oder aktualisiert die Demo. Sie läuft getrennt von allem anderen:
 
 - eigener, markierter Ordner `/opt/forhuman-academy-demo` (Marker `.forhuman-demo`, Quelle nur GitHub `main`)
-- das Skript verändert nichts außerhalb dieses Ordners: fremde Ordner, Symlinks, fremde Quellen oder Ordner anderer Dienste lehnt es ab, bevor es irgendetwas tut
+- außerhalb dieses Ordners legt das Skript nur den Benutzer, den Dienst und den GitHub-Schlüssel (`/etc/forhuman-academy`, nur root) an: fremde Ordner, Symlinks, fremde Quellen oder Ordner anderer Dienste lehnt es ab, bevor es irgendetwas tut
 - jeder Stand kommt in einen eigenen Release-Ordner, wird dort getestet und erst danach umgeschaltet; schlägt der Schnelltest fehl, schaltet es automatisch auf den vorigen Stand zurück
 - eigener Dienst `forhuman-academy-demo`, eigener Systembenutzer `fhdemo`, Port 3001 – standardmäßig **nur intern** (127.0.0.1)
 - `DEMO_MODE=1`: Datenbank nur im Arbeitsspeicher, nur erfundene Daten, Neustart setzt alles zurück
@@ -21,24 +21,26 @@ Benutzer und Adresse stehen im Kundenmenü des Hosters (z. B. STRATO → Server 
 
 ## 2. Demo installieren oder aktualisieren
 
+Das GitHub-Projekt ist privat. Beim ersten Mal (und zum Umstellen einer älteren Demo) Schritt für Schritt nach
+[SERVER-ZUGANG.md](SERVER-ZUGANG.md) gehen: Schritt 1 bis 5, dann **Fall B**. Danach reicht zum Aktualisieren:
+
 ```
-curl -fsSL https://raw.githubusercontent.com/homamalmoli-netizen/forhuman-academy-operations/main/scripts/demo-update.sh -o demo-update.sh
-sudo bash demo-update.sh --tests
+sudo git -C /opt/forhuman-academy-werkzeug pull --ff-only origin main
+sudo bash /opt/forhuman-academy-werkzeug/scripts/demo-update.sh --tests
 ```
 
 Das Skript
 
 1. prüft den Zielordner (nur eigener markierter Demo-Ordner) – vorher wird nichts verändert,
-2. prüft Node.js (mindestens 22.13), git, curl und tar,
-3. zeigt vorhandene ForHuman-Dienste an (nur zur Info),
-4. holt den aktuellen Stand von GitHub `main` und packt ihn in `releases/<commit>` aus,
-5. führt dort alle automatischen Tests aus (`--tests`) – bei Fehler bleibt die laufende Demo unverändert,
-6. schaltet um und startet den Demo-Dienst neu,
-7. testet Anmeldung, Aufgaben, Akademie DE/AR, Abschlussprüfung, Nachbestellliste, Lagerbestand, Material und Medien – bei Fehler automatisch zurück auf den vorigen Stand.
+2. prüft git, curl, tar und den nur lesenden Zugang zu GitHub – ohne Zugang bricht es hier ab, die laufende Demo bleibt unverändert,
+3. prüft Node.js (mindestens 22.13),
+4. zeigt vorhandene ForHuman-Dienste an (nur zur Info),
+5. holt den aktuellen Stand von GitHub `main` und packt ihn in `releases/<commit>` aus,
+6. führt dort alle automatischen Tests aus (`--tests`) – bei Fehler bleibt die laufende Demo unverändert,
+7. schaltet um und startet den Demo-Dienst neu,
+8. testet Anmeldung, Aufgaben, Akademie DE/AR, Abschlussprüfung, Nachbestellliste, Lagerbestand, Material und Medien – bei Fehler automatisch zurück auf den vorigen Stand.
 
-Nur prüfen, ohne etwas zu ändern: `bash demo-update.sh --check-path`
-
-Später aktualisieren: dieselben zwei Zeilen noch einmal.
+Nur prüfen: `--check-path` (Zielordner) oder `--check-access` (Zugang zu GitHub) statt `--tests`. An der Demo ändert sich dabei nichts.
 
 ## 3. Öffnen
 
@@ -46,7 +48,7 @@ Die Demo läuft zunächst nur intern. Drei Wege:
 
 - **Empfohlen (Handy + Computer):** eigene Adresse mit https und Passwort – Schritt 4.
 - **Schnell nur am Computer:** `ssh -L 3001:127.0.0.1:3001 BENUTZER@SERVER-ADRESSE`, dann im Browser `http://localhost:3001`.
-- **Ausdrücklich öffentlich ohne Passwort** (nur erfundene Daten): `sudo bash demo-update.sh --public`, Port 3001 freigeben (`sudo ufw allow 3001/tcp`). Das Skript zeigt dann die Adresse.
+- **Ausdrücklich öffentlich ohne Passwort** (nur erfundene Daten): `sudo bash /opt/forhuman-academy-werkzeug/scripts/demo-update.sh --public`, Port 3001 freigeben (`sudo ufw allow 3001/tcp`). Das Skript zeigt dann die Adresse.
 
 In der Demo eine Rolle antippen (Betreiber, Leitung, Trainer, Mitarbeiter, Fahrer).
 

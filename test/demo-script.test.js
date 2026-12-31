@@ -1,8 +1,9 @@
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { spawnSync, execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync, existsSync, readFileSync, readdirSync, statSync, readlinkSync } from 'node:fs';
+import { createServer, connect } from 'node:net';
+import { tmpdir, userInfo } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -73,10 +74,203 @@ describe('Demo-Skript: nur eigener markierter Demo-Ordner', { skip: !hasTools &&
     rmSync(join(units, 'forhuman-academy.service'));
   });
 
+  test('abgebrochener erster Klon (Marker da, repo fehlt oder leer) blockiert nicht mehr', () => {
+    const d = join(base, 'forhuman-academy-demo-halb'); mkdirSync(d); writeFileSync(join(d, '.forhuman-demo'), 'forhuman-academy-demo v2\n');
+    assert.equal(run(d).status, 0, 'repo fehlt');
+    mkdirSync(join(d, 'repo'));
+    assert.equal(run(d).status, 0, 'repo leer');
+    symlinkSync('/etc', join(d, 'current'));
+    assert.equal(run(d).status, 1, 'mit current, aber ohne Quelle: abgelehnt');
+  });
+
+  test('neue Quelle (SSH) ist erlaubt', () => {
+    const d = join(base, 'forhuman-academy-demo-ssh'); markedDemo(d, 'git@github.com:homamalmoli-netizen/forhuman-academy-operations.git');
+    const r = run(d); assert.equal(r.status, 0, r.stderr);
+  });
+
   test('ohne root: Abbruch nach der Prüfung, bevor etwas angelegt wird', { skip: process.getuid?.() === 0 && 'läuft als root' }, () => {
     const d = join(base, 'forhuman-academy-demo-noroot');
     const r = run(d, []);
     assert.equal(r.status, 1); assert.match(r.stderr, /sudo/);
     assert.equal(existsSync(d), false, 'Ordner wurde nicht angelegt');
+  });
+});
+
+describe('Skript und Anleitungen: kein Zugang ohne Anmeldung mehr, kein Token', () => {
+  const root = join(dirname(SCRIPT), '..');
+  const code = readFileSync(SCRIPT, 'utf8');
+  test('kein raw.githubusercontent.com, kein Klon über https, keine festen Dateien in /tmp', () => {
+    for (const f of ['scripts/demo-update.sh', 'docs/DEPLOYMENT.md', 'docs/DEMO-SERVER.md', 'docs/SERVER-ZUGANG.md', 'README.md']) {
+      const t = readFileSync(join(root, f), 'utf8');
+      assert.doesNotMatch(t, /raw\.githubusercontent\.com/, f);
+      assert.doesNotMatch(t, /git clone[^\n]*https:/, f);
+      assert.doesNotMatch(t, /gh[pousr]_[A-Za-z0-9]|github_pat_|https:\/\/[^/\s]*@github/, f);
+    }
+    assert.doesNotMatch(code, /\/tmp\/[a-z]/);
+  });
+  test('Fingerabdruck ist entweder offen (leer) oder vollständig', () => {
+    const v = code.match(/^GITHUB_ED25519_FINGERPRINT="(.*)"$/m)[1];
+    assert.match(v, /^(SHA256:[A-Za-z0-9+/]{43})?$/);
+  });
+});
+
+// Ganzer Ablauf gegen einen lokalen SSH-Git-Server als Ersatz für GitHub. Root-Befehle (useradd, systemctl …) sind Attrappen.
+// Übersprungen wird nur, wo das technisch nicht geht (z. B. Dienstbenutzer ohne Shell auf dem Server) – in der CI nie.
+const SSHD = ['/usr/sbin/sshd', ...(process.env.PATH || '').split(':').map((d) => join(d, 'sshd'))].find((f) => existsSync(f));
+const me = (() => { try { return userInfo(); } catch { return { uid: -1, username: '', shell: '' }; } })();
+const noSsh = !SSHD || spawnSync('ssh', ['-V']).status !== 0 ? 'OpenSSH (ssh, sshd) fehlt'
+  : me.uid === 0 ? 'läuft als root' : !me.shell || /nologin|false/.test(me.shell) ? 'Benutzer ohne Shell' : false;
+
+describe('Demo-Skript: privates Projekt über Deploy-Key', { skip: !process.env.CI && noSsh }, () => {
+  let base, bin, keys, units, sshd, port, appPort, script, hostFp, env, work, bare, writable;
+  const freePort = () => new Promise((res) => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+  const waitPort = async (p) => { for (let i = 0; i < 100; i++) { if (await new Promise((r) => { const c = connect(p, '127.0.0.1', () => { c.destroy(); r(true); }); c.on('error', () => r(false)); })) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`Port ${p} antwortet nicht`); };
+  const sh = (name, body) => writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  const git = (...a) => execFileSync('git', ['-C', work, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' }).trim();
+  const commit = (n, server) => { if (server) writeFileSync(join(work, 'server/index.js'), server); writeFileSync(join(work, 'stand.txt'), String(n)); git('add', '-A'); git('commit', '-qm', `Stand ${n}`); git('push', '-q', bare, 'HEAD:main'); return git('rev-parse', 'HEAD'); };
+  const makeScript = (fp) => { // nur die Konstanten austauschen, die Logik bleibt die echte
+    let t = readFileSync(SCRIPT, 'utf8');
+    for (const [k, v] of Object.entries({ GITHUB_HOST: '"127.0.0.1"', GITHUB_PORT: port, GITHUB_USER: `"${me.username}"`, GITHUB_ED25519_FINGERPRINT: `"${fp}"`, KEY_DIR: `"${keys}"`, UNIT_TARGET: `"${units}"` })) {
+      const re = new RegExp(`^${k}=.*$`, 'm'); assert.match(t, re, k); t = t.replace(re, () => `${k}=${v}`);
+    }
+    const f = join(base, 'demo-update.sh'); writeFileSync(f, t); return f;
+  };
+  const demo = () => join(base, 'forhuman-academy-demo');
+  const run = (args = [], { umask = '022', fp = hostFp } = {}) => { script = makeScript(fp); return spawnSync('bash', ['-c', `umask ${umask}; exec bash "$0" "$@"`, script, ...args], { env, encoding: 'utf8', timeout: 90000 }); };
+  const allow = () => writeFileSync(join(base, 'authorized_keys'), `restrict,command="${join(base, 'forced')}" ${readFileSync(join(keys, 'deploy_key.pub'), 'utf8')}`, { mode: 0o600 });
+  const deny = () => writeFileSync(join(base, 'authorized_keys'), '', { mode: 0o600 });
+  const calls = () => (existsSync(join(base, 'calls')) ? readFileSync(join(base, 'calls'), 'utf8') : '');
+  const APP = `import { createServer } from 'node:http';\ncreateServer((q, r) => r.end('{}')).listen(Number(process.env.PORT), process.env.HOST);\n`;
+
+  before(async () => {
+    assert.equal(noSsh, false, 'In der CI muss dieser Teil laufen');
+    base = realpathSync(mkdtempSync(join(tmpdir(), 'fh-demo-ssh-')));
+    bin = join(base, 'bin'); keys = join(base, 'keys'); units = join(base, 'units'); work = join(base, 'work'); bare = join(base, 'server.git'); writable = join(base, 'writable');
+    for (const d of [bin, units, join(work, 'server'), join(work, 'test')]) mkdirSync(d, { recursive: true });
+    port = await freePort(); appPort = await freePort();
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+    execFileSync('git', ['init', '-q', '-b', 'main', work]);
+    writeFileSync(join(work, 'package.json'), '{"type":"module"}');
+    writeFileSync(join(work, 'test/ok.test.js'), "import { test } from 'node:test';\ntest('ok', () => {});\n");
+    commit(1, APP);
+    // Ersatz für GitHub: nur der eingetragene Schlüssel, nur dieses eine Projekt, Schreiben nur wenn „erlaubt“
+    writeFileSync(join(base, 'forced'), `#!/bin/bash
+case "$SSH_ORIGINAL_COMMAND" in
+  "git-upload-pack 'homamalmoli-netizen/forhuman-academy-operations.git'") exec git-upload-pack '${bare}' ;;
+  "git-receive-pack 'homamalmoli-netizen/forhuman-academy-operations.git'") [ -e '${writable}' ] && exec git-receive-pack '${bare}'; echo 'ERROR: read only' >&2; exit 1 ;;
+  *) echo 'ERROR: Repository not found.' >&2; exit 1 ;;
+esac
+`, { mode: 0o755 });
+    deny();
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(base, 'host')]);
+    hostFp = execFileSync('ssh-keygen', ['-lf', join(base, 'host.pub')], { encoding: 'utf8' }).split(' ')[1];
+    writeFileSync(join(base, 'sshd_config'), `ListenAddress 127.0.0.1\nPort ${port}\nHostKey ${join(base, 'host')}\nAuthorizedKeysFile ${join(base, 'authorized_keys')}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nStrictModes no\nUsePAM no\nPidFile none\n`);
+    sshd = spawn(SSHD, ['-D', '-e', '-f', join(base, 'sshd_config')], { stdio: 'ignore' });
+    await waitPort(port);
+    // Attrappen
+    sh('id', '[ "$1" = -u ] && echo 0; exit 0');
+    for (const n of ['useradd', 'journalctl']) sh(n, `echo "${n} $*" >> '${base}/calls'`);
+    sh('chown', 'exit 0'); sh('ss', 'exit 0');
+    sh('sudo', 'shift 2; exec "$@"');
+    sh('systemctl', `echo "systemctl $*" >> '${base}/calls'
+stop() { [ -f '${base}/pid' ] && kill "$(cat '${base}/pid')" 2>/dev/null; rm -f '${base}/pid'; sleep 0.2; }
+case "$1" in
+  stop) stop ;;
+  restart) stop; U='${units}/forhuman-academy-demo.service'; cd "$(sed -n 's/^WorkingDirectory=//p' "$U")" || exit 1
+    env $(sed -n 's/^Environment=//p' "$U") node server/index.js >/dev/null 2>&1 & echo $! > '${base}/pid' ;;
+esac
+exit 0`);
+    env = { PATH: `${bin}:${process.env.PATH}`, HOME: base, LANG: 'C.UTF-8', TMPDIR: base, DEMO_DIR: demo(), DEMO_PORT: String(appPort), DEMO_UNIT_DIRS: units };
+    if (process.env.LD_LIBRARY_PATH) env.LD_LIBRARY_PATH = process.env.LD_LIBRARY_PATH;
+  });
+  after(() => {
+    sshd?.kill();
+    if (base && existsSync(join(base, 'pid'))) try { process.kill(Number(readFileSync(join(base, 'pid'), 'utf8'))); } catch { /* schon beendet */ }
+    if (base) rmSync(base, { recursive: true, force: true });
+  });
+
+  test('Fingerabdruck nicht hinterlegt: Abbruch, nichts angelegt', () => {
+    const r = run([], { fp: '' });
+    assert.equal(r.status, 1); assert.match(r.stderr, /noch nicht hinterlegt/);
+    assert.equal(existsSync(keys), false); assert.equal(existsSync(demo()), false); assert.equal(calls(), '');
+  });
+
+  test('falscher Host-Schlüssel: Abbruch, nichts gespeichert', () => {
+    const r = run([], { fp: `SHA256:${'A'.repeat(43)}` });
+    assert.equal(r.status, 1); assert.match(r.stderr, /passt NICHT/);
+    assert.equal(existsSync(join(keys, 'known_hosts')), false); assert.equal(existsSync(demo()), false); assert.equal(calls(), '');
+  });
+
+  test('Schlüssel noch nicht eingetragen: zeigt nur den öffentlichen Teil und den Weg, App unberührt', () => {
+    rmSync(keys, { recursive: true });
+    const r = run([], { umask: '000' });
+    assert.equal(r.status, 1); assert.match(r.stderr, /Noch kein Zugang/);
+    const pub = readFileSync(join(keys, 'deploy_key.pub'), 'utf8').trim();
+    assert.ok(r.stdout.includes(pub)); assert.match(r.stdout, /settings\/keys\/new/); assert.match(r.stdout, /NICHT ankreuzen/);
+    const secret = readFileSync(join(keys, 'deploy_key'), 'utf8').split('\n').filter((l) => l && !l.startsWith('-----'));
+    for (const l of secret) assert.equal((r.stdout + r.stderr).includes(l), false, 'geheimer Teil in der Ausgabe');
+    assert.doesNotMatch(r.stdout + r.stderr, /PRIVATE KEY/);
+    assert.equal(statSync(keys).mode & 0o777, 0o700); assert.equal(statSync(join(keys, 'deploy_key')).mode & 0o777, 0o600);
+    assert.equal(existsSync(demo()), false); assert.equal(calls(), '');
+    run(); assert.equal(readFileSync(join(keys, 'deploy_key.pub'), 'utf8').trim(), pub, 'Schlüssel bleibt beim zweiten Lauf gleich');
+  });
+
+  test('Schlüssel mit Schreibrecht wird abgelehnt', () => {
+    allow(); writeFileSync(writable, '');
+    const r = run(['--check-access']); rmSync(writable);
+    assert.equal(r.status, 1); assert.match(r.stderr, /auch schreiben/); assert.equal(calls(), '');
+  });
+
+  test('--check-access: prüft nur, App unberührt', () => {
+    const r = run(['--check-access']);
+    assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /Zugang steht/);
+    assert.equal(existsSync(demo()), false); assert.equal(calls(), '');
+  });
+
+  test('nach abgebrochenem erstem Klon: Installation läuft durch, auch bei umask 077, mit Tests', () => {
+    // Zustand, den das alte Skript nach einem Abbruch hinterließ: Marker + halber Klon ohne Stand
+    mkdirSync(join(demo(), 'repo'), { recursive: true }); writeFileSync(join(demo(), '.forhuman-demo'), 'forhuman-academy-demo v2\n');
+    execFileSync('git', ['init', '-q', join(demo(), 'repo')]); execFileSync('git', ['-C', join(demo(), 'repo'), 'remote', 'add', 'origin', REPO]);
+    const r = run(['--tests'], { umask: '077' });
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /Fertig/); assert.match(r.stdout, /pass 1/);
+    const rel = readlinkSync(join(demo(), 'current'));
+    for (const d of [demo(), join(demo(), 'releases'), rel, join(rel, 'server')]) assert.equal(statSync(d).mode & 0o777, 0o755, d);
+    for (const f of [join(rel, 'server/index.js'), join(units, 'forhuman-academy-demo.service')]) assert.equal(statSync(f).mode & 0o777, 0o644, f);
+    assert.deepEqual(readdirSync(base).filter((f) => f.startsWith('tmp.') || f.startsWith('.forhuman')), [], 'keine Reste');
+  });
+
+  test('alte Installation (https-Quelle, unlesbare Ordner) wird umgestellt und aktualisiert', () => {
+    execFileSync('git', ['-C', join(demo(), 'repo'), 'remote', 'set-url', 'origin', REPO]);
+    const sha = commit(2);
+    const r = run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(readlinkSync(join(demo(), 'current')).endsWith(sha));
+    assert.match(execFileSync('git', ['-C', join(demo(), 'repo'), 'config', 'remote.origin.url'], { encoding: 'utf8' }), /^[^/:]+@127\.0\.0\.1:/);
+  });
+
+  test('Zugang entzogen: laufende App bleibt genau so', async () => {
+    const cur = readlinkSync(join(demo(), 'current')); const before = calls(); const unit = readFileSync(join(units, 'forhuman-academy-demo.service'), 'utf8');
+    commit(3); deny();
+    const r = run(); allow();
+    assert.equal(r.status, 1); assert.match(r.stderr, /unverändert/);
+    assert.equal(readlinkSync(join(demo(), 'current')), cur); assert.equal(readFileSync(join(units, 'forhuman-academy-demo.service'), 'utf8'), unit);
+    assert.doesNotMatch(calls().slice(before.length), /restart|stop|enable|useradd/);
+    assert.equal((await fetch(`http://127.0.0.1:${appPort}/`)).status, 200);
+  });
+
+  test('defekter neuer Stand: automatisch zurück auf den vorigen', { timeout: 90000 }, async () => {
+    const cur = readlinkSync(join(demo(), 'current'));
+    commit(4, 'process.exit(1);\n');
+    const r = run();
+    assert.equal(r.status, 1); assert.match(r.stdout, /vorheriger Stand läuft wieder/);
+    assert.equal(readlinkSync(join(demo(), 'current')), cur);
+    assert.equal((await fetch(`http://127.0.0.1:${appPort}/`)).status, 200);
+  });
+
+  test('erste Installation ohne vorhandenen Ordner', () => {
+    commit(5, APP); env = { ...env, DEMO_DIR: join(base, 'forhuman-academy-demo-neu') };
+    const r = run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(statSync(env.DEMO_DIR).mode & 0o777, 0o755); assert.ok(existsSync(join(env.DEMO_DIR, 'repo/.git')));
   });
 });

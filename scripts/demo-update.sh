@@ -5,6 +5,13 @@
 #   sudo bash demo-update.sh --tests          # vorher alle automatischen Tests im neuen Release
 #   sudo bash demo-update.sh --public         # ausdrücklich öffentlich auf Port 3001 (nur erfundene Daten!)
 #   bash demo-update.sh --check-path          # nur den Zielordner prüfen (ohne root, ändert nichts)
+#   sudo bash demo-update.sh --check-access   # nur den Zugang zu GitHub einrichten/prüfen (App bleibt unberührt)
+#
+# Zugang zu GitHub (das Projekt ist privat):
+#   - eigener Deploy-Key je Server, nur lesend, in /etc/forhuman-academy (nur root). Das Skript legt ihn bei Bedarf an
+#     und zeigt ausschließlich den öffentlichen Teil. Kein Passwort, kein Token.
+#   - GitHubs Host-Schlüssel wird gegen den unten fest hinterlegten Fingerabdruck geprüft.
+#   - ohne Zugang: Abbruch, bevor an der laufenden App etwas verändert wird.
 #
 # Sicherheit:
 #   - arbeitet NUR in einem eigenen, markierten Demo-Ordner (Standard /opt/forhuman-academy-demo):
@@ -15,25 +22,48 @@
 #   - DEMO_MODE=1: Datenbank nur im Arbeitsspeicher, nur erfundene Daten. Keine Produktionsdatenbank, kein POS.
 #   - Standard nur 127.0.0.1 (Zugriff per https-Proxy mit Passwort, siehe docs/DEMO-SERVER.md); öffentlich nur mit --public.
 set -euo pipefail
+umask 022   # Release und Dienstdatei müssen für den Demo-Benutzer lesbar sein, auch wenn root sonst 077 nutzt
 
-REPO="https://github.com/homamalmoli-netizen/forhuman-academy-operations.git"
+GITHUB_HOST="github.com"
+GITHUB_PORT=22
+GITHUB_USER="git"
+GITHUB_PATH="homamalmoli-netizen/forhuman-academy-operations"
+# OFFEN: SHA256-Fingerabdruck von GitHubs Ed25519-Host-Schlüssel, Format SHA256:… (50 Zeichen).
+# Nur von der offiziellen Seite übernehmen, nie aus ssh-keyscan oder aus dem Gedächtnis:
+# https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
+# Solange der Wert leer ist, bricht das Skript vor jeder Verbindung ab.
+GITHUB_ED25519_FINGERPRINT=""
+KEY_DIR="/etc/forhuman-academy"
+UNIT_TARGET="/etc/systemd/system"
+
+REPO="$GITHUB_USER@$GITHUB_HOST:$GITHUB_PATH.git"
+OLD_REPO="https://github.com/$GITHUB_PATH.git"   # frühere Quelle ohne Anmeldung, wird umgestellt
+KEY="$KEY_DIR/deploy_key"
+KNOWN_HOSTS="$KEY_DIR/known_hosts"
 DIR="${DEMO_DIR:-/opt/forhuman-academy-demo}"
 SERVICE="forhuman-academy-demo"
 PORT="${DEMO_PORT:-3001}"
 MARKER_TEXT="forhuman-academy-demo v2"
 UNIT_DIRS="${DEMO_UNIT_DIRS:-/etc/systemd/system /lib/systemd/system /usr/lib/systemd/system}"
-RUN_TESTS=0; PUBLIC=0; CHECK_ONLY=0
+RUN_TESTS=0; PUBLIC=0; CHECK_ONLY=0; ACCESS_ONLY=0
 for a in "$@"; do
   case "$a" in
     --tests) RUN_TESTS=1 ;;
     --public) PUBLIC=1 ;;
     --check-path) CHECK_ONLY=1 ;;
+    --check-access) ACCESS_ONLY=1 ;;
     *) echo "Unbekannte Option: $a" >&2; exit 2 ;;
   esac
 done
 
 say()  { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 fail() { printf '\n\033[31mFEHLER: %s\033[0m\n' "$*" >&2; exit 1; }
+
+TMP_FILES=()
+cleanup() { if [ "${#TMP_FILES[@]}" -gt 0 ]; then rm -rf -- "${TMP_FILES[@]}"; fi; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 # --- Zielordner prüfen: vor JEDER Veränderung ------------------------------------------
 check_dir() {
@@ -51,10 +81,18 @@ check_dir() {
     if [ ! -f "$DIR/.forhuman-demo" ] || [ -L "$DIR/.forhuman-demo" ] || [ "$(head -n1 "$DIR/.forhuman-demo")" != "$MARKER_TEXT" ]; then
       fail "$DIR ist kein markierter Demo-Ordner (Marker .forhuman-demo fehlt) – es wird nichts verändert"
     fi
-    if [ ! -d "$DIR/repo/.git" ] || [ -L "$DIR/repo" ]; then fail "$DIR/repo fehlt oder ist ein Symlink – abgelehnt"; fi
-    local origin
-    origin=$(git -C "$DIR/repo" config --get remote.origin.url || true)
-    [ "$origin" = "$REPO" ] || fail "Fremde Quelle in $DIR/repo ($origin) – abgelehnt"
+    # repo ist nur ein Zwischenspeicher: fehlt er (abgebrochener erster Lauf), wird er später neu geholt.
+    if [ -e "$DIR/repo" ] || [ -L "$DIR/repo" ]; then
+      if [ ! -d "$DIR/repo" ] || [ -L "$DIR/repo" ]; then fail "$DIR/repo ist kein Ordner oder ein Symlink – abgelehnt"; fi
+      local origin=""
+      # --file: sonst würde git bei fehlendem .git in den übergeordneten Ordnern weitersuchen
+      if [ -f "$DIR/repo/.git/config" ]; then origin=$(git config --file "$DIR/repo/.git/config" --get remote.origin.url || true); fi
+      case "$origin" in
+        "$REPO"|"$OLD_REPO") ;;
+        "") [ ! -e "$DIR/current" ] || fail "Quelle in $DIR/repo fehlt – abgelehnt" ;;
+        *) fail "Fremde Quelle in $DIR/repo ($origin) – abgelehnt" ;;
+      esac
+    fi
     if [ -e "$DIR/current" ] || [ -L "$DIR/current" ]; then
       local cur; cur=$(readlink "$DIR/current" || true)
       [[ "$cur" =~ ^$DIR/releases/[0-9a-f]{40}$ ]] || fail "$DIR/current zeigt nicht auf ein eigenes Release ($cur) – abgelehnt"
@@ -72,6 +110,94 @@ check_dir() {
   return 0
 }
 
+# --- Zugang zu GitHub: verändert nur $KEY_DIR, nie die App --------------------------------
+ensure_key() {
+  command -v ssh >/dev/null && command -v ssh-keygen >/dev/null && command -v ssh-keyscan >/dev/null \
+    || fail "ssh fehlt (Ubuntu/Debian: apt install -y openssh-client)"
+  [ ! -L "$KEY_DIR" ] || fail "$KEY_DIR ist ein Symlink – abgelehnt"
+  [ -d "$KEY_DIR" ] || mkdir -m 0700 "$KEY_DIR"
+  [ -O "$KEY_DIR" ] || fail "$KEY_DIR gehört nicht root – abgelehnt"
+  chmod 0700 "$KEY_DIR"
+  local f
+  for f in "$KEY" "$KEY.pub" "$KNOWN_HOSTS"; do
+    [ ! -L "$f" ] || fail "$f ist ein Symlink – abgelehnt"
+    if [ -e "$f" ]; then
+      if [ ! -f "$f" ] || [ ! -O "$f" ]; then fail "$f ist keine Datei von root – abgelehnt"; fi
+    fi
+  done
+  if [ ! -e "$KEY" ]; then
+    say "Neuen Schlüssel für diesen Server anlegen"
+    local tmp; tmp=$(mktemp -d "$KEY_DIR/.neu.XXXXXX"); TMP_FILES+=("$tmp")
+    ssh-keygen -q -t ed25519 -N '' -C "forhuman-academy-$(uname -n)" -f "$tmp/k"
+    mv -f -- "$tmp/k.pub" "$KEY.pub"; mv -f -- "$tmp/k" "$KEY"
+    echo "  ok"
+  fi
+  chmod 0600 "$KEY"
+  local pub
+  pub=$(ssh-keygen -y -P '' -f "$KEY" 2>/dev/null) || fail "$KEY ist beschädigt oder mit Passwort geschützt. Datei umbenennen und neu starten, dann wird ein neuer Schlüssel angelegt."
+  # öffentlichen Teil immer passend zum geheimen Teil halten
+  if [ ! -f "$KEY.pub" ] || [ "$(cut -d' ' -f1,2 "$KEY.pub")" != "$(printf '%s' "$pub" | cut -d' ' -f1,2)" ]; then printf '%s\n' "$pub" > "$KEY.pub"; fi
+}
+
+host_key_ok() { # $1 = known_hosts-Datei: mindestens ein Eintrag, und JEDER muss der hinterlegte Schlüssel sein
+  [ -s "$1" ] || return 1
+  local fps; fps=$(ssh-keygen -l -E sha256 -f "$1" 2>/dev/null | awk '{print $2}' | sort -u) || return 1
+  [ "$fps" = "$GITHUB_ED25519_FINGERPRINT" ]
+}
+
+ensure_host_key() {
+  host_key_ok "$KNOWN_HOSTS" && return 0
+  local tmp; tmp=$(mktemp "$KEY_DIR/.hosts.XXXXXX"); TMP_FILES+=("$tmp")
+  ssh-keyscan -T 15 -p "$GITHUB_PORT" -t ed25519 "$GITHUB_HOST" 2>/dev/null > "$tmp" || true
+  [ -s "$tmp" ] || fail "$GITHUB_HOST ist nicht erreichbar (Internet oder Firewall, ausgehend Port $GITHUB_PORT). Die laufende App ist unverändert."
+  host_key_ok "$tmp" || fail "Der Host-Schlüssel von $GITHUB_HOST passt NICHT zum hinterlegten Fingerabdruck. Nicht weitermachen und Hilfe holen. Die laufende App ist unverändert."
+  mv -f -- "$tmp" "$KNOWN_HOSTS"
+}
+
+show_key() {
+  cat <<TXT
+
+  Dieser Server darf den Code noch nicht lesen. So geht es weiter:
+
+  1. Diese eine Zeile kopieren (öffentlicher Teil, darf man zeigen):
+
+$(cat "$KEY.pub")
+
+  2. Im Browser bei GitHub anmelden und öffnen:
+     https://github.com/$GITHUB_PATH/settings/keys/new
+     (oder: Projekt → Settings → Deploy keys → Add deploy key)
+  3. Title: Name des Servers. Key: die kopierte Zeile einfügen.
+  4. „Allow write access“ NICHT ankreuzen.
+  5. Auf „Add key“ tippen und diesen Befehl noch einmal starten.
+TXT
+}
+
+ensure_access() {
+  [[ "$GITHUB_ED25519_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] \
+    || fail "Im Skript ist GitHubs Fingerabdruck noch nicht hinterlegt (GITHUB_ED25519_FINGERPRINT). Es wurde nichts verändert."
+  ensure_key
+  ensure_host_key
+  local ssh_opts=(-F /dev/null -p "$GITHUB_PORT" -i "$KEY" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes
+    -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UpdateHostKeys=no
+    -o "UserKnownHostsFile=$KNOWN_HOSTS" -o GlobalKnownHostsFile=/dev/null)
+  export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh ${ssh_opts[*]}"
+  local err; err=$(mktemp); TMP_FILES+=("$err")
+  if ! git ls-remote --exit-code "$REPO" refs/heads/main >/dev/null 2>"$err"; then
+    if grep -qiE 'permission denied|repository not found' "$err"; then
+      show_key
+      fail "Noch kein Zugang zu GitHub. Die laufende App ist unverändert."
+    fi
+    tail -n 3 "$err" | sed 's/^/  /' >&2
+    fail "GitHub antwortet nicht wie erwartet. Die laufende App ist unverändert."
+  fi
+  # Darf der Schlüssel schreiben? Dann meldet der Schreibdienst seinen Stand (Länge + Commit). Es wird nichts gesendet.
+  local answer
+  answer=$(ssh "${ssh_opts[@]}" "$GITHUB_USER@$GITHUB_HOST" "git-receive-pack '$GITHUB_PATH.git'" </dev/null 2>/dev/null | head -c 44 | tr -d '\0' || true)
+  if [[ "$answer" =~ ^[0-9a-f]{44}$ ]]; then
+    fail "Der Schlüssel darf bei GitHub auch schreiben. Bitte unter Settings → Deploy keys löschen und ohne „Allow write access“ neu eintragen. Die laufende App ist unverändert."
+  fi
+}
+
 check_dir
 if [ "$CHECK_ONLY" -eq 1 ]; then echo "OK: $DIR ist als Demo-Ordner zulässig"; exit 0; fi
 
@@ -79,6 +205,12 @@ if [ "$CHECK_ONLY" -eq 1 ]; then echo "OK: $DIR ist als Demo-Ordner zulässig"; 
 command -v git >/dev/null || fail "git fehlt (Ubuntu/Debian: apt install -y git)"
 command -v curl >/dev/null || fail "curl fehlt (Ubuntu/Debian: apt install -y curl)"
 command -v tar >/dev/null || fail "tar fehlt"
+
+say "Zugang zu GitHub prüfen (nur lesen)"
+ensure_access
+echo "  ok"
+if [ "$ACCESS_ONLY" -eq 1 ]; then echo "  Zugang steht. An der App wurde nichts verändert."; exit 0; fi
+
 command -v node >/dev/null || fail "Node.js fehlt (mindestens Version 22.13)"
 NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]')
 NODE_MINOR=$(node -p 'process.versions.node.split(".")[1]')
@@ -100,11 +232,22 @@ echo "  ok"
 
 say "Quelle holen (GitHub main) – nur in $DIR/repo"
 if [ ! -d "$DIR" ]; then
-  mkdir -m 0755 "$DIR"
-  printf '%s\nNicht von Hand ändern – wird von scripts/demo-update.sh verwaltet.\n' "$MARKER_TEXT" > "$DIR/.forhuman-demo"
-  git clone --quiet --no-checkout --branch main "$REPO" "$DIR/repo"
-else
+  # Ordner samt Marker erst daneben fertig machen, dann in einem Schritt umbenennen:
+  # so gibt es auch bei einem Abbruch nie einen Demo-Ordner ohne Marker.
+  NEW_DIR=$(mktemp -d "$(dirname "$DIR")/.forhuman-demo-neu.XXXXXX"); TMP_FILES+=("$NEW_DIR")
+  chmod 0755 "$NEW_DIR"
+  printf '%s\nNicht von Hand ändern – wird von scripts/demo-update.sh verwaltet.\n' "$MARKER_TEXT" > "$NEW_DIR/.forhuman-demo"
+  mv -T -- "$NEW_DIR" "$DIR"
+fi
+if git --git-dir="$DIR/repo/.git" rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}' >/dev/null 2>&1; then
+  git -C "$DIR/repo" remote set-url origin "$REPO"
   git -C "$DIR/repo" fetch --quiet origin main
+else
+  # erster Lauf, oder ein früherer Klon wurde abgebrochen: vollständig daneben holen, dann einsetzen
+  rm -rf -- "$DIR/.repo-neu"
+  git clone --quiet --no-checkout --branch main "$REPO" "$DIR/.repo-neu"
+  rm -rf -- "$DIR/repo"
+  mv -T -- "$DIR/.repo-neu" "$DIR/repo"
 fi
 SHA=$(git -C "$DIR/repo" rev-parse origin/main)
 [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail "Unerwarteter Stand: $SHA"
@@ -119,19 +262,23 @@ if [ ! -d "$REL" ]; then
   rm -rf -- "$TMP_REL"
   mkdir "$TMP_REL"
   git -C "$DIR/repo" archive "$SHA" | tar -x -C "$TMP_REL"
-  chown -R root:root -- "$TMP_REL"; chmod -R go-w -- "$TMP_REL"
+  chown -R root:root -- "$TMP_REL"
   mv -T -- "$TMP_REL" "$REL"
   NEW_REL=1
 fi
+# auch früher mit umask 077 angelegte Ordner für den Demo-Benutzer lesbar machen (nur lesen, nie schreiben)
+chmod 0755 "$DIR" "$DIR/releases"
+chmod -R u=rwX,go=rX -- "$REL"
 
 if [ "$RUN_TESTS" -eq 1 ]; then
   say "Automatische Tests im neuen Release (vor dem Umschalten)"
-  if ! ( cd "$REL" && sudo -u fhdemo env HOME=/tmp "$NODE_BIN" --no-warnings --test test/*.test.js > /tmp/fh-demo-tests.log 2>&1 ); then
-    tail -n 20 /tmp/fh-demo-tests.log
+  TEST_LOG=$(mktemp); TMP_FILES+=("$TEST_LOG")
+  if ! ( cd "$REL" && sudo -u fhdemo env HOME=/tmp "$NODE_BIN" --no-warnings --test test/*.test.js > "$TEST_LOG" 2>&1 ); then
+    tail -n 20 "$TEST_LOG"
     [ "$NEW_REL" -eq 1 ] && rm -rf -- "$REL"
     fail "Tests fehlgeschlagen – die laufende Demo bleibt unverändert"
   fi
-  grep -E '^# (pass|fail)' /tmp/fh-demo-tests.log || true
+  grep -E '^# (pass|fail)' "$TEST_LOG" || true
 fi
 
 PREV=$(readlink "$DIR/current" 2>/dev/null || true)
@@ -140,7 +287,7 @@ ln -sfn "$REL" "$DIR/.current-new"
 mv -T -- "$DIR/.current-new" "$DIR/current"
 
 if [ "$PUBLIC" -eq 1 ]; then HOST=0.0.0.0; else HOST=127.0.0.1; fi
-cat > "/etc/systemd/system/$SERVICE.service" <<UNIT
+cat > "$UNIT_TARGET/$SERVICE.service" <<UNIT
 [Unit]
 Description=ForHuman Academy DEMO (nur erfundene Daten, Arbeitsspeicher)
 After=network.target
@@ -172,7 +319,7 @@ smoke() {
   local ok=0 _ jar fails=0
   for _ in $(seq 1 20); do curl -fsS -o /dev/null "http://127.0.0.1:$PORT/" && { ok=1; break; }; sleep 1; done
   [ "$ok" -eq 1 ] || { echo "  ✗ Demo antwortet nicht"; return 1; }
-  jar=$(mktemp)
+  jar=$(mktemp); TMP_FILES+=("$jar")
   local desc role path
   while IFS='|' read -r desc role path; do
     if curl -fsS -c "$jar" -b "$jar" -H 'x-fh-request: 1' -H 'content-type: application/json' -d "{\"persona\":\"$role\"}" "http://127.0.0.1:$PORT/api/demo/session" >/dev/null \
