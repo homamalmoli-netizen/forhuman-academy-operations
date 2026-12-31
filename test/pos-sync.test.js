@@ -360,6 +360,21 @@ test('Erst von Hand gesperrt, dann im POS entfallen: beide Sperren gelten, die L
   } finally { await t.close(); }
 });
 
+test('Von Hand gesperrt und im POS heruntergestuft: zurückgehaltene Rollenverluste erhalten gesperrten Konten keine alten Rechte', async () => {
+  const t = await setup();
+  try {
+    const { pos, srv, admin } = t, { db } = srv, alle = (rolle) => [1, 2, 3, 4].map((n) => person(`ref-hhhh-000${n}`, 'Person', `Nr${n}`, rolle, [11]));
+    assert.equal((await admin.req('PUT', '/api/pos/connections/1', { role_map: { lead: 'shift_lead', kitchen: 'employee' } })).status, 200);
+    pos.state.staff = alle('lead'); await sync(admin, { create: 'all' });
+    const ids = [1, 2, 3, 4].map((n) => uid(db, `person.nr${n}`)), rollen = (id) => db.prepare('SELECT role FROM memberships WHERE user_id = ? ORDER BY role').all(id).map((r) => r.role);
+    assert.deepEqual(rollen(ids[0]), ['employee', 'shift_lead']);
+    assert.equal((await admin.post(`/api/staff/${ids[0]}/active`, { active: false })).status, 200);
+    pos.state.staff = alle('kitchen'); await srv.posAuto();
+    assert.deepEqual(ids.map((id) => rollen(id).includes('shift_lead')), [false, true, true, true], 'nur aktive Konten behalten zurückgehaltene Rollen');
+    assert.equal(db.prepare('SELECT active FROM users WHERE id = ?').get(ids[0]).active, 0, 'Handsperre bleibt');
+  } finally { await t.close(); }
+});
+
 test('Verknüpfte Person ohne zugeordnete Filiale verliert den Zugang; leere POS-Liste braucht Bestätigung', async () => {
   const t = await setup();
   try {

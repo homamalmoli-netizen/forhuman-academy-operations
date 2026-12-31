@@ -239,8 +239,9 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     const wanted = (a) => (held.has(a.user_id) ? { ...a, role: null } : a);
     // Verlust: eine Rolle fällt weg, ohne dass die Person dort Leitung wird. Zurückgehaltene Hochstufungen zählen nicht.
     const losers = p.update.filter((a) => roleDiff(c.id, a.user_id, wanted(a)).some((d) => !d.to_roles.includes('manager') && d.from_roles.some((r) => !d.to_roles.includes(r))));
-    // Wer gerade aus der POS-Sperre zurückkommt, bekommt immer die Rollen des POS: nie alte Rechte zurückgeben
-    const keepable = losers.filter((a) => !a.reactivate).map((a) => a.user_id);
+    // Wer gerade aus der POS-Sperre zurückkommt, bekommt immer die Rollen des POS: nie alte Rechte zurückgeben. Dasselbe gilt für von Hand Gesperrte,
+    // sonst hätten sie nach der Freigabe wieder die alten
+    const keepable = losers.filter((a) => !a.reactivate && !a.manual_locked).map((a) => a.user_id);
     // Automatisch nur einzelne Fälle: je höchstens 2 oder 10 % der Konten in 24 Stunden, sonst entscheidet ein Mensch. Sperren und Rollen zählen getrennt:
     // Zu viele Rollenverluste halten nur diese Rollen zurück; wer ausgeschieden ist, wird trotzdem gesperrt.
     const recent = (key) => db.prepare("SELECT COALESCE(SUM(json_extract(payload, ?)), 0) AS n FROM audit_log WHERE action = 'pos_staff_sync' AND entity_id = ? AND json_extract(payload, '$.auto') = 1 AND at > ?").get(`$.${key}`, c.id, new Date(Date.now() - 86_400_000).toISOString()).n;
