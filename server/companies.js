@@ -12,7 +12,7 @@ const BRANCH_SETUP = new Set(['memberships', 'audit_log', 'branch_settings', 'co
 const PERSON_SETUP = new Set(['memberships', 'sessions', 'invites', 'company_admins', 'pos_shifts', 'notifications']);
 // Was die App für jede Filiale von selbst anlegt, zählt erst, wenn jemand daran gearbeitet hat
 const TOUCHED = {
-  task_occurrences: "(status <> 'open' OR completed_by IS NOT NULL OR started_by IS NOT NULL)",
+  task_occurrences: "(status <> 'open' OR completed_by IS NOT NULL OR started_by IS NOT NULL OR assignment_mode = 'manual' OR EXISTS (SELECT 1 FROM task_evidence e WHERE e.occurrence_id = task_occurrences.id))",
   control_runs: "(status <> 'open' OR completed_by IS NOT NULL OR assignment_mode = 'manager' OR EXISTS (SELECT 1 FROM control_run_lines l WHERE l.run_id = control_runs.id))",
   daily_reports: 'generated_by IS NOT NULL',
 };
@@ -95,7 +95,8 @@ export function registerCompanies({ route, db, needUser, needAdmin, HttpError, b
       tx(db, () => {
         // Prüfung in derselben Transaktion wie der Wechsel: dazwischen kann keine Unterlage entstehen
         if (c.id !== br.company_id && branchRecords(db, br.id).length) throw new HttpError(409, 'branch_in_use', 'Wechsel nicht möglich: Zu dieser Filiale oder ihren Mitarbeitern gibt es schon Unterlagen (z. B. Nachweise, Fotos, Störungen). Sie bleiben bei der bisherigen Gesellschaft. Bitte für die neue Gesellschaft eine neue Filiale anlegen.');
-        if (c.id !== br.company_id) db.prepare('DELETE FROM notifications WHERE branch_id = ?').run(br.id); // automatische Meldungen der alten Gesellschaft
+        // Automatisch Angelegtes der alten Gesellschaft (Meldungen, Berichte, unbearbeitete Aufgaben) kann Namen enthalten und geht nicht mit
+        if (c.id !== br.company_id) for (const t of ['notifications', ...Object.keys(TOUCHED)]) db.prepare(`DELETE FROM ${t} WHERE branch_id = ?`).run(br.id);
         db.prepare('UPDATE branches SET company_id = ?, pos_store_id = CASE WHEN company_id = ? THEN pos_store_id ELSE NULL END WHERE id = ?').run(c.id, c.id, br.id);
         // POS-Verknüpfung der mitwechselnden Konten lösen: sonst führt sie der Abgleich der alten Gesellschaft als Konflikt und der neue legt sie doppelt an.
         // Eine POS-Sperre (pos_deactivated_at) bleibt bestehen; aufheben kann sie nur die Zentrale.

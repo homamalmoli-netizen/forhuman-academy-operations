@@ -301,13 +301,15 @@ test('Filiale mit Unterlagen wechselt die Gesellschaft nicht: Nachweise, Fotos u
     assert.deepEqual(branchRecords(db, LEUNA), []);
     const touch = async (why, t, set, back) => { const id = db.prepare(`SELECT id FROM ${t} WHERE branch_id = ? ORDER BY id LIMIT 1`).get(LEUNA).id; db.prepare(`UPDATE ${t} SET ${set} WHERE id = ?`).run(id); await blocked(why); db.prepare(`UPDATE ${t} SET ${back} WHERE id = ?`).run(id); assert.deepEqual(branchRecords(db, LEUNA), [], why); };
     await touch('begonnene Aufgabe', 'task_occurrences', `started_by = ${emp}`, 'started_by = NULL');
+    await touch('von der Leitung zugewiesene Aufgabe', 'task_occurrences', `assigned_to = ${emp}, assignment_mode = 'manual'`, 'assigned_to = NULL, assignment_mode = NULL');
     await touch('von der Leitung zugeteilte Kontrolle', 'control_runs', "assignment_mode = 'manager'", 'assignment_mode = NULL');
     await touch('von Hand erstellter Bericht', 'daily_reports', `generated_by = ${emp}`, 'generated_by = NULL');
     // jede neue Tabelle mit Filialbezug sperrt von selbst
     db.exec('CREATE TABLE kuenftig (id INTEGER PRIMARY KEY, branch_id INTEGER)'); await one('künftige Tabelle', 'kuenftig', { branch_id: LEUNA });
     assert.equal((await move(1)).status, 200, 'gleiche Gesellschaft ist kein Wechsel');
     assert.equal((await move()).status, 200, 'ohne Unterlagen geht der Wechsel'); assert.equal(owner(), cid);
-    assert.equal(auto('notifications'), 0, 'Meldungen der alten Gesellschaft sind weg');
+    for (const t of ['notifications', 'daily_reports', 'task_occurrences', 'control_runs']) assert.equal(auto(t), 0, `${t} der alten Gesellschaft ist weg`);
+    assert.ok(db.prepare('SELECT COUNT(*) AS n FROM daily_reports WHERE branch_id = ?').get(HALLE).n > 0, 'andere Filialen bleiben unberührt');
     // Protokoll: Die neue Gesellschaft sieht Einträge erst ab dem Wechsel, der Betreiber alle
     const fr = loginAs(srv, 'neu.admin', 'Neu-Admin (fiktiv)'); await admin.req('PUT', `/api/companies/${cid}/admins/${fr.id}`);
     const log = async (c) => (await c.get(`/api/audit?branch=${LEUNA}`)).data; const wechsel = (await log(admin)).find((x) => x.action === 'branch_company').id;
