@@ -11,18 +11,37 @@ Nötig ist ein **STRATO VPS / V-Server mit Linux** (Ubuntu oder Debian). Die Dom
 
 ## Einrichtung (einmalig, auf dem Server)
 
+Das GitHub-Projekt ist privat. **Zuerst** [SERVER-ZUGANG.md](SERVER-ZUGANG.md), Schritt 1 bis 4: eigener, nur lesender Schlüssel für diesen Server.
+Läuft der Server schon mit `/opt/forhuman-academy`: nicht neu einrichten, sondern dort **Fall A**.
+
+Jeden Kasten einzeln einfügen: Fragt `sudo` nach dem Passwort, gehen weitere Zeilen im selben Kasten sonst verloren.
+
+0. Node.js (aktuelle LTS, mind. 22.13) z. B. über die offiziellen Pakete von nodejs.org bzw. NodeSource installieren, dann prüfen und einen eigenen Systembenutzer anlegen:
+
 ```bash
-# 0. Node.js (aktuelle LTS, mind. 22.13) und einen eigenen Systembenutzer anlegen
-#    Node z. B. über die offiziellen Pakete von nodejs.org bzw. NodeSource installieren, dann prüfen:
 node --version
+```
+
+```bash
 sudo useradd --system --create-home --shell /usr/sbin/nologin forhuman
-# 1. Code holen
-git clone https://github.com/homamalmoli-netizen/forhuman-academy-operations.git /opt/forhuman-academy
-# 2. Daten außerhalb des Code-Ordners anlegen
+```
+
+1. Code holen (bei „Are you sure …“ den Ed25519-Fingerabdruck von GitHubs Seite einfügen, siehe SERVER-ZUGANG.md, A4):
+
+```bash
+sudo sh -c 'umask 022 && git clone -c core.sshCommand="ssh -F /dev/null -i /etc/forhuman-academy/deploy_key -o IdentitiesOnly=yes -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile=/etc/forhuman-academy/known_hosts" git@github.com:homamalmoli-netizen/forhuman-academy-operations.git /opt/forhuman-academy'
+```
+
+2. Daten außerhalb des Code-Ordners anlegen:
+
+```bash
 sudo mkdir -p /var/lib/forhuman/uploads && sudo chown -R forhuman:forhuman /var/lib/forhuman && sudo chmod 700 /var/lib/forhuman
-# 3. Ersten Betreiber anlegen – Passwort wird verdeckt abgefragt (min. 12 Zeichen), nie im Repository
-cd /opt/forhuman-academy
-sudo -u forhuman DATABASE_FILE=/var/lib/forhuman/app.db node --no-warnings scripts/create-admin.js betreiber "Name des Betreibers"
+```
+
+3. Ersten Betreiber anlegen – Passwort wird verdeckt abgefragt (min. 12 Zeichen), nie im Repository:
+
+```bash
+cd /opt/forhuman-academy && sudo -u forhuman DATABASE_FILE=/var/lib/forhuman/app.db node --no-warnings scripts/create-admin.js betreiber "Name des Betreibers"
 ```
 
 Danach anmelden, unter **Leitung → Benutzer & Filialen** die Filialen anlegen und unter **Leitung → Mitarbeiter & Zugänge** Konten erstellen. Jede Person bekommt einen Einladungscode und legt ihr Passwort selbst fest.
@@ -77,6 +96,8 @@ server {
 
 ## Öffentliche Demo getrennt betreiben (optional)
 
+Am einfachsten mit dem Skript: siehe [DEMO-SERVER.md](DEMO-SERVER.md) (Skript `scripts/demo-update.sh`).
+
 Eigener Dienst, eigene Subdomain (z. B. `demo.forhumanfriedchicken.org`), eigener Port:
 
 ```ini
@@ -99,8 +120,10 @@ Wiederherstellung testen: Backup-Datei als `DATABASE_FILE` in einer Testinstanz 
 ## Aktualisieren
 
 ```bash
-cd /opt/forhuman-academy && git pull && sudo systemctl restart forhuman-academy
+sudo sh -c 'umask 022 && git -C /opt/forhuman-academy pull --ff-only origin main' && sudo systemctl restart forhuman-academy
 ```
+
+Vorher ein Backup machen. Schritt für Schritt mit Sicherung und **Rückweg zum alten Stand**: [SERVER-ZUGANG.md](SERVER-ZUGANG.md), Fall A. Server, die noch ohne Anmeldung von GitHub geholt haben, einmalig umstellen: [SERVER-ZUGANG.md](SERVER-ZUGANG.md), Fall A.
 
 Datenbank-Migrationen laufen beim Start automatisch (Tabelle `schema_version`).
 

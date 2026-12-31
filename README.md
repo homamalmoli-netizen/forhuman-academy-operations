@@ -3,7 +3,7 @@
 Eigenständige Web-App/PWA für ForHuman Fried Chicken: Schichtaufgaben, Schulungen, Wareneingang, Ölmanager und Leitungsübersicht.
 **Keine Kassenanbindung, keine Zeiterfassung, keine Änderung am POS.**
 
-> Dieses Repository ist öffentlich. Keine echten Mitarbeiterdaten, Rezepturen, Zugangsdaten oder internen Dokumente hochladen.
+> Dieses Repository war öffentlich und wird auf privat umgestellt (Server-Zugang: [docs/SERVER-ZUGANG.md](docs/SERVER-ZUGANG.md)). Trotzdem gilt: keine echten Mitarbeiterdaten, Rezepturen, Zugangsdaten oder internen Dokumente hochladen.
 > Alle Demo-Daten sind erfunden und als „DEMO“/„fiktiv“ gekennzeichnet.
 
 ## Sofort ausprobieren (Demo ohne Login)
