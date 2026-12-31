@@ -96,6 +96,9 @@ rsync -a /var/lib/forhuman/uploads/ /var/backups/forhuman/uploads/
 
 Wiederherstellung testen: Backup-Datei als `DATABASE_FILE` in einer Testinstanz starten.
 
+**Datei-Ordner umziehen:** immer mit der versteckten Datei `.ordner-kennung` kopieren. Fehlt sie, gelten Dateien nie als gelöscht und die App zeigt
+offene Löschungen an (Schutz, falls der Datenträger nicht eingehängt ist).
+
 **Nach einer echten Wiederherstellung:** Eine ältere Sicherung bringt inzwischen gelöschte Daten zurück. Vorzeitig gelöschte Nachweise und
 andere Löschanträge seit dem Tag der Sicherung bitte erneut ausführen (Liste außerhalb der App führen, nur Datum und Kontonummer).
 

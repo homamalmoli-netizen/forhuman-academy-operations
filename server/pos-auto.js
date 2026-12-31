@@ -29,6 +29,7 @@ async function runCompany({ db, posApi, posData, cid }) {
     if (info.data.training) await step('training', () => posData.pushTraining(cid, null));
   }
   const mass = res.errors.includes('staff:mass_lock');
+  const last = db.prepare('SELECT COALESCE(last_sync_at, updated_at) AS t FROM pos_connections WHERE company_id = ?').get(cid)?.t, stale = !mass && !res.staffStop && res.errors.some((e) => /^(info|staff):/.test(e)) && Date.now() - Date.parse(last) > 86_400_000;
   const note = [res.staffStop ? `Mitarbeiter-Abgleich gestoppt: ${res.staffStop}` : '', mass ? 'Mitarbeiter-Abgleich angehalten: Es würden ungewöhnlich viele Konten gesperrt. Bitte von Hand prüfen.' : '', res.fresh ? `${res.fresh} neue Mitarbeiter im POS warten auf Zuordnung.` : '',
     res.matches ? `${res.matches} Personen im POS heißen wie ein gesperrtes Konto – bitte beim Abgleich entscheiden.` : '', res.roles ? `Bei ${res.roles} Personen hat das POS Filialen oder Rollen entzogen.` : '',
     res.keptRoles ? `Bei ${res.keptRoles} Personen würden ungewöhnlich viele Rollen wegfallen. Diese Rollen bleiben, bis von Hand abgeglichen wird.` : '',
@@ -38,6 +39,8 @@ async function runCompany({ db, posApi, posData, cid }) {
   db.prepare('UPDATE pos_connections SET auto_at = ?, auto_note = ? WHERE company_id = ?').run(new Date().toISOString(), note, cid);
   // Betreiber benachrichtigen: jede Sperre sofort, alles andere einmal am Tag
   const at = new Date().toISOString(), day = at.slice(0, 10), news = [
+    // POS nicht erreichbar, Schlüssel ungültig oder anderer Grund: nach einem Tag ohne gelungenen Mitarbeiter-Abgleich melden
+    stale && ['stale', day, 'POS-Abgleich der Mitarbeiter ist seit über 24 Stunden nicht gelungen – Ausgeschiedene werden nicht gesperrt. Bitte die Verbindung prüfen.'],
     res.staffStop && ['stop', day, `POS-Abgleich der Mitarbeiter gestoppt: ${res.staffStop} Ausgeschiedene werden bis dahin nicht gesperrt.`],
     mass && ['mass', day, 'POS-Abgleich angehalten: ungewöhnlich viele Sperren – bitte prüfen'],
     res.keptRoles && ['kept', day, 'POS-Abgleich: ungewöhnlich viele Rollenverluste zurückgehalten – bitte von Hand abgleichen'],

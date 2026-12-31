@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sicherheitsprüfung des Quelltexts mit Semgrep (semgrep==1.190.0). Rot, sobald ein Befund offen ist.
 # Ausgenommen, jeweils mit eigenem Nachweis:
-#  html-in-template-string  Die Oberfläche baut HTML aus Vorlagen; fremde Texte laufen durch esc() → e2e/einschleusen.mjs prüft jede Seite
+#  html-in-template-string  Die Oberfläche baut HTML aus Vorlagen; fremde Texte laufen durch esc() → e2e/einschleusen.mjs prüft die Hauptseiten, Störungsverlauf, Akten, POS-Vorschau und Fehlermeldung
 #  javascript-confirm       Rückfragen im Browser sind gewollt
 #  github-actions-mutable-action-tag  nur offizielle GitHub-Aktionen, Rechte der CI: nur lesen
 set -euo pipefail

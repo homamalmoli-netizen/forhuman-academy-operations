@@ -32,7 +32,7 @@ import { registerWaste } from './waste.js';
 import { registerOfficeSign } from './office-sign.js';
 import { registerMaintenance } from './maintenance.js';
 import { registerCompanies } from './companies.js';
-import { queueFile, runFileDeletions } from './file-deletion.js';
+import { queueFile, runFileDeletions, markUploadDir } from './file-deletion.js';
 import { registerRetained, evidenceDue, RETAIN_KEY } from './account-expiry.js';
 import { registerPosSync } from './pos-sync.js';
 import { registerPosData } from './pos-data.js';
@@ -204,6 +204,7 @@ const SEC_HEADERS = {
 
 export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, photoVision = null, pos = {}, control = {}, log = () => {}, officeSign = null }) {
   mkdirSync(uploadDir, { recursive: true });
+  markUploadDir(db, uploadDir);
   // ForHuman Zentrale und KI: ohne vollständige Einstellung aus, die Academy läuft unverändert
   const setup = controlSetup(control.env || {});
   if (setup.error) log('error', `ForHuman Zentrale: Schnittstelle bleibt aus – ${setup.error}`);

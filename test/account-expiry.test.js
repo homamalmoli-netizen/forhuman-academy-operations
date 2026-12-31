@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
 import { startServer, HALLE } from './helpers.js';
 import { deleteExpiredAccounts, DELETED_NAME, NAME_REMOVED } from '../server/account-expiry.js';
-import { runFileDeletions } from '../server/file-deletion.js';
+import { runFileDeletions, markUploadDir } from '../server/file-deletion.js';
 import { purgeExpiredMedia } from '../server/app.js';
 
 const later = (days) => new Date(Date.now() + days * 86_400_000);
@@ -121,6 +121,6 @@ test('kürzere Frist nur mit Bestätigung der genauen Zahl; METRO-Datei bleibt; 
     for (const x of [2, true, '1']) assert.equal((await set({ confirm_evidence: x })).status, 409); assert.equal(db.prepare("SELECT 1 FROM settings WHERE key = 'evidence_retention_days'").get(), undefined, 'nichts gespeichert'); assert.equal((await set({ evidence_retention_days: 7300 })).status, 200); assert.equal((await set({ confirm_evidence: 1 })).status, 200);
     assert.equal((await m.post(`/api/drivers/${id}/deactivate`, { branch: HALLE })).status, 404);
     const x = await m.photo(HALLE, 'problem'); db.prepare("UPDATE media SET purged_at = '2026-01-01' WHERE id = ?").run(x); db.prepare('INSERT INTO file_deletions (storage_key, media_id) VALUES (?,?)').run(key(x), x);
-    await m.photo(HALLE, 'problem'); assert.equal(runFileDeletions(db, `${uploadDir}-weg`), 1); assert.equal(db.prepare('SELECT last_error e FROM file_deletions').get().e, 'ORDNER_FEHLT'); assert.equal(runFileDeletions(db, uploadDir), 0); assert.equal(da(x), false);
+    const { mkdirSync, copyFileSync } = await import('node:fs'), y = await m.photo(HALLE, 'problem'), leer = `${uploadDir}-leer`; assert.equal(runFileDeletions(db, `${uploadDir}-weg`), 1); mkdirSync(leer); copyFileSync(`${uploadDir}/${key(y)}`, `${leer}/${key(y)}`); assert.equal(runFileDeletions(db, leer), 1, 'falscher Ordner mit neuer Datei darin'); markUploadDir(db, leer); assert.equal(runFileDeletions(db, leer), 1, 'Kennung wird nie neu vergeben'); assert.equal(db.prepare('SELECT last_error e FROM file_deletions').get().e, 'ORDNER_FEHLT'); assert.equal(runFileDeletions(db, uploadDir), 0); assert.equal(da(x), false);
   } finally { await s.close(); }
 });

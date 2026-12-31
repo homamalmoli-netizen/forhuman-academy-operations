@@ -1,17 +1,26 @@
 // Dateien verlässlich löschen: Der Auftrag steht in der Datenbank, bis die Datei wirklich weg ist.
 // Schlägt das Löschen fehl (Rechte, Datenträger), wird es bei jedem Lauf wiederholt, einmal protokolliert und dem Betreiber angezeigt.
-import { unlinkSync, existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { unlinkSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { audit } from './db.js';
+
+// Kennung des Datei-Ordners: steht in der Datenbank und als kleine Datei im Ordner. Passt sie nicht, ist der Datenträger nicht eingehängt
+// oder es ist der falsche Ordner; dann gilt keine Datei als gelöscht. Wird sie einmal vergeben, legt die App sie nie von selbst neu an.
+const MARKE = '.ordner-kennung', KEY = 'upload_dir_id', stored = (db) => db.prepare('SELECT value FROM settings WHERE key = ?').get(KEY)?.value;
+export function markUploadDir(db, uploadDir) {
+  if (stored(db)) return;
+  const id = randomUUID(); writeFileSync(join(uploadDir, MARKE), id); db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?,?)').run(KEY, id);
+}
+const isRightFolder = (db, uploadDir) => { try { return readFileSync(join(uploadDir, MARKE), 'utf8').trim() === stored(db); } catch { return false; } };
 
 /** In derselben Transaktion aufrufen, in der die Datei als gelöscht vermerkt wird. */
 export const queueFile = (db, mediaId, storageKey) => db.prepare('INSERT OR IGNORE INTO file_deletions (storage_key, media_id) VALUES (?,?)').run(storageKey, mediaId);
 
 /** Offene Aufträge ausführen. Rückgabe: Anzahl der noch nicht gelöschten Dateien. */
 export function runFileDeletions(db, uploadDir, unlink = unlinkSync) {
-  // „Datei fehlt“ gilt nur als erledigt, wenn der Ordner erkennbar der richtige ist: Ist der Datenträger nicht eingehängt, bleibt der Auftrag stehen
-  const known = db.prepare('SELECT storage_key FROM media WHERE purged_at IS NULL ORDER BY id DESC LIMIT 50').all();
-  const rightFolder = existsSync(uploadDir) && (!known.length || known.some((m) => existsSync(join(uploadDir, m.storage_key))));
+  // „Datei fehlt“ gilt nur im nachweislich richtigen Ordner als erledigt
+  const rightFolder = isRightFolder(db, uploadDir);
   // Sicherheitsnetz: nie eine Datei löschen, die noch als vorhanden geführt wird
   for (const f of db.prepare('SELECT f.* FROM file_deletions f WHERE NOT EXISTS (SELECT 1 FROM media m WHERE m.storage_key = f.storage_key AND m.purged_at IS NULL)').all()) {
     try { unlink(join(uploadDir, f.storage_key)); } catch (err) {

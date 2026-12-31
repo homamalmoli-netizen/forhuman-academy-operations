@@ -3159,7 +3159,7 @@ document.addEventListener('toggle', async (ev) => {
   try {
     const evs = await get(`/api/problems/${d.dataset.history}/events`);
     const LBL = { reported: 'gemeldet', update: 'geändert', rework: 'Nacharbeit angefordert', fixed: 'Korrektur gemeldet', resolved: 'als erledigt bestätigt', reopened: 'Nachkontrolle nicht bestanden', verified: 'nachkontrolliert' };
-    // nosemgrep – fremde Texte laufen durch esc(); geprüft von e2e/einschleusen.mjs
+    // nosemgrep – fremde Texte laufen durch esc(); e2e/einschleusen.mjs öffnet den Verlauf
     d.querySelector('.history').innerHTML = `<ol class="plain">${evs.map((e) => `<li><small>${fmtTime(e.created_at)}</small> · ${esc(e.actor || 'System')}: ${esc(LBL[e.action] || e.action)}${e.note ? ` – ${esc(e.note)}` : ''}</li>`).join('')}</ol>`;
   } catch { d.dataset.loaded = ''; }
 }, true);

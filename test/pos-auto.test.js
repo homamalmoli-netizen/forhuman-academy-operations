@@ -303,3 +303,10 @@ test('doppelte Mitarbeiter-Kennung vom POS: ganz ablehnen, nichts ändern – au
     st.staff = [B, aktiv]; assert.deepEqual((await srv.posAuto())[0].errors, [], 'Gegenprobe: ohne Dopplung läuft es');
   } finally { await t.close(); }
 });
+test('seit über 24 Stunden kein Mitarbeiter-Abgleich: Betreiber erfährt es einmal am Tag, vorher nicht', async () => {
+  const t = await setup();
+  try {
+    const { st, srv, link } = t, { db } = srv, n = () => db.prepare("SELECT COUNT(*) n FROM notifications WHERE kind = 'pos' AND message LIKE '%24 Stunden%'").get().n; link('demo.mitarbeiter.halle', 'A'); st.staff = [person('A', 'A', 'A')]; await srv.posAuto();
+    st.mode = 'down'; await srv.posAuto(); assert.equal(n(), 0); db.prepare("UPDATE pos_connections SET last_sync_at = ?").run(new Date(Date.now() - 25 * 3600e3).toISOString()); await srv.posAuto(); await srv.posAuto(); assert.equal(n(), 1); st.mode = 'ok'; assert.deepEqual((await srv.posAuto())[0].errors, []);
+  } finally { await t.close(); }
+});
