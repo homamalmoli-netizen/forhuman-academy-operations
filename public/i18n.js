@@ -146,7 +146,7 @@ const T = {
   code_gtin: ['EAN/GTIN', 'EAN/GTIN', 'EAN/GTIN', 'EAN/GTIN'],
   code_metro: ['METRO-Artikelnummer', 'METRO article no.', 'رقم صنف METRO', 'METRO ürün no.'],
   code_url: ['QR-Link', 'QR link', 'رابط QR', 'QR bağlantısı'],
-  code_unknown: ['Unbekannter Code – Zentrale ordnet zu', 'Unknown code – head office will assign', 'رمز غير معروف – ستعيّنه الإدارة المركزية', 'Bilinmeyen kod – merkez eşleştirir'],
+  code_unknown: ['Unbekannter Code – Leitung ordnet zu', 'Unknown code – manager will assign', 'رمز غير معروف – سيعيّنه المدير', 'Bilinmeyen kod – müdür eşleştirir'],
   open_link: ['Link öffnen', 'Open link', 'افتح الرابط', 'Bağlantıyı aç'],
   link_untrusted: ['Link nicht vertrauenswürdig – wird nicht geöffnet', 'Link not trusted – will not be opened', 'الرابط غير موثوق – لن يُفتح', 'Bağlantı güvenilir değil – açılmayacak'],
   quantity: ['Menge', 'Quantity', 'الكمية', 'Miktar'],
