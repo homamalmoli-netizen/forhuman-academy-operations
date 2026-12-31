@@ -290,8 +290,9 @@ function handoverSections(sections) {
     ${sections[k].length ? `<ul class="plain">${sections[k].map((i) => row(k, i)).join('')}</ul>` : `<p class="note">${icon('check')} ${esc(tr('ho_nothing'))}</p>`}</section>`).join('');
 }
 const hoNote = (h, f) => h[f + '_redacted'] ? `<p class="note">${icon('lock')} ${esc(tr('ho_redacted'))}</p>` : !h[f] ? '' : `<p class="ho-note" dir="auto">${esc(h[f])}</p>${S.me.is_admin ? `<button class="small" data-action="ho-redact" data-id="${h.id}" data-field="${f}">${esc(tr('ho_redact'))}</button>` : ''}`;
+const hoFormer = (h) => (h.former_company ? `<span class="badge">${esc(tr('ho_former'))}: ${esc(h.former_company)}</span> ` : ''); // sieht nur der Betreiber
 const handoverRow = (h) => `<a class="ctl-row" href="#/handover/${h.id}"><b>${esc(tr('shift_' + h.shift))}</b><span>${hoDay(h.date)}${h.version > 1 ? ` · ${esc(tr('ho_version'))} ${h.version}` : ''}</span>
-  <span class="badge ${HO_BADGE[h.status][0]}">${esc(tr(HO_BADGE[h.status][1]))}</span><small>${esc(h.handed_by)}${h.accepted_by ? ` → ${esc(h.accepted_by)}` : ''} · ${h.open_count} ${esc(tr('ho_points'))}</small></a>`;
+  ${hoFormer(h)}<span class="badge ${HO_BADGE[h.status][0]}">${esc(tr(HO_BADGE[h.status][1]))}</span><small>${esc(h.handed_by)}${h.accepted_by ? ` → ${esc(h.accepted_by)}` : ''} · ${h.open_count} ${esc(tr('ho_points'))}</small></a>`;
 const handoverHistory = (r) => `${r.items.map(handoverRow).join('')}${r.more ? `<button class="secondary block" data-action="ho-more" data-before="${r.items.at(-1).id}">${esc(tr('ho_more'))}</button>` : ''}`;
 async function moreHandovers(btn) {
   const r = await get(`/api/handover/history?${qs({ branch: S.branch, before: btn.dataset.before })}`);
@@ -322,7 +323,7 @@ async function viewHandoverDetail(id) {
   let h;
   try { h = await get(`/api/handover/${encodeURIComponent(id)}?lang=${S.lang}`); } catch (e) { return render(__seq, errorBox(e)); }
   render(__seq, `<a class="back-link" href="#/handover">${icon('back')} ${esc(tr('ho_title'))}</a><h1 class="page-title">${esc(tr('shift_' + h.shift))} · ${hoDay(h.date)}</h1>
-    <section class="card"><span class="badge ${HO_BADGE[h.status][0]}">${esc(tr(HO_BADGE[h.status][1]))}</span>${h.version > 1 ? ` <small>${esc(tr('ho_version'))} ${h.version}</small>` : ''}
+    <section class="card">${hoFormer(h)}<span class="badge ${HO_BADGE[h.status][0]}">${esc(tr(HO_BADGE[h.status][1]))}</span>${h.version > 1 ? ` <small>${esc(tr('ho_version'))} ${h.version}</small>` : ''}
       <p>${esc(tr('ho_by'))} <b>${esc(h.handed_by)}</b><br><small>${fmtTime(h.handed_at)}</small></p>${hoNote(h, 'note')}
       ${h.accepted_by ? `<p>${icon('check')} ${esc(tr('ho_accepted'))}: <b>${esc(h.accepted_by)}</b><br><small>${fmtTime(h.accepted_at)}</small></p>${hoNote(h, 'accept_note')}` : ''}</section>
     ${handoverSections(h.sections)}

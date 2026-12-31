@@ -754,7 +754,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
         notifications: db.prepare("SELECT * FROM notifications WHERE branch_id = ? AND (audience = 'manager' OR (audience = 'admin' AND user_id = ?)) ORDER BY CASE kind WHEN 'critical' THEN 0 ELSE 1 END, id DESC LIMIT 12").all(branchId, u.id),
         ...stationDashboard(db, branchId),
         inventory: inventoryStatus(db, branchId, date),
-        daily: dailyStatus(db, branchId, date),
+        daily: dailyStatus(db, branchId), // Betriebstag
         marinade_batches: db.prepare("SELECT COUNT(*) n, SUM(CASE WHEN use_by IS NOT NULL AND use_by <= ? THEN 1 ELSE 0 END) expired FROM marinade_batches WHERE branch_id = ? AND status = 'active'").get(new Date().toISOString(), branchId),
         last_pest_check: db.prepare('SELECT created_at, infestation FROM pest_checks WHERE branch_id = ? ORDER BY id DESC LIMIT 1').get(branchId) || null,
         open_trainings: openTrainings(db, branchId),

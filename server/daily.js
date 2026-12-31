@@ -1,7 +1,7 @@
 import {photoConfig,approvedPhotos} from './photo-controls.js';
 // Tägliche Inventur (Früh-/Spätschicht mit Frist), Schädlingskontrolle, Mitarbeiter-Handbuch und Einarbeitungsbestätigung.
 import { tx, audit } from './db.js';
-import { berlinDate } from './app.js';
+import { berlinDate, addDays } from './app.js';
 import { branchSetting } from './inventory.js';
 import { unitFactor } from './pos-data.js';
 import { HANDBOOK, HANDBOOK_VERSION, ONBOARDING_AREAS, ONBOARDING_STATEMENT, PEST_AREAS, PEST_GUIDE } from './handbook.js';
@@ -12,20 +12,26 @@ const DEFAULT_DEADLINE = { early: '17:00', late: '23:00' };
 export function berlinTime(d = new Date()) {
   return new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
 }
+// Betriebstag wie im Tagesbericht: Vor 06:00 zählt noch der Vortag, die Spätzählung um 00:30 gehört also zu gestern
+const DAY_START = '06:00';
+export const workDay = (now = new Date()) => (berlinTime(now) < DAY_START ? addDays(berlinDate(now), -1) : berlinDate(now));
+// Fristen von 00:01 bis 05:59 liegen am Ende des Betriebstags, also am nächsten Kalendertag. 00:00 bleibt wie bisher der Tagesanfang.
+const dueDate = (date, deadline) => (deadline > '00:00' && deadline < DAY_START ? addDays(date, 1) : date);
+const minutes = (date, hhmm) => Date.parse(`${date}T${hhmm}:00Z`) / 60_000;
 export const deadlineFor = (db, branchId, shift) => branchSetting(db, branchId, `daily_deadline_${shift}`, DEFAULT_DEADLINE[shift]);
 
-export function dailyStatus(db, branchId, date = berlinDate(), now = new Date()) {
+export function dailyStatus(db, branchId, date = workDay(), now = new Date()) {
   const out = {};
   const nowLocal = `${berlinDate(now)} ${berlinTime(now)}`;
   // Tage vor Beginn der digitalen Tagesinventur nicht als "verpasst" werten
   const first = db.prepare('SELECT MIN(work_date) d FROM daily_counts WHERE branch_id = ?').get(branchId).d;
-  const before = date < berlinDate(now) && (!first || date < first);
+  const before = date < workDay(now) && (!first || date < first);
   for (const shift of DAILY_SHIFTS) {
     const deadline = deadlineFor(db, branchId, shift);
     const c = db.prepare(`SELECT c.*, u.display_name AS by FROM daily_counts c LEFT JOIN users u ON u.id = c.submitted_by
       WHERE c.branch_id = ? AND c.work_date = ? AND c.shift = ?`).get(branchId, date, shift);
     const done = c?.status === 'submitted';
-    const late = !done && !(c?.kept_on_time && date === berlinDate(now)) && nowLocal > `${date} ${deadline}`;
+    const late = !done && !(c?.kept_on_time && date === workDay(now)) && nowLocal > `${dueDate(date, deadline)} ${deadline}`;
     out[shift] = { deadline, state: done ? (c.on_time ? 'on_time' : 'late_done') : !c && before ? 'none' : late ? 'missed' : 'open',
       by: c?.by ?? null, submitted_at: c?.submitted_at ?? null, count_id: c?.id ?? null };
   }
@@ -37,7 +43,7 @@ const remind = (db, branchId, ref, kind, message) =>
 
 /** Erinnerung 60 Minuten vor der Frist und Meldung bei verpasster Frist (je Anlass einmal). */
 export function runDailyReminders(db, branchId, now = new Date()) {
-  const date = berlinDate(now);
+  const date = workDay(now);
   const st = dailyStatus(db, branchId, date, now);
   const label = { early: 'Frühschicht', late: 'Spätschicht' };
   let n = 0;
@@ -45,9 +51,7 @@ export function runDailyReminders(db, branchId, now = new Date()) {
     const s = st[shift];
     if (s.state === 'missed') n += remind(db, branchId, `remind:daily:${date}:${shift}:missed`, 'daily_inventory', `Tagesinventur ${label[shift]} nicht bis ${s.deadline} Uhr abgeschlossen.`);
     if (s.state === 'open') {
-      const [h, m] = s.deadline.split(':').map(Number);
-      const [nh, nm] = berlinTime(now).split(':').map(Number);
-      const minutesLeft = h * 60 + m - (nh * 60 + nm);
+      const minutesLeft = minutes(dueDate(date, s.deadline), s.deadline) - minutes(berlinDate(now), berlinTime(now));
       if (minutesLeft <= 60 && minutesLeft >= 0) n += remind(db, branchId, `remind:daily:${date}:${shift}:soon`, 'daily_inventory', `Tagesinventur ${label[shift]}: noch ${minutesLeft} Minuten bis ${s.deadline} Uhr.`);
     }
   }
@@ -91,7 +95,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     const branchId = needBranch(ctx, ctx.query.get('branch'));
     const shift = ctx.query.get('shift');
     if (!DAILY_SHIFTS.includes(shift)) throw bad('shift');
-    const date = berlinDate();
+    const date = workDay();
     const st = dailyStatus(db, branchId, date)[shift];
     const pos = posList(branchId, st);
     if (pos) {
@@ -111,7 +115,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     const branchId = needBranch(ctx, ctx.body.branch);
     const shift = ctx.body.shift;
     if (!DAILY_SHIFTS.includes(shift)) throw bad('shift');
-    const date = berlinDate();
+    const date = workDay();
     const st = dailyStatus(db, branchId, date)[shift];
     if (isDone(st)) throw new HttpError(409, 'daily_done', 'Diese Tagesinventur ist bereits abgeschlossen');
     const pos = posList(branchId, st);
@@ -151,7 +155,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
       // Entwurfszeilen, die bei der Abgabe nicht mehr zur gültigen Liste gehören, gelten nicht als gezählt
       db.prepare('DELETE FROM daily_count_pos_lines WHERE count_id = ? AND pos_item_id NOT IN (SELECT value FROM json_each(?))').run(id, JSON.stringify(pos ? items.map((i) => i.id) : []));
       const now = new Date();
-      const onTime = !!db.prepare('SELECT 1 FROM daily_counts WHERE id = ? AND kept_on_time = 1').get(id) || `${berlinDate(now)} ${berlinTime(now)}` <= `${date} ${st.deadline}`;
+      const onTime = !!db.prepare('SELECT 1 FROM daily_counts WHERE id = ? AND kept_on_time = 1').get(id) || `${berlinDate(now)} ${berlinTime(now)}` <= `${dueDate(date, st.deadline)} ${st.deadline}`;
       db.prepare("UPDATE daily_counts SET status = 'submitted', submitted_by = ?, submitted_at = ?, on_time = ?, deadline = ?, note = ? WHERE id = ?")
         .run(u.id, now.toISOString(), onTime ? 1 : 0, st.deadline, String(ctx.body.note || '').slice(0, 300) || null, id);
       const unusable = items.filter((i) => num(given.get(i.id)?.unusable) > 0);
@@ -169,7 +173,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
 
   // Kassenzählung des Tages wieder öffnen (z. B. weil die Kasse sie abgelehnt hat): nur die Leitung, mit Protokoll. Die neue Abgabe geht als neuer Vorschlag hinaus.
   route('POST', '/api/daily/reopen', async (ctx) => {
-    const u = needUser(ctx), branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin'), shift = ctx.body.shift, date = berlinDate();
+    const u = needUser(ctx), branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin'), shift = ctx.body.shift, date = workDay();
     if (!DAILY_SHIFTS.includes(shift)) throw bad('shift');
     const find = () => db.prepare("SELECT * FROM daily_counts WHERE branch_id = ? AND work_date = ? AND shift = ? AND status = 'submitted'").get(branchId, date, shift);
     // Vorher den Bestand neu holen, damit veraltete Mengen gleich als „neu zählen“ erscheinen. Kasse weg: trotzdem öffnen und es sagen
@@ -189,7 +193,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
   route('GET', '/api/daily/report', (ctx) => {
     const branchId = needBranch(ctx, ctx.query.get('branch'), 'manager', 'shift_lead', 'admin');
     const days = [];
-    const today = berlinDate();
+    const today = workDay();
     for (let k = 0; k < 14; k++) {
       const d = new Date(today + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - k);
       const date = d.toISOString().slice(0, 10);

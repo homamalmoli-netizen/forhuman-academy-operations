@@ -93,15 +93,17 @@ export function purgeHandovers(db) {
 
 export function registerHandover({ route, db, needBranch, needAdmin, can, lang, HttpError, bad, notFound, notify }) {
   // Nur Übergaben der Gesellschaft, zu der die Filiale heute gehört: nach einem Wechsel sieht der neue Franchisenehmer die alten nicht.
-  const FROM = `FROM shift_handovers h JOIN branches b ON b.id = h.branch_id AND b.company_id = h.company_id
+  // Ausnahme: Der Betreiber sieht sie im Verlauf (gekennzeichnet), damit er Personenbezogenes auch danach schwärzen kann.
+  const CURRENT = 'AND h.company_id = b.company_id';
+  const FROM = `FROM shift_handovers h JOIN branches b ON b.id = h.branch_id JOIN companies co ON co.id = h.company_id
     JOIN users hu ON hu.id = h.handed_by LEFT JOIN users au ON au.id = h.accepted_by`;
   const COLS = `h.id, h.branch_id, h.work_date, h.shift, h.version, h.open_count, h.note, h.note_redacted_at, h.handed_by, h.handed_at, h.accepted_by, h.accepted_at, h.accept_note, h.accept_note_redacted_at,
-    hu.display_name handed_name, au.display_name accepted_name,
+    hu.display_name handed_name, au.display_name accepted_name, CASE WHEN h.company_id <> b.company_id THEN co.name END former_company,
     EXISTS (SELECT 1 FROM shift_handovers n WHERE n.branch_id = h.branch_id AND n.company_id = h.company_id AND n.work_date = h.work_date AND n.shift = h.shift AND n.version > h.version) replaced`;
   const view = (h, u) => {
     const status = h.accepted_by ? 'accepted' : h.replaced ? 'replaced' : 'pending';
     return { id: h.id, date: h.work_date, shift: h.shift, version: h.version, open_count: h.open_count, status, note: h.note, note_redacted: !!h.note_redacted_at, handed_by: h.handed_name, handed_at: h.handed_at,
-      accepted_by: h.accepted_name, accepted_at: h.accepted_at, accept_note: h.accept_note, accept_note_redacted: !!h.accept_note_redacted_at, own: h.handed_by === u.id, can_accept: status === 'pending' && h.handed_by !== u.id };
+      accepted_by: h.accepted_name, accepted_at: h.accepted_at, accept_note: h.accept_note, accept_note_redacted: !!h.accept_note_redacted_at, own: h.handed_by === u.id, can_accept: status === 'pending' && !h.former_company && h.handed_by !== u.id, ...(h.former_company ? { former_company: h.former_company } : {}) };
   };
   // Störung frisch laden: Schichtleitung sieht nur Art und Schwere, außer die Störung ist ihr zugewiesen (wie /api/problems und /api/problems/mine)
   const problemNow = (i, u) => {
@@ -114,9 +116,9 @@ export function registerHandover({ route, db, needBranch, needAdmin, can, lang, 
   const show = (s, L, u) => Object.fromEntries(SECTIONS.map((k) => [k, (s[k] || []).map((i) => (k === 'problems' ? problemNow(i, u) : i)).map(({ title, person, ...i }) => ({ ...i,
     ...(title ? { title: title[L] || title.de || '' } : {}),
     person: person ? db.prepare('SELECT display_name FROM users WHERE id = ?').get(person)?.display_name ?? null : null }))]));
-  const list = (ctx, branchId, where = '', ...args) => db.prepare(`SELECT ${COLS} ${FROM} WHERE h.branch_id = ? ${where}`).all(branchId, ...args).map((h) => view(h, ctx.user));
-  const load = (ctx) => {
-    const h = db.prepare(`SELECT ${COLS}, h.snapshot ${FROM} WHERE h.id = ?`).get(Number(ctx.params.id));
+  const list = (ctx, branchId, where, ...args) => db.prepare(`SELECT ${COLS} ${FROM} WHERE h.branch_id = ? ${where}`).all(branchId, ...args).map((h) => view(h, ctx.user));
+  const load = (ctx, former = false) => {
+    const h = db.prepare(`SELECT ${COLS}, h.snapshot ${FROM} WHERE h.id = ? ${former && ctx.user?.is_admin ? '' : CURRENT}`).get(Number(ctx.params.id));
     if (!h) throw notFound();
     needBranch(ctx, h.branch_id, ...LEAD);
     return h;
@@ -146,8 +148,8 @@ export function registerHandover({ route, db, needBranch, needAdmin, can, lang, 
     prepare(branchId, date);
     const items = openItems(db, branchId, date, shift);
     return { date, dates, shift, count: countOf(items), state: digest(items), sections: show(items, lang(ctx), ctx.user),
-      current: list(ctx, branchId, 'AND h.work_date = ? AND h.shift = ? ORDER BY h.version DESC LIMIT 1', date, shift)[0] || null,
-      pending: list(ctx, branchId, 'AND h.accepted_by IS NULL AND NOT replaced ORDER BY h.id DESC'),
+      current: list(ctx, branchId, CURRENT + ' AND h.work_date = ? AND h.shift = ? ORDER BY h.version DESC LIMIT 1', date, shift)[0] || null,
+      pending: list(ctx, branchId, CURRENT + ' AND h.accepted_by IS NULL AND NOT replaced ORDER BY h.id DESC'),
       ...(ctx.user.is_admin ? { retention_days: retention(branchId) } : {}) };
   });
 
@@ -155,11 +157,11 @@ export function registerHandover({ route, db, needBranch, needAdmin, can, lang, 
     const branchId = needBranch(ctx, ctx.query.get('branch'), ...LEAD);
     const before = ctx.query.get('before') ? Number(ctx.query.get('before')) : Number.MAX_SAFE_INTEGER;
     if (!Number.isSafeInteger(before)) throw bad('before');
-    const rows = list(ctx, branchId, 'AND h.id < ? ORDER BY h.id DESC LIMIT ?', before, PAGE + 1);
+    const rows = list(ctx, branchId, (ctx.user.is_admin ? '' : CURRENT) + ' AND h.id < ? ORDER BY h.id DESC LIMIT ?', before, PAGE + 1);
     return { items: rows.slice(0, PAGE), more: rows.length > PAGE };
   });
 
-  route('GET', '/api/handover/:id', (ctx) => { const h = load(ctx); return { ...view(h, ctx.user), sections: show(j(h.snapshot), lang(ctx), ctx.user) }; });
+  route('GET', '/api/handover/:id', (ctx) => { const h = load(ctx, true); return { ...view(h, ctx.user), sections: show(j(h.snapshot), lang(ctx), ctx.user) }; });
 
   route('POST', '/api/handover', (ctx) => {
     const b = ctx.body, branchId = needBranch(ctx, b.branch, ...LEAD), u = ctx.user;
@@ -203,7 +205,7 @@ export function registerHandover({ route, db, needBranch, needAdmin, can, lang, 
 
   // Schwärzen (z. B. Name oder Gesundheitsangabe in der Notiz): nur der Betreiber. Der Text ist danach weg; das Protokoll nennt nur, welche Notiz.
   route('POST', '/api/handover/:id/redact', (ctx) => {
-    const u = needAdmin(ctx), h = load(ctx), field = ctx.body.field;
+    const u = needAdmin(ctx), h = load(ctx, true), field = ctx.body.field;
     if (!['note', 'accept_note'].includes(field)) throw bad('field');
     return tx(db, () => {
       if (!db.prepare(`UPDATE shift_handovers SET ${field} = NULL, ${field}_redacted_at = ? WHERE id = ? AND ${field} IS NOT NULL`).run(new Date().toISOString(), h.id).changes) throw new HttpError(409, 'nothing_to_redact', 'Hier steht keine Notiz (mehr)');

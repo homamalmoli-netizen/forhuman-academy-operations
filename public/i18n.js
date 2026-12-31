@@ -699,6 +699,7 @@ const T = {
   ho_self: ['Das ist deine eigene Übergabe. Bestätigen muss eine andere Schichtleitung mit eigenem Konto.', 'This is your own handover. Another shift lead must confirm it with their own account.', 'هذا تسليمك أنت. يجب أن يؤكده مسؤول وردية آخر بحسابه الخاص.', 'Bu sizin devriniz. Başka bir vardiya sorumlusu kendi hesabıyla onaylamalı.'],
   ho_by: ['Übergeben von', 'Handed over by', 'سلّمها', 'Devreden'],
   ho_history: ['Verlauf dieser Filiale', 'History of this branch', 'سجل هذا الفرع', 'Bu şubenin geçmişi'],
+  ho_former: ['Frühere Gesellschaft', 'Former company', 'الشركة السابقة', 'Önceki şirket'],
   ho_more: ['Ältere anzeigen', 'Show older', 'عرض الأقدم', 'Eskileri göster'],
   ho_yesterday: ['gestern', 'yesterday', 'أمس', 'dün'],
   ho_privacy: ['Bitte keine Namen und keine Gesundheitsangaben schreiben.', 'Please do not write names or health information.', 'يرجى عدم كتابة أسماء أو معلومات صحية.', 'Lütfen isim veya sağlık bilgisi yazmayın.'],

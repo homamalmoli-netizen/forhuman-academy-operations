@@ -1,7 +1,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, HALLE, LEUNA } from './helpers.js';
-import { runDailyReminders } from '../server/daily.js';
+import { runDailyReminders, berlinTime } from '../server/daily.js';
 import { PEST_AREAS, ONBOARDING_AREAS, DAILY_ITEMS } from '../server/handbook.js';
 
 describe('Tägliche Inventur, Schädlingskontrolle, Handbuch', () => {
@@ -15,13 +15,14 @@ describe('Tägliche Inventur, Schädlingskontrolle, Handbuch', () => {
   test('Tagesinventur: Liste der Vorlage, Frist, Abgabe nur vollständig, rechtzeitig/verspätet sichtbar', async () => {
     const mgr = await srv.client().as('manager_halle');
     assert.equal((await mgr.req('PUT', '/api/daily/settings', { branch: HALLE, early: '25:00' })).data.error, 'deadline');
-    assert.equal((await mgr.req('PUT', '/api/daily/settings', { branch: HALLE, early: '23:59', late: '00:00' })).status, 200);
+    const frist = berlinTime() < '06:00' ? '05:59' : '23:59'; // letzte Minute des laufenden Betriebstags, auch wenn der Test nachts läuft
+    assert.equal((await mgr.req('PUT', '/api/daily/settings', { branch: HALLE, early: frist, late: '00:00' })).status, 200);
     const emp = await srv.client().as('employee_halle');
     const d = (await emp.get(`/api/daily?branch=${HALLE}&shift=early`)).data;
     // Saucen und Marinaden werden nur wöchentlich gezählt
     assert.deepEqual(d.items.map((i) => i.name).sort(), DAILY_ITEMS.filter((x) => !['Sauce', 'Marinade'].includes(x[2])).map((x) => x[0]).sort());
     assert.equal(d.items.filter((i) => i.meat).length, 3);
-    assert.equal(d.deadline, '23:59');
+    assert.equal(d.deadline, frist);
     const partial = await emp.post('/api/daily', { branch: HALLE, shift: 'early', submit: true, lines: [{ item_id: d.items[0].item_id, counted: 10 }] });
     assert.equal(partial.data.error, 'daily_incomplete');
     assert.match(partial.data.message, /Noch nicht eingetragen/);
