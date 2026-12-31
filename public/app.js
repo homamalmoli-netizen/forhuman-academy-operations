@@ -1777,7 +1777,8 @@ async function mStaff() {
       ${r.status === 'approved' ? `<p>Mitarbeiternummer: <b>${esc(r.employee_no)}</b> · Passwort noch nicht gesetzt</p>
         <form data-submit="registration-resend" data-id="${r.id}"><button class="secondary">Aktivierungslink erneut senden</button></form>` :
         S.regPos?.id === r.id && S.regPos.pos ? `<form data-submit="registration-approve" data-id="${r.id}" class="form"><p class="note">Diese Gesellschaft ist mit der Kasse verbunden. Name, Rolle und Filialen kommen aus dem POS.</p><input type="hidden" name="branch" value="${S.regPos.branch}">
-          <label>Mitarbeiter im POS<select name="staff_ref" required><option value="">Bitte auswählen</option>${S.regPos.people.map((p) => `<option value="${esc(p.staff_ref)}">${esc(p.name)}</option>`).join('')}</select></label>
+          <label>Mitarbeiter im POS<select name="staff_ref" required><option value="">Bitte auswählen</option>${S.regPos.people.map((p) => `<option value="${esc(p.staff_ref)}">${esc(p.name)}${p.locked ? ' (gesperrtes Konto gleichen Namens)' : ''}</option>`).join('')}</select></label>
+          ${S.regPos.people.some((p) => p.locked) ? '<label class="check"><input type="checkbox" name="confirm_locked"> Es gibt ein gesperrtes Konto gleichen Namens: Das ist eine andere Person, bitte neues Konto anlegen</label>' : ''}
           ${S.regPos.people.length ? '' : '<p class="bad-text">Im POS gibt es niemanden ohne Academy-Konto. Bitte die Person zuerst im POS anlegen.</p>'}
           ${r.verified_at ? '<button class="primary">Zuordnen & Aktivierungslink senden</button>' : '<p class="note">Freigabe erst nach E-Mail-Bestätigung.</p>'}</form><button type="button" class="secondary" data-action="registration-back">Andere Filiale wählen</button><form data-submit="registration-reject" data-id="${r.id}"><button class="secondary">Antrag ablehnen</button></form>` :
         !(S.regPos?.id === r.id) ? `<form data-submit="registration-pos" data-id="${r.id}" class="form"><label>Filiale<select name="branch" required><option value="">Bitte auswählen</option>${S.me.branches.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label><button class="primary">Weiter</button></form><form data-submit="registration-reject" data-id="${r.id}"><button class="secondary">Antrag ablehnen</button></form>` :
@@ -2536,7 +2537,7 @@ async function mUsers() {
       ${pre ? `<form data-submit="pos-staff-sync" data-id="${c.company_id}" class="form pos-sync"><h3>Abgleich</h3><p>Wird aktualisiert: ${pre.update} · Wird wieder freigegeben: ${pre.reactivate} · Wird gesperrt (fehlt im POS oder ohne zugeordnete Filiale): ${pre.lock} von ${pre.linked_active} · Neue ohne zugeordnete Filiale: ${pre.no_branch}</p>
         ${pre.protected ? `<p class="note">Nicht angefasst: ${pre.protected} Betreiber-/Admin-Konto(en).</p>` : ''}
         ${pre.conflicts.length ? `<p class="bad-text">Übersprungen, weil das Konto Rollen in einer anderen Gesellschaft hat (Konto-Nr. ${pre.conflicts.map((n) => esc(n)).join(', ')}). Bitte dort klären.</p>` : ''}
-        ${pre.locked_matches.length ? `<p class="bad-text">Gesperrte Konten mit gleichem Namen gefunden. Ist es dieselbe Person: Konto erst unter Mitarbeiter & Zugänge aktivieren, dann hier zuordnen. Ist es eine andere Person: trotzdem neu anlegen.</p>${pre.locked_matches.map((m) => `<label>${esc(m.name)} (gesperrtes Konto Nr. ${esc(m.user_id)})<select name="x:${esc(m.staff_ref)}"><option value="skip">Jetzt nicht</option><option value="create">Andere Person – trotzdem neu anlegen</option></select></label>`).join('')}` : ''}
+        ${pre.locked_matches.length ? `<p class="bad-text">Gesperrte Konten mit gleichem Namen gefunden. Ist es dieselbe Person: Konto erst unter Mitarbeiter & Zugänge aktivieren, dann hier zuordnen. Ist es eine andere Person: trotzdem neu anlegen.</p>${pre.locked_matches.map((m) => `<label>${esc(m.name)} (gesperrtes Konto Nr. ${esc(m.user_id)})<select name="x:${esc(m.staff_ref)}"><option value="skip">Jetzt nicht</option><option value="create">Andere Person – trotzdem neu anlegen</option>${pre.unlinked.map((u) => `<option value="${u.id}">Vorhandenes Konto: ${esc(u.display_name)} (${esc(u.username)})</option>`).join('')}</select></label>`).join('')}` : ''}
         ${pre.role_changes.length ? `<p><b>Rollen ändern sich:</b></p><ul class="plain">${pre.role_changes.map((r) => `<li>${esc(r.name)} – ${esc(r.branch)}: ${esc(r.from_roles.map((x) => roleName[x]).join(', ') || 'kein Zugang')} → ${esc(r.to_roles.map((x) => roleName[x]).join(', ') || 'kein Zugang')}${r.new_lead ? ' <b>(neue Leitungsrechte)</b>' : ''}</li>`).join('')}</ul>` : ''}
         ${pre.locks.length ? `<p><b>Werden gesperrt:</b> ${pre.locks.map((l) => esc(l.name)).join(', ')}</p>` : ''}
         ${pre.unlinked.length ? `<p class="note">Ohne POS-Verknüpfung (der Abgleich ändert und sperrt sie nicht): ${pre.unlinked.map((l) => esc(l.display_name)).join(', ')}</p>` : ''}
@@ -2773,7 +2774,7 @@ document.addEventListener('submit', async (ev) => {
       }
       case 'registration-approve':
       case 'registration-resend': {
-        const r = await post(`/api/admin/registrations/${form.dataset.id}/${kind === 'registration-approve' ? 'approve' : 'resend'}`, fd);
+        const r = await post(`/api/admin/registrations/${form.dataset.id}/${kind === 'registration-approve' ? 'approve' : 'resend'}`, { ...fd, confirm_locked: !!fd.confirm_locked });
         await loadMe(); S.regPos = null;
         S.flash = { type: r.mail_sent ? 'ok' : 'error', text: r.mail_sent ? 'Aktivierungslink an Versand übergeben.' : 'Konto freigegeben, Versand fehlgeschlagen. Bitte erneut senden.' }; break;
       }
@@ -3118,7 +3119,7 @@ document.addEventListener('submit', async (ev) => {
       case 'pos-staff-preview': S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); break;
       case 'pos-staff-sync': {
         const picks = Object.entries(fd).filter(([k]) => k.startsWith('p:')).map(([k, v]) => [k.slice(2), v]);
-        const body = { create: picks.filter(([, v]) => v === 'create').map(([k]) => k), links: picks.filter(([, v]) => /^\d+$/.test(v)).map(([k, v]) => ({ staff_ref: k, user_id: Number(v) })), create_anyway: Object.entries(fd).filter(([k, v]) => k.startsWith('x:') && v === 'create').map(([k]) => k.slice(2)), confirm_mass_lock: !!fd.confirm_mass_lock, lock_token: S.pos.preview[form.dataset.id]?.lock_token };
+        const body = { create: picks.filter(([, v]) => v === 'create').map(([k]) => k), links: Object.entries(fd).filter(([k, v]) => /^[px]:/.test(k) && /^\d+$/.test(v)).map(([k, v]) => ({ staff_ref: k.slice(2), user_id: Number(v) })), create_anyway: Object.entries(fd).filter(([k, v]) => k.startsWith('x:') && v === 'create').map(([k]) => k.slice(2)), confirm_mass_lock: !!fd.confirm_mass_lock, lock_token: S.pos.preview[form.dataset.id]?.lock_token };
         const run = (extra) => post(`/api/pos/connections/${form.dataset.id}/staff/sync`, { ...body, ...extra });
         let r;
         try { r = await run(); } catch (e) { if (e.body?.error !== 'link_role_loss') throw e; if (!confirm(`${e.message}\n\nTrotzdem abgleichen?`)) return; r = await run({ confirm_link_loss: true }); }

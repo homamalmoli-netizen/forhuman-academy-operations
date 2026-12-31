@@ -243,11 +243,39 @@ test('Rollenverlust durch das POS: einzeln mit Meldung, viele auf einmal nie aut
     const { st, srv, admin, link, uid } = t, { db } = srv, A = uid('demo.schichtfuehrer.halle'), L = 'KLMNOP'.split(''); link('demo.schichtfuehrer.halle', 'A');
     for (const c of L) { const id = Number(db.prepare("INSERT INTO users (username, display_name, pos_company_id, pos_staff_ref) VALUES (?,?,1,?)").run(`q.${c.toLowerCase()}`, c, REF(c)).lastInsertRowid); for (const b of [HALLE, LEUNA]) db.prepare("INSERT INTO memberships VALUES (?,?,'employee')").run(id, b); }
     const inLeuna = () => db.prepare("SELECT COUNT(*) n FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.branch_id = ? AND u.username LIKE 'q.%'").get(LEUNA).n, rest = person('A', 'A', 'A'), leute = (ohne) => [rest, ...L.map((c, i) => person(c, c, 'X', i < ohne ? [11] : [11, 22]))];
-    st.staff = leute(6); assert.deepEqual((await srv.posAuto())[0].errors, ['staff:mass_lock']); assert.equal(inLeuna(), 6, 'Filiale fehlt im POS: niemand verliert etwas');
+    st.staff = leute(6); const viele = (await srv.posAuto())[0]; assert.deepEqual([viele.errors, viele.keptRoles, viele.roles], [[], 6, 0]); assert.equal(inLeuna(), 6, 'Filiale fehlt im POS: niemand verliert etwas');
     st.staff = leute(1); assert.equal((await srv.posAuto())[0].roles, 1); assert.equal(inLeuna(), 5); assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE kind = 'pos' AND message LIKE '%Rollen verloren%'").get().n, 1);
-    st.staff = leute(3); assert.deepEqual((await srv.posAuto())[0].errors, ['staff:mass_lock'], 'zählt über 24 Stunden'); assert.equal(inLeuna(), 5);
+    st.staff = leute(3).slice(0, -1); const r3 = (await srv.posAuto())[0]; assert.deepEqual([r3.keptRoles, r3.locked], [2, 1], 'Rollen zählen über 24 Stunden; wer ausgeschieden ist, wird trotzdem gesperrt'); assert.equal(inLeuna(), 5); assert.equal(db.prepare("SELECT active a FROM users WHERE username = 'q.p'").get().a, 0); assert.match((await t.conn()).auto_note, /Rollen bleiben/);
     await admin.req('PUT', '/api/pos/connections/1', { role_map: { store_manager: 'manager' } }); db.prepare('UPDATE users SET pos_company_id = NULL, pos_staff_ref = NULL WHERE id = ?').run(A);
     st.staff = [person('A', 'A', 'A', [11], { role: 'store_manager' }), ...leute(1).slice(1)]; const r = await admin.post('/api/pos/connections/1/staff/sync', { links: [{ staff_ref: REF('A'), user_id: A }], confirm_link_loss: true }); assert.equal(r.data.linked, 1);
     const log = JSON.parse(db.prepare("SELECT payload p FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC").get().p).role_changes.find((x) => x.id === A); assert.deepEqual([log.branch, log.to_roles, log.from_roles.includes('shift_lead')], [HALLE, ['manager'], true]);
+  } finally { await t.close(); }
+});
+test('gesperrtes Konto gleichen Namens: Antrag nur mit Bestätigung, vorhandenes aktives Konto bleibt zuordenbar', async () => {
+  const t = await setup({ mail: true });
+  try {
+    const { st, srv, admin, mails } = t, { db } = srv, app = srv.client(), neu = (n, aktiv) => { const id = Number(db.prepare('INSERT INTO users (username, display_name, active) VALUES (?,?,?)').run(n, 'Ada Beispiel', aktiv).lastInsertRowid); db.prepare("INSERT INTO memberships VALUES (?,?,'employee')").run(id, HALLE); return id; };
+    const alt = neu('ada.alt', 0); st.staff = [person('A', 'Ada', 'Beispiel')];
+    await app.post('/api/registration', { name: 'Ada B.', email: 'ada@example.invalid', lang: 'de' }); await app.post('/api/registration/verify', { token: mails[0].body.match(/verify-registration\/([\w-]+)/)[1] });
+    assert.deepEqual((await admin.get(`/api/admin/registrations/pos-staff?branch=${HALLE}`)).data.people.map((p) => [p.name, p.locked]), [['Ada Beispiel', true]]);
+    const id = (await admin.get('/api/admin/registrations')).data[0].id, ok = (b) => admin.post(`/api/admin/registrations/${id}/approve`, { branch: HALLE, staff_ref: REF('A'), ...b });
+    for (const b of [{}, { confirm_locked: 'true' }]) assert.equal((await ok(b)).data.error, 'pos_locked_match'); assert.equal((await ok({ confirm_locked: true })).status, 200);
+    assert.equal(db.prepare('SELECT active a FROM users WHERE id = ?').get(alt).a, 0); assert.match(db.prepare("SELECT payload p FROM audit_log WHERE action = 'registration_approved'").get().p, new RegExp(`"despite_locked_id":${alt}`));
+    // neben dem gesperrten gibt es schon das richtige, aktive Konto: zuordnen statt drittes Konto
+    const aktiv = neu('ada.neu', 1); st.staff.push(person('B', 'Ada', 'Beispiel')); const n = db.prepare('SELECT COUNT(*) n FROM users').get().n, S = '/api/pos/connections/1/staff/sync';
+    const r = await admin.post(S, { links: [{ staff_ref: REF('B'), user_id: aktiv }], create_anyway: [REF('B')] }); assert.deepEqual([r.data.linked, r.data.created, r.data.fresh, r.data.locked_matches], [1, 0, 0, []]); assert.equal(db.prepare('SELECT COUNT(*) n FROM users').get().n, n);
+    assert.equal((await admin.post(S, { links: [{ staff_ref: REF('B'), user_id: alt }] })).status, 400, 'gesperrtes Konto nie direkt zuordnen');
+  } finally { await t.close(); }
+});
+test('Rückkehr aus der POS-Sperre: alte Leitungsrechte kommen nie zurück, auch wenn Rollenverluste zurückgehalten werden', async () => {
+  const t = await setup();
+  try {
+    const { st, srv, admin, link, uid } = t, { db } = srv, M = uid('demo.leitung.halle'), L = 'KLMN'.split(''); link('demo.leitung.halle', 'A'); await admin.req('PUT', '/api/pos/connections/1', { role_map: { kitchen: 'employee' } });
+    for (const c of L) { const id = Number(db.prepare("INSERT INTO users (username, display_name, pos_company_id, pos_staff_ref) VALUES (?,?,1,?)").run(`q.${c.toLowerCase()}`, c, REF(c)).lastInsertRowid); db.prepare("INSERT INTO memberships VALUES (?,?,'employee')").run(id, HALLE); }
+    const team = () => L.map((c) => person(c, c, 'X', [11], { role: 'kitchen' })); st.staff = team(); await srv.posAuto(); assert.equal(db.prepare('SELECT active a FROM users WHERE id = ?').get(M).a, 0);
+    for (const c of L) db.prepare("INSERT INTO memberships VALUES ((SELECT id FROM users WHERE pos_staff_ref = ?),?,'trainer')").run(REF(c), HALLE); // örtlich vergeben: überschreitet die Grenze
+    st.staff = [person('A', 'M', 'M', [11], { role: 'kitchen' }), ...team()]; const [r] = await srv.posAuto(); assert.equal(r.keptRoles, 4);
+    assert.deepEqual(db.prepare('SELECT role FROM memberships WHERE user_id = ?').all(M).map((x) => x.role), ['employee']); assert.equal(db.prepare('SELECT active a FROM users WHERE id = ?').get(M).a, 1);
+    const p = JSON.parse(db.prepare("SELECT payload p FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC").get().p); assert.equal(p.held_role_ids.length, 4); assert.deepEqual(p.role_changes.map((x) => x.id), [M]);
   } finally { await t.close(); }
 });
