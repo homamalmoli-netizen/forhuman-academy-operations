@@ -125,12 +125,16 @@ export function registerSelfRegistration({ route, db, needAdmin, HttpError, bad,
     const cid = posOn(Number(ctx.query.get('branch')));
     if (!cid) return { pos: false, people: [] };
     const plan = await posApi().staffPlan(cid);
-    return { pos: true, people: plan.fresh.map((a) => ({ staff_ref: a.staff_ref, name: posApi().personName(a) || 'Mitarbeiter', role: a.role || 'employee', branch_ids: a.branches })) };
+    const view = (locked) => (a) => ({ staff_ref: a.staff_ref, name: posApi().personName(a) || 'Mitarbeiter', role: a.role || 'employee', branch_ids: a.branches, ...(locked ? { locked: true } : {}) });
+    return { pos: true, people: [...plan.fresh.map(view(false)), ...plan.locked_matches.map(view(true))] };
   });
   async function approveFromPos(ctx, admin, id, cid) {
     const ref = ctx.body.staff_ref;
     if (typeof ref !== 'string' || !ref) throw new HttpError(409, 'pos_staff_needed', 'Diese Gesellschaft ist mit der Kasse verbunden. Bitte den passenden Mitarbeiter aus dem POS auswählen.');
-    const a = (await posApi().staffPlan(cid)).fresh.find((x) => x.staff_ref === ref);
+    const plan = await posApi().staffPlan(cid), locked = plan.locked_matches.find((x) => x.staff_ref === ref);
+    // Es gibt ein gesperrtes Konto gleichen Namens: neues Konto nur, wenn der Betreiber ausdrücklich bestätigt, dass es eine andere Person ist
+    if (locked && ctx.body.confirm_locked !== true) throw new HttpError(409, 'pos_locked_match', 'Es gibt ein gesperrtes Konto mit diesem Namen. Ist es dieselbe Person, bitte dieses Konto freigeben und den Antrag ablehnen. Ist es eine andere Person, bitte bestätigen.');
+    const a = locked ?? plan.fresh.find((x) => x.staff_ref === ref);
     if (!a) throw new HttpError(409, 'pos_staff_gone', 'Diese Person ist im POS nicht (mehr) frei zuordenbar. Bitte neu laden.');
     const role = a.role || 'employee';
     return tx(db, () => {
@@ -143,7 +147,7 @@ export function registerSelfRegistration({ route, db, needAdmin, HttpError, bad,
       const add = db.prepare('INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,?)');
       for (const b of a.branches) { add.run(user, b, role); if (['trainer', 'shift_lead'].includes(role)) add.run(user, b, 'employee'); }
       db.prepare("UPDATE staff_registrations SET status = 'approved', reviewed_by = ?, reviewed_at = ?, employee_no = ?, branch_id = ?, role = ?, user_id = ? WHERE id = ?").run(admin.id, now(), no, a.branches[0], role, user, id);
-      audit(db, { actor: admin.id, branch: a.branches[0], action: 'registration_approved', entity: 'staff_registration', id, payload: { user_id: user, role, pos: true } });
+      audit(db, { actor: admin.id, branch: a.branches[0], action: 'registration_approved', entity: 'staff_registration', id, payload: { user_id: user, role, pos: true, ...(locked ? { despite_locked_id: locked.user_id } : {}) } });
       return activation(getRow(id), admin.id);
     });
   }

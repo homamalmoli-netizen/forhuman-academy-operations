@@ -271,7 +271,7 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Gegenstück in der Zentrale ist dort eingeführt. Offen: echte KI, Datenschutz-Prüfung vor echten Fotos
 
 ## Gemeinsamer Stand (31.12.2026, Entwurf)
-Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 auf dem Hauptstand zusammen und ergänzt, was der Betreiber am 23.12.2026 entschieden hatte.
+Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #60 (eigene Lösung), #61 und #62 auf dem Hauptstand zusammen und ergänzt, was der Betreiber am 23.12.2026 entschieden hatte.
 
 | Bereich (Hauptauftrag #20) | Technisch | Nachweis |
 |---|---|---|
