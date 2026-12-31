@@ -15,6 +15,10 @@ export function berlinTime(d = new Date()) {
 // Betriebstag wie im Tagesbericht: Vor 06:00 zählt noch der Vortag, die Spätzählung um 00:30 gehört also zu gestern
 const DAY_START = '06:00';
 export const workDay = (now = new Date()) => (berlinTime(now) < DAY_START ? addDays(berlinDate(now), -1) : berlinDate(now));
+/** Vor 06:00 der noch laufende Betriebstag (gestern), sonst null. */
+export const nightDay = (now = new Date()) => { const d = workDay(now); return d < berlinDate(now) ? d : null; };
+/** Tag, nach dem eine Aufgabe jetzt bearbeitet wird (Einteilung, Hygiene-Check, Nachweise): der laufende Betriebstag; vor 06:00 zählt eine Aufgabe des neuen Tages schon zum neuen Tag. */
+export const taskDay = (workDate) => (workDate > workDay() ? berlinDate() : workDay());
 // Fristen von 00:01 bis 05:59 liegen am Ende des Betriebstags, also am nächsten Kalendertag. 00:00 bleibt wie bisher der Tagesanfang.
 const dueDate = (date, deadline) => (deadline > '00:00' && deadline < DAY_START ? addDays(date, 1) : date);
 const minutes = (date, hhmm) => Date.parse(`${date}T${hhmm}:00Z`) / 60_000;
@@ -261,7 +265,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     // A warning must remain reportable immediately. The routine 'no findings'
     // document requires today's personal, approved photo run once activated.
     if(!infestation&&photoConfig(db,branchId).enabled){
-      const runs=db.prepare("SELECT r.* FROM photo_control_runs r JOIN task_occurrences o ON o.id=r.occurrence_id JOIN task_templates t ON t.id=o.template_id WHERE r.branch_id=? AND r.owner_id=? AND r.work_date=? AND t.action='pest_check' AND r.status='approved'").all(branchId,u.id,berlinDate());
+      const runs=db.prepare("SELECT r.* FROM photo_control_runs r JOIN task_occurrences o ON o.id=r.occurrence_id JOIN task_templates t ON t.id=o.template_id WHERE r.branch_id=? AND r.owner_id=? AND r.work_date=? AND t.action='pest_check' AND r.status='approved'").all(branchId,u.id,workDay());
       if(!runs.some(r=>approvedPhotos(db,r,uploadDir)))throw new HttpError(409,'photo_control_required','Erst heutige Schädlings-Fotokontrolle freigeben lassen');
     }
     let media = null;

@@ -38,16 +38,16 @@ export function stationExam(db, userId, station, branchId) {
   return { required, ok: missing.length === 0, missing, areas: areas.map((a) => JSON.parse(a.title).de) };
 }
 
-export function stationAccess(db, user, stationId, branchId) {
+export function stationAccess(db, user, stationId, branchId, date = berlinDate()) {
   if (!stationId || can(user, branchId, 'manager', 'shift_lead', 'admin')) return true;
   if (isCertified(db, user.id, stationId)) return true;
   return !!db.prepare(`SELECT 1 FROM position_plans p JOIN position_assignments a ON a.plan_id = p.id
-    WHERE p.branch_id = ? AND p.work_date = ? AND a.user_id = ? AND a.station_id = ?`).get(branchId, berlinDate(), user.id, stationId);
+    WHERE p.branch_id = ? AND p.work_date = ? AND a.user_id = ? AND a.station_id = ?`).get(branchId, date, user.id, stationId);
 }
 
-export function myStationIds(db, userId, branchId, shift) {
+export function myStationIds(db, userId, branchId, shift, date = berlinDate()) {
   return db.prepare(`SELECT a.station_id FROM position_plans p JOIN position_assignments a ON a.plan_id = p.id
-    WHERE p.branch_id = ? AND p.work_date = ? AND p.shift = ? AND a.user_id = ?`).all(branchId, berlinDate(), shift, userId).map((r) => r.station_id);
+    WHERE p.branch_id = ? AND p.work_date = ? AND p.shift = ? AND a.user_id = ?`).all(branchId, date, shift, userId).map((r) => r.station_id);
 }
 
 export function stationDashboard(db, branchId) {

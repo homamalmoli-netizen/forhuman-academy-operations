@@ -7,6 +7,7 @@ import {photoConfig,approvedPhotos} from './photo-controls.js';
 import { audit, tx } from './db.js';
 import { berlinDate, addDays } from './app.js';
 import { berlinToUtc } from './controls.js';
+import { workDay } from './daily.js';
 import { event as problemEvent } from './incidents.js';
 import { priceAt } from './waste.js';
 
@@ -188,7 +189,7 @@ export function registerQuality({ route, db, needUser, needBranch, HttpError, ba
     const branchId = needBranch(ctx, p.branch_id);
     const res = ctx.body.result; if (!['ok', 'activity', 'damaged', 'missing'].includes(res)) throw bad('result');
     const cfg=photoConfig(db,branchId);
-    const run=cfg.enabled?db.prepare('SELECT * FROM photo_control_runs WHERE pest_point_id=? AND work_date=?').get(p.id,berlinDate()):null;
+    const run=cfg.enabled?db.prepare('SELECT * FROM photo_control_runs WHERE pest_point_id=? AND work_date=?').get(p.id,workDay()):null;
     const strict=run?.owner_id===u.id?approvedPhotos(db,run,uploadDir):null;
     // Never block a hazard report; a normal check requires the approved photo evidence.
     if(cfg.enabled&&res==='ok'&&!strict)throw new HttpError(409,'photo_control_required','Kontrollstation vollständig fotografieren und freigeben lassen');

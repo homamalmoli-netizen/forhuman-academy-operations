@@ -4,7 +4,8 @@ import {join} from 'node:path';
 import {tx,audit} from './db.js';
 import {VISION_RESULTS,aiFree,aiText} from './ai-gateway.js';
 import {inspectPhoto} from './photo-quality.js';
-import {workGate} from './readiness.js';
+import {taskGate} from './readiness.js';
+import {workDay,taskDay} from './daily.js';
 import {event as problemEvent} from './incidents.js';
 import {stationAccess} from './stations.js';
 
@@ -100,16 +101,16 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
  const work=(ctx,t)=>{
    const u=needUser(ctx);needBranch(ctx,t.branch_id);
    if(!['open','rework'].includes(t.status))throw conflict('not_open');
-   const g=workGate(db,u.id,t.branch_id,t.shift);if(!g.ok)throw new HttpError(403,g.reason,g.message);
+   const g=taskGate(db,u.id,t.branch_id,t.shift,t.work_date);if(!g.ok)throw new HttpError(403,g.reason,g.message);
    if(t.required_course_id&&!qualification(db,u.id,t.required_course_id,t.branch_id).ok)throw forbidden();
-   if(!stationAccess(db,u,t.station_id,t.branch_id))throw forbidden();
+   if(!stationAccess(db,u,t.station_id,t.branch_id,taskDay(t.work_date)))throw forbidden();
    if(t.role==='shift_lead'&&!can(u,t.branch_id,'shift_lead','manager','admin'))throw forbidden();
    if(t.assigned_to&&t.assigned_to!==u.id&&!can(u,t.branch_id,'manager','shift_lead','admin'))throw forbidden();
    return u;
  };
  const allowed=(ctx,r,edit=false)=>{
    const u=needUser(ctx);needBranch(ctx,r.branch_id);
-   if(edit){if(r.owner_id!==u.id)throw forbidden();if(r.occurrence_id)work(ctx,task(r.occurrence_id));else if(r.work_date!==berlinDate())throw conflict('photo_day');}
+   if(edit){if(r.owner_id!==u.id)throw forbidden();if(r.occurrence_id)work(ctx,task(r.occurrence_id));else if(r.work_date!==workDay())throw conflict('photo_day');}
    else if(r.owner_id!==u.id&&!can(u,r.branch_id,...REVIEWERS))throw forbidden();
    return u;
  };
@@ -140,7 +141,7 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
  route('POST','/api/photo-controls/point/:id',ctx=>{
    const u=needUser(ctx),p=db.prepare('SELECT * FROM pest_points WHERE id=? AND active=1').get(Number(ctx.params.id));if(!p)throw notFound();
    needBranch(ctx,p.branch_id);if(!photoConfig(db,p.branch_id).enabled)throw bad('photo_not_required');
-   const date=berlinDate();const id=tx(db,()=>{
+   const date=workDay();const id=tx(db,()=>{
      const r=db.prepare('SELECT id FROM photo_control_runs WHERE pest_point_id=? AND work_date=?').get(p.id,date);if(r)return r.id;
      return Number(db.prepare('INSERT INTO photo_control_runs(branch_id,pest_point_id,work_date,owner_id,slots) VALUES(?,?,?,?,?)').run(p.branch_id,p.id,date,u.id,JSON.stringify(slotsFor('point',2))).lastInsertRowid);});
    allowed(ctx,load(id));return {id};
@@ -153,7 +154,7 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
  route('POST','/api/photo-controls/:id/reset',ctx=>{
    const r=load(ctx.params.id),u=needUser(ctx);needBranch(ctx,r.branch_id,'manager','admin');
    if(r.occurrence_id&&!['open','rework'].includes(task(r.occurrence_id).status))throw conflict('not_open');
-   if(r.pest_point_id&&r.work_date!==berlinDate())throw conflict('photo_day');
+   if(r.pest_point_id&&r.work_date!==workDay())throw conflict('photo_day');
    const note=String(ctx.body.note||'').trim().slice(0,500);if(!note)throw bad('note','Bitte eine kurze Begründung eintragen');
    const owner=Number(ctx.body.owner_id||r.owner_id);
    if(!db.prepare('SELECT 1 FROM users u WHERE u.id=? AND u.active=1 AND (u.is_admin=1 OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.branch_id=?))').get(owner,r.branch_id))throw bad('owner_id');

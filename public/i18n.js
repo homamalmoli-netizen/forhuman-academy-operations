@@ -325,6 +325,7 @@ const T = {
   my_tasks: ['Meine Aufgaben', 'My tasks', 'مهامي', 'Görevlerim'],
   team_open: ['offene Aufgaben im Team', 'open tasks in the team', 'مهام مفتوحة في الفريق', 'ekipte açık görev'],
   overdue: ['überfällig', 'overdue', 'متأخر', 'gecikmiş'],
+  previous_day: ['noch von gestern', 'still from yesterday', 'لا تزال من أمس', 'dünden kalan'],
   assigned_to: ['zuständig', 'responsible', 'المسؤول', 'sorumlu'],
   status_open: ['offen', 'open', 'مفتوح', 'açık'],
   status_in_progress: ['in Arbeit', 'in progress', 'قيد التنفيذ', 'yapılıyor'],

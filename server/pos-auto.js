@@ -19,11 +19,11 @@ const WHY = { pos_unreachable: 'POS nicht erreichbar', pos_key: 'POS lehnt den S
 const plain = (e) => { const [a, b] = e.split(':'); return `${STEP[a] || a} (${WHY[b] || 'unbekannter Fehler'})`; };
 
 async function runCompany({ db, posApi, posData, cid }) {
-  const res = { company_id: cid, done: [], errors: [], fresh: 0, locked: 0, held: 0, exempt: 0, roles: 0, matches: 0, keptRoles: 0, unmapped: 0 }, still = () => posApi.conn(cid)?.enabled === 1;
+  const res = { company_id: cid, done: [], errors: [], fresh: 0, locked: 0, held: 0, exempt: 0, roles: 0, matches: 0, keptRoles: 0, unmapped: 0, waiting: 0 }, still = () => posApi.conn(cid)?.enabled === 1;
   const step = async (name, fn) => { if (!still()) return; try { const r = await fn(); res.done.push(name); return r; } catch (e) { res.errors.push(`${name}:${/^[a-z_]{2,40}$/.test(e?.code || '') ? e.code : 'fehler'}`); if (name === 'staff' && ['pos_response', 'pos_version'].includes(e?.code)) res.staffStop = String(e.message).slice(0, 200); } };
   const info = await step('info', () => posApi.info(cid));
   if (info) {
-    if (info.data.staff) { const r = await step('staff', () => posApi.syncStaff({ id: cid }, null)); if (r) Object.assign(res, { fresh: r.fresh, locked: r.locked, held: r.held_leads, exempt: r.exempt, roles: r.role_loss, keptRoles: r.held_roles, unmapped: r.unmapped_returns, matches: r.locked_matches.length }); }
+    if (info.data.staff) { const r = await step('staff', () => posApi.syncStaff({ id: cid }, null)); if (r) Object.assign(res, { fresh: r.fresh, locked: r.locked, held: r.held_leads, exempt: r.exempt, roles: r.role_loss, keptRoles: r.held_roles, unmapped: r.unmapped_returns, waiting: r.waiting_returns, matches: r.locked_matches.length }); }
     if (info.data.shifts) await step('shifts', () => posData.syncShifts(cid, null));
     if (info.data.stock) { await step('counts', () => posData.resendCounts(cid)); await step('stock', () => posData.syncStock(cid, null)); }
     if (info.data.training) await step('training', () => posData.pushTraining(cid, null));
@@ -33,6 +33,7 @@ async function runCompany({ db, posApi, posData, cid }) {
     res.matches ? `${res.matches} Personen im POS heißen wie ein gesperrtes Konto – bitte beim Abgleich entscheiden.` : '', res.roles ? `Bei ${res.roles} Personen hat das POS Filialen oder Rollen entzogen.` : '',
     res.keptRoles ? `Bei ${res.keptRoles} Personen würden ungewöhnlich viele Rollen wegfallen. Diese Rollen bleiben, bis von Hand abgeglichen wird.` : '',
     res.unmapped ? `${res.unmapped} Personen sind ohne zugeordnete POS-Rolle ins POS zurückgekehrt und haben nur Mitarbeiter-Rechte. Bitte Rollen zuordnen.` : '',
+    res.waiting ? `${res.waiting} Personen sind ohne zugeordnete POS-Rolle zurück im POS und hatten Leitungsrechte in einer Filiale ohne POS-Zuordnung. Sie bleiben gesperrt, bis von Hand abgeglichen wird.` : '',
     res.locked ? `${res.locked} Konten gesperrt, weil sie im POS nicht mehr aktiv sind.` : '', res.held ? `${res.held} Hochstufungen zur Filialleitung warten auf den Abgleich von Hand.` : '',
     res.exempt ? `${res.exempt} Konten fehlen im POS, sind aber von der Zentrale freigegeben.` : '',
     res.errors.some((e) => e !== 'staff:mass_lock') ? `Nicht abgeglichen: ${res.errors.filter((e) => e !== 'staff:mass_lock').map(plain).join(', ')}` : ''].filter(Boolean).join(' ') || null;
@@ -45,6 +46,7 @@ async function runCompany({ db, posApi, posData, cid }) {
     !mass && (res.fresh || res.matches) && ['fresh', day, 'Neue Mitarbeiter im POS warten auf Zuordnung'],
     res.held && ['lead', day, 'Hochstufung zur Filialleitung im POS – bitte beim Mitarbeiter-Abgleich bestätigen'],
     res.unmapped && ['unmapped', at, `POS-Abgleich: ${res.unmapped} ${res.unmapped === 1 ? 'Person' : 'Personen'} ohne zugeordnete POS-Rolle zurück, nur Mitarbeiter-Rechte – bitte Rollen zuordnen`],
+    res.waiting && ['waiting', day, 'POS-Abgleich: Rückkehr mit Leitungsrechten in einer Filiale ohne POS-Zuordnung – Konto bleibt gesperrt, bitte von Hand abgleichen'],
     res.roles && ['roles', at, `POS-Abgleich: ${res.roles} ${res.roles === 1 ? 'Person hat' : 'Personen haben'} Filialen oder Rollen verloren – bitte prüfen`],
     res.locked && ['locked', at, `POS-Abgleich: ${res.locked} ${res.locked === 1 ? 'Konto' : 'Konten'} gesperrt (im POS nicht mehr aktiv)`]].filter(Boolean);
   const branch = news.length && db.prepare('SELECT id FROM branches WHERE company_id = ? AND active = 1 ORDER BY id').get(cid);

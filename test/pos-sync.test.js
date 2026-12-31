@@ -726,3 +726,60 @@ test('Namensgleiche: gesperrtes Konto (von Hand oder vom POS) wird gemeldet; neu
     assert.equal((await sync(admin, { create_anyway: ['ref-qqqq-0012'] })).data.created, 0, 'Wiederholung legt nicht doppelt an');
   } finally { await t.close(); }
 });
+
+test('Rollen-Zuordnung: nur genannte Rollen ändern sich, auch bei zwei offenen Fenstern; Änderung steht im Protokoll', async () => {
+  const t = await setup();
+  try {
+    const { admin, srv, pos } = t, put = (role_map) => admin.req('PUT', '/api/pos/connections/1', { role_map });
+    assert.deepEqual((await put({ chef: 'manager', lead: 'shift_lead' })).data.role_map, { chef: 'manager', lead: 'shift_lead' });
+    // zweites Fenster kennt „chef“ und „lead“ nicht
+    assert.deepEqual((await put({ kitchen: 'employee' })).data.role_map, { chef: 'manager', lead: 'shift_lead', kitchen: 'employee' });
+    const log = () => JSON.parse(srv.db.prepare("SELECT payload FROM audit_log WHERE action = 'pos_connection' ORDER BY id DESC LIMIT 1").get().payload);
+    assert.deepEqual(log().role_map_changes, [{ pos_role: 'kitchen', from: null, to: 'employee' }]);
+    assert.deepEqual((await put({ lead: null, chef: 'manager' })).data.role_map, { chef: 'manager', kitchen: 'employee' });
+    assert.deepEqual(log().role_map_changes, [{ pos_role: 'lead', from: 'shift_lead', to: null }]);
+    assert.deepEqual((await put({})).data.role_map, { chef: 'manager', kitchen: 'employee' });
+    for (const falsch of [{ chef: 'boss' }, { chef: '' }, [], 'x']) assert.equal((await put(falsch)).status, 400);
+    // zurzeit hat niemand „chef“: Wer damit zurückkommt, wird wieder Leitung
+    pos.state.staff = [person('ref-rrrr-0001', 'Ada', 'Beispiel', 'chef', [11]), person('ref-rrrr-0002', 'Bea', 'Beispiel', 'kitchen', [11]), person('ref-rrrr-0003', 'Cem', 'Beispiel', 'kitchen', [11])];
+    const alle = pos.state.staff; await sync(admin, { create: 'all' });
+    pos.state.staff = alle.slice(1); assert.equal((await sync(admin)).data.locked, 1);
+    const pre = (await admin.get('/api/pos/connections/1/staff')).data;
+    assert.deepEqual([pre.pos_roles, pre.role_map.chef], [['kitchen'], 'manager']);
+    await put({ kitchen: 'trainer' });
+    pos.state.staff = alle; await sync(admin);
+    assert.deepEqual(roles(srv.db, uid(srv.db, 'ada.beispiel')), ['1:manager']);
+  } finally { await t.close(); }
+});
+
+test('Rückkehr ohne Rollen-Zuordnung mit Leitungsrechten in nicht gekoppelter Filiale: Mitarbeiter oder ausdrücklich belassen, automatisch bleibt gesperrt', async () => {
+  const t = await setup();
+  try {
+    const { admin, pos, srv } = t, { db } = srv;
+    await admin.req('PUT', '/api/pos/connections/1', { role_map: { chef: 'manager', kitchen: 'employee' } });
+    const own = Number(db.prepare("INSERT INTO branches (code, name, company_id) VALUES ('ohne-pos', 'Ohne POS (fiktiv)', 1)").run().lastInsertRowid);
+    const alle = [['0001', 'Ada', 'chef'], ['0002', 'Bea', 'chef'], ['0003', 'Cem', 'chef'], ['0004', 'Dan', 'kitchen'], ['0005', 'Eva', 'kitchen'], ['0006', 'Fay', 'kitchen']].map(([n, v, r]) => person(`ref-ssss-${n}`, v, 'Beispiel', r, [11]));
+    pos.state.staff = alle; await sync(admin, { create: 'all' });
+    const [ada, bea, cem] = ['ada', 'bea', 'cem'].map((n) => uid(db, `${n}.beispiel`));
+    for (const id of [ada, bea, cem]) db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,'manager')").run(id, own);
+    pos.state.staff = alle.slice(2); assert.equal((await sync(admin)).data.locked, 2);
+    pos.state.staff = alle.map((s) => (s.role === 'chef' ? { ...s, role: 'unbekannt' } : s));
+    const aktiv = (id) => db.prepare('SELECT active FROM users WHERE id = ?').get(id).active;
+    // automatisch: weder Rechte zurückgeben noch wegnehmen, einmal am Tag gemeldet
+    await srv.posAuto(); await srv.posAuto();
+    for (const id of [ada, bea]) { assert.equal(aktiv(id), 0); assert.deepEqual(roles(db, id), ['1:manager', `${own}:manager`]); }
+    assert.match(db.prepare('SELECT auto_note FROM pos_connections WHERE company_id = 1').get().auto_note, /2 Personen .*bleiben gesperrt/);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE kind = 'pos' AND ref LIKE '%:waiting:%'").get().n, 1);
+    // von Hand: Vorschau nennt die Filiale; ohne Auswahl nur Mitarbeiter, sonst ausdrücklich belassen
+    const pre = (await admin.get('/api/pos/connections/1/staff')).data;
+    assert.deepEqual(pre.role_changes.filter((d) => d.uncoupled).map((d) => [d.user_id, d.branch_id, d.to_roles]), [[ada, own, ['employee']], [bea, own, ['employee']]]);
+    assert.equal((await sync(admin, { keep_uncoupled: [`${bea}:${own}`, `${ada}:${HALLE}`] })).data.unmapped_returns, 2);
+    assert.deepEqual([aktiv(ada), aktiv(bea)], [1, 1]);
+    assert.deepEqual(roles(db, ada), ['1:employee', `${own}:employee`]);
+    assert.deepEqual(roles(db, bea), ['1:employee', `${own}:manager`]);
+    assert.deepEqual(roles(db, cem), ['1:manager', `${own}:manager`], 'nie gesperrt: nichts verloren');
+    const log = JSON.parse(db.prepare("SELECT payload FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC LIMIT 1").get().payload);
+    assert.deepEqual(log.kept_uncoupled, [{ id: bea, branch: own }]);
+    assert.ok(log.role_changes.some((r) => r.id === ada && r.branch === own && r.to === 'employee'));
+  } finally { await t.close(); }
+});

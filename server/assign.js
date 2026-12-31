@@ -3,12 +3,12 @@ import { cleaningInfo } from './cleaning-calendar.js';
 // Verteilung: nur an Personen, die für die Schicht eingeteilt/anwesend sind, die Rolle/Schulung/Station haben;
 // faire Verteilung nach aktueller Aufgabenlast; jede Aufgabe genau einer Person; nicht zuweisbar → Eskalation an die Leitung.
 import { tx, audit } from './db.js';
-import { workGate } from './readiness.js';
-import { berlinDate, qualification, addDays, generateTasks } from './app.js';
+import { taskGate } from './readiness.js';
+import { berlinDate, qualification, addDays, generateTasks, laterTwin } from './app.js';
 import { can } from './auth.js';
 import { stationAccess } from './stations.js';
 import { isoWeek, isoWeekday } from './inventory.js';
-import { dailyStatus } from './daily.js';
+import { dailyStatus, nightDay, taskDay, workDay } from './daily.js';
 import { handOverPhotoRun, pendingPhotoOwner } from './photo-controls.js';
 
 const SHIFTS = ['open', 'run', 'close'];
@@ -48,7 +48,7 @@ export function eligible(db, userId, occ) {
   if (!u || (!u.is_admin && !u.memberships.some((m) => m.branch_id === occ.branch_id))) return false;
   if (occ.role === 'shift_lead' && !can(u, occ.branch_id, 'shift_lead', 'manager', 'admin')) return false;
   if (occ.required_course_id && !qualification(db, userId, occ.required_course_id, occ.branch_id).ok) return false;
-  if (!stationAccess(db, u, occ.station_id, occ.branch_id)) return false;
+  if (!stationAccess(db, u, occ.station_id, occ.branch_id, taskDay(occ.work_date))) return false;
   return true;
 }
 
@@ -60,10 +60,12 @@ export function autoAssign(db, branchId, date, shift, notify, { rebalance = fals
   const cands = shiftCandidates(db, branchId, date, shift);
   if (!cands.length) return { assigned: 0, unassignable: 0, active: false };
   const res = { assigned: 0, unassignable: 0, active: true };
+  // Vor 06:00 gehören ältere offene Aufgaben zur Besetzung des laufenden Betriebstags, nicht zur Schicht des neuen Tages
+  const night = nightDay(), older = night && date > night ? '' : date;
   tx(db, () => {
     // Zuweisungen an Personen, die nicht (mehr) eingeteilt sind, lösen (auch manuelle bei Abwesenheit)
     // Eingereichte Fotokontrollen bleiben unverändert, bis die Leitung entschieden hat (auch am Folgetag und bei Abwesenheit)
-    const occs = db.prepare(OPEN_OCC).all(branchId, shift, date, date).filter((o) => pendingPhotoOwner(db, o.id) === null);
+    const occs = db.prepare(OPEN_OCC).all(branchId, shift, date, older).filter((o) => pendingPhotoOwner(db, o.id) === null);
     // Bei Änderung der Besetzung: automatisch vergebene, noch nicht begonnene Aufgaben neu und fair verteilen
     if (rebalance) {
       for (const o of occs) {
@@ -181,7 +183,7 @@ export function registerAssign({ route, db, needUser, needBranch, HttpError, bad
     if (!o) throw notFound();
     const branchId = needBranch(ctx, o.branch_id);
     if (!['open', 'rework'].includes(o.status)) throw new HttpError(409, 'not_open', 'Aufgabe ist nicht offen');
-    { const g = workGate(db, u.id, branchId, o.shift); if (!g.ok) throw new HttpError(403, g.reason, g.message); }
+    { const g = taskGate(db, u.id, branchId, o.shift, o.work_date); if (!g.ok) throw new HttpError(403, g.reason, g.message); }
     if (o.assigned_to && o.assigned_to !== u.id && !can(u, branchId, 'manager', 'shift_lead', 'admin')) throw new HttpError(403, 'assigned_other', 'Aufgabe ist einer anderen Person zugewiesen');
     const full = db.prepare('SELECT o.*, t.role, t.required_course_id, t.station_id FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id WHERE o.id = ?').get(o.id);
     if (!can(u, branchId, 'manager', 'shift_lead', 'admin') && !eligible(db, u.id, full)) throw new HttpError(403, 'not_eligible', 'Dafür fehlt dir Schulung, Rolle oder Stationsfreigabe');
@@ -213,19 +215,19 @@ export function registerAssign({ route, db, needUser, needBranch, HttpError, bad
   route('GET', '/api/cleaning', (ctx) => {
     needUser(ctx);
     const branchId = needBranch(ctx, ctx.query.get('branch'));
-    const date = berlinDate();
+    const date = berlinDate(), night = nightDay();
     const rows = db.prepare(`SELECT o.*, t.title, t.hint, t.icon, t.frequency, t.requires_photo, t.cleaning_agent, t.sop_id, t.carry_over, t.zone, t.cleaning_product_id,
         a.display_name AS assigned_name, c.display_name AS completed_name, s.display_name AS started_name
       FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id
       LEFT JOIN users a ON a.id = o.assigned_to LEFT JOIN users c ON c.id = o.completed_by LEFT JOIN users s ON s.id = o.started_by
-      WHERE o.branch_id = ? AND t.category = 'cleaning' AND (o.work_date = ? OR (o.work_date < ? AND t.carry_over = 1 AND o.status IN ('open','rework')))
-      ORDER BY o.shift, o.position`).all(branchId, date, date);
+      WHERE o.branch_id = ? AND t.category = 'cleaning' AND (o.work_date = ? OR (o.work_date < ? AND (t.carry_over = 1 OR o.work_date = ?) AND o.status IN ('open','rework')))
+      ORDER BY o.shift, o.position`).all(branchId, date, date, night ?? '').filter((o) => !laterTwin(db, o, night));
     const L = ['de', 'ar', 'en', 'tr'].includes(ctx.query.get('lang')) ? ctx.query.get('lang') : 'de';
-    const status = (o) => (['done', 'approved'].includes(o.status) ? 'done' : o.status === 'problem' ? 'problem' : o.work_date < date ? 'overdue' : o.started_at ? 'in_progress' : o.status === 'rework' ? 'rework' : 'open');
+    const status = (o) => (['done', 'approved'].includes(o.status) ? 'done' : o.status === 'problem' ? 'problem' : o.work_date < workDay() ? 'overdue' : o.started_at ? 'in_progress' : o.status === 'rework' ? 'rework' : 'open');
     return {
       date,
       tasks: rows.map((o) => { const t = JSON.parse(o.title), h = JSON.parse(o.hint);
-        return { id: o.id, shift: o.shift, work_date: o.work_date, frequency: o.frequency, icon: o.icon, title: t[L] || t.de, hint: h[L] || h.de, requires_photo: !!o.requires_photo,
+        return { id: o.id, shift: o.shift, work_date: o.work_date, previous_day: o.work_date === night, frequency: o.frequency, icon: o.icon, title: t[L] || t.de, hint: h[L] || h.de, requires_photo: !!o.requires_photo,
           cleaning_agent: o.cleaning_agent, sop_id: o.sop_id, status: status(o), assigned: o.assigned_name, completed_by: o.completed_name, completed_at: o.completed_at,
           started_by: o.started_name, started_at: o.started_at, note: o.note, ...cleaningInfo(db, branchId, o.zone, o.cleaning_product_id) }; }),
       event_areas: EVENT_AREAS.map((a) => ({ area: a, last: db.prepare('SELECT l.created_at, u.display_name AS by FROM cleaning_logs l JOIN users u ON u.id = l.created_by WHERE branch_id = ? AND area = ? ORDER BY l.id DESC LIMIT 1').get(branchId, a) || null })),
@@ -264,7 +266,7 @@ export function registerAssign({ route, db, needUser, needBranch, HttpError, bad
       WHERE o.branch_id = ? AND o.work_date BETWEEN ? AND ? AND o.status IN ('open','rework') GROUP BY u.id`).all(branchId, from, to);
     const overdue = db.prepare(`SELECT o.id, o.work_date, t.title, u.display_name AS assigned FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id
       LEFT JOIN users u ON u.id = o.assigned_to WHERE o.branch_id = ? AND o.work_date <= ? AND o.status IN ('open','rework') AND (o.work_date < ? OR t.carry_over = 1)
-      ORDER BY o.work_date`).all(branchId, to, berlinDate()).map((o) => ({ ...o, title: JSON.parse(o.title).de }));
+      ORDER BY o.work_date`).all(branchId, to, workDay()).map((o) => ({ ...o, title: JSON.parse(o.title).de }));
     const cleaning = db.prepare(`SELECT SUM(CASE WHEN o.status IN ('done','approved') THEN 1 ELSE 0 END) done, COUNT(*) total FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id
       WHERE o.branch_id = ? AND t.category = 'cleaning' AND o.work_date BETWEEN ? AND ?`).get(branchId, from, to);
     const oil = db.prepare(`SELECT f.name, e.type, e.reason, e.tpm, e.quality_ok, COALESCE(e.measured_at, e.created_at) AS at, u.display_name AS by FROM oil_events e

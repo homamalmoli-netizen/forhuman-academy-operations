@@ -107,14 +107,18 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
       keyEnc = sealKey(secret, b.key);
     }
     if (old && base !== old.base_url && !(b.key !== undefined && b.key !== '')) keyEnc = null; // neue Adresse: alter Schlüssel wird nie dorthin geschickt
-    const rm = b.role_map !== undefined ? b.role_map : roleMap(old);
-    if (typeof rm !== 'object' || rm === null || Array.isArray(rm) || Object.keys(rm).length > 40 || Object.entries(rm).some(([k, v]) => k.length > 60 || !ROLES.includes(v))) throw bad('role_map', 'Rollen-Zuordnung ungültig');
+    // Nur ausdrücklich genannte POS-Rollen ändern (null = Zuordnung entfernen). Nicht genannte bleiben, auch wenn ein zweites Fenster sie nicht kennt.
+    const want = b.role_map ?? {}, before = new Map(Object.entries(roleMap(old))), merged = new Map(before);
+    if (typeof want !== 'object' || Array.isArray(want) || Object.entries(want).some(([k, v]) => !k || k.length > 60 || (v !== null && !ROLES.includes(v)))) throw bad('role_map', 'Rollen-Zuordnung ungültig');
+    for (const [k, v] of Object.entries(want)) if (v === null) merged.delete(k); else merged.set(k, v);
+    if (merged.size > 200) throw bad('role_map', 'Zu viele Rollen-Zuordnungen');
+    const rm = Object.fromEntries(merged), roleChanges = Object.keys(want).filter((k) => before.get(k) !== merged.get(k)).map((k) => ({ pos_role: k, from: before.get(k) ?? null, to: merged.get(k) ?? null }));
     const enabled = (b.enabled ?? !!old?.enabled) && !!keyEnc ? 1 : 0;
     db.prepare(`INSERT INTO pos_connections (company_id, base_url, key_enc, enabled, role_map, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)
       ON CONFLICT(company_id) DO UPDATE SET base_url = excluded.base_url, key_enc = excluded.key_enc, enabled = excluded.enabled, role_map = excluded.role_map, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
       .run(c.id, base, keyEnc, enabled, JSON.stringify(rm), u.id, now());
     if (b.auto_sync !== undefined) db.prepare('UPDATE pos_connections SET auto_sync = ? WHERE company_id = ?').run(b.auto_sync ? 1 : 0, c.id);
-    audit(db, { actor: u.id, action: 'pos_connection', entity: 'company', id: c.id, payload: { enabled: !!enabled, auto_sync: b.auto_sync, key_changed: b.key !== undefined && b.key !== '', url_changed: !old || base !== old.base_url } });
+    audit(db, { actor: u.id, action: 'pos_connection', entity: 'company', id: c.id, payload: { enabled: !!enabled, auto_sync: b.auto_sync, key_changed: b.key !== undefined && b.key !== '', url_changed: !old || base !== old.base_url, ...(roleChanges.length ? { role_map_changes: roleChanges } : {}) } });
     return view(c);
   });
 
@@ -146,15 +150,22 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
   const topRole = (roles) => TOP.find((r) => roles.includes(r)) || null;
   // Was der Abgleich an den Rollen einer Person ändert – eine Quelle für Vorschau und Ausführung. Nur aktive Filialen mit
   // POS-Zuordnung werden angefasst. Ohne Zuordnung der POS-Rolle bleiben vorhandene Rollen; nur Filialen kommen dazu
-  // (als Mitarbeiter) oder fallen weg. Ausnahme: Wer aus der POS-Sperre zurückkommt (unmapped_return), ist ohne Zuordnung nur Mitarbeiter.
+  // (als Mitarbeiter) oder fallen weg. Ausnahme: Wer aus der POS-Sperre zurückkommt (unmapped_return), ist ohne Zuordnung nur Mitarbeiter –
+  // in allen Filialen der Gesellschaft. Leitungsrechte in nicht gekoppelten Filialen kann der Betreiber dabei je Filiale ausdrücklich belassen (keep);
+  // der automatische Abgleich entscheidet das nie selbst, er lässt das Konto gesperrt und meldet es.
   function roleDiff(cid, userId, a) {
     const has = (br) => db.prepare('SELECT role FROM memberships WHERE user_id = ? AND branch_id = ?').all(userId, br).map((m) => m.role).sort((x, y) => TOP.indexOf(x) - TOP.indexOf(y));
-    return db.prepare('SELECT id, name FROM branches WHERE company_id = ? AND active = 1 AND pos_store_id IS NOT NULL ORDER BY id').all(cid).map((b) => {
+    return db.prepare('SELECT id, name, (active = 1 AND pos_store_id IS NOT NULL) AS coupled FROM branches WHERE company_id = ? ORDER BY id').all(cid).map((b) => {
       const from = has(b.id);
+      if (!b.coupled) {
+        const to = a.unmapped_return && from.length && !a.keep?.includes(b.id) ? ['employee'] : from;
+        return { branch_id: b.id, branch: b.name, from: topRole(from), to: topRole(to), from_roles: from, to_roles: to, uncoupled: true };
+      }
       const to = !a.branches.includes(b.id) ? [] : !a.role ? (from.length && !a.unmapped_return ? from : ['employee']) : ['shift_lead', 'trainer'].includes(a.role) ? [a.role, 'employee'] : [a.role];
       return { branch_id: b.id, branch: b.name, from: topRole(from), to: topRole(to), from_roles: from, to_roles: to };
     }).filter((d) => d.from_roles.join() !== d.to_roles.join());
   }
+  const uncoupledLoss = (cid, a) => (a.unmapped_return ? roleDiff(cid, a.user_id, a).filter((d) => d.uncoupled) : []);
   async function staffPlan(cid) {
     const k = conn(cid);
     if (!k?.enabled) throw new HttpError(409, 'pos_not_enabled', 'POS-Anbindung dieser Gesellschaft ist ausgeschaltet');
@@ -231,6 +242,12 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     const links = Array.isArray(b.links) ? b.links : [], create = b.create === 'all' ? 'all' : (Array.isArray(b.create) ? b.create.map(String) : []), anyway = Array.isArray(b.create_anyway) ? b.create_anyway.map(String) : [];
     if (links.length > 500 || (create !== 'all' && create.length > 500) || anyway.length > 500) throw bad('size');
     const p = await staffPlan(c.id);
+    // Ohne Zuordnung zurück, mit Leitungsrechten in einer nicht gekoppelten Filiale: von Hand nur Mitarbeiter, außer der Betreiber belässt sie ausdrücklich
+    // („Konto:Filiale“). Automatisch weder Rechte zurückgeben noch wegnehmen: Konto bleibt gesperrt, bis ein Mensch entscheidet.
+    const keepU = Array.isArray(b.keep_uncoupled) ? b.keep_uncoupled.map(String) : [], waiting = actorId ? [] : p.update.filter((a) => uncoupledLoss(c.id, a).length).map((a) => a.user_id);
+    if (keepU.length > 500) throw bad('size');
+    if (waiting.length) p.update = p.update.filter((a) => !waiting.includes(a.user_id));
+    const kept = p.update.flatMap((a) => { const ids = uncoupledLoss(c.id, a).map((d) => d.branch_id).filter((id) => keepU.includes(`${a.user_id}:${id}`)); a.keep = ids; return ids.map((id) => ({ id: a.user_id, branch: id })); });
     // Schutz vor Massensperre (falscher Schlüssel-Umfang, leere Liste, fehlende Filialzuordnung): nur mit ausdrücklicher Bestätigung
     const mass = p.lock.length > 0 && (p.lock.length === p.linked_active || (p.lock.length > 3 && p.lock.length * 2 > p.linked_active));
     if (mass && b.confirm_mass_lock === true && b.lock_token !== lockToken(p.lock)) throw new HttpError(409, 'mass_lock_changed', 'Die Liste der zu sperrenden Konten hat sich seit der Vorschau geändert. Bitte neu prüfen.');
@@ -308,9 +325,9 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
       }
       for (const id of p.mark) db.prepare('UPDATE users SET pos_deactivated_at = ?, manual_locked_at = COALESCE(manual_locked_at, ?) WHERE id = ?').run(now(), now(), id);
       db.prepare('UPDATE pos_connections SET last_sync_at = ? WHERE company_id = ?').run(now(), c.id);
-      if (actorId || out.locked || p.mark.length || out.reactivated || unmapped.length || roleChanges.length) audit(db, { actor: actorId, action: 'pos_staff_sync', entity: 'company', id: c.id, payload: { auto: !actorId, created: out.created, linked: out.linked, updated: out.updated, locked: out.locked, reactivated: out.reactivated, no_branch: p.no_branch, locked_ids: p.lock, marked_ids: p.mark, role_loss: keepRoles.size ? 0 : keepable.length, held_role_ids: [...keepRoles], held_lead_ids: [...held], unmapped_return_ids: unmapped, role_changes: roleChanges, conflict_ids: p.conflicts, locked_match_ids: matches, created_despite_locked_ids: forced.map((m) => m.user_id), protected: p.protected.length } });
+      if (actorId || out.locked || p.mark.length || out.reactivated || unmapped.length || roleChanges.length) audit(db, { actor: actorId, action: 'pos_staff_sync', entity: 'company', id: c.id, payload: { auto: !actorId, created: out.created, linked: out.linked, updated: out.updated, locked: out.locked, reactivated: out.reactivated, no_branch: p.no_branch, locked_ids: p.lock, marked_ids: p.mark, role_loss: keepRoles.size ? 0 : keepable.length, held_role_ids: [...keepRoles], held_lead_ids: [...held], unmapped_return_ids: unmapped, kept_uncoupled: kept, waiting_return_ids: waiting, role_changes: roleChanges, conflict_ids: p.conflicts, locked_match_ids: matches, created_despite_locked_ids: forced.map((m) => m.user_id), protected: p.protected.length } });
     });
-    return { ...out, fresh: freshByRef.size - (out.created - forced.length), role_loss: lost, held_roles: keepRoles.size, unmapped_returns: unmapped.length, no_branch: p.no_branch, conflicts: p.conflicts, locked_matches: matches, protected: p.protected.length, exempt: p.exempt, held_leads: held.size };
+    return { ...out, fresh: freshByRef.size - (out.created - forced.length), role_loss: lost, held_roles: keepRoles.size, unmapped_returns: unmapped.length, waiting_returns: waiting.length, no_branch: p.no_branch, conflicts: p.conflicts, locked_matches: matches, protected: p.protected.length, exempt: p.exempt, held_leads: held.size };
   }
 
   // Falsche Verknüpfung lösen (Konto bleibt bestehen, Rollen unverändert; eine POS-Sperre hebt weiter nur die Zentrale auf)

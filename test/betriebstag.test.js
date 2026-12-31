@@ -109,3 +109,106 @@ mit('Nach Gesellschaftswechsel: Betreiber findet und schwärzt alte Übergaben, 
   const h = (await admin.get(`/api/handover/${id}`)).data; assert.deepEqual([h.note, h.note_redacted], [null, true]);
   for (const t of ['audit_log', 'notifications', 'shift_handovers']) assert.ok(!JSON.stringify(db.prepare(`SELECT * FROM ${t}`).all()).includes('Geheim'), t);
 });
+
+// --- Aufgaben des laufenden Betriebstags nach Mitternacht (bis 06:00) ---
+const vorlage = (db, titel, { shift = 'close', action = null, category = 'routine', carry = 0, frequency = 'daily', weekdays = '1234567', interval = null, station = null } = {}) =>
+  Number(db.prepare("INSERT INTO task_templates (branch_id, shift, position, category, icon, title, hint, frequency, weekdays, interval_days, carry_over, action, station_id) VALUES (?,?,1,?,'clip',?,'{}',?,?,?,?,?,?)")
+    .run(HALLE, shift, category, JSON.stringify({ de: titel }), frequency, weekdays, interval, carry, action, station).lastInsertRowid);
+const nurDiese = (db) => db.prepare('UPDATE task_templates SET active = 0').run();
+const aufgabeVon = (db, vid, tag) => db.prepare('SELECT * FROM task_occurrences WHERE template_id = ? AND work_date = ?').get(vid, tag);
+const liste = async (c, shift = 'close') => (await c.get(`/api/shift/tasks?branch=${HALLE}&shift=${shift}`)).data.map((t) => [t.title, t.work_date, t.previous_day, t.overdue]);
+const next = async (c, shift = 'close') => (await c.get(`/api/shift/next?branch=${HALLE}&shift=${shift}`)).data;
+
+mit('Offene Aufgaben des Betriebstags bleiben bis 06:00 sichtbar und erledigbar, mit Datum und ohne doppelte Anzeige', [GESTERN, '22:00'], async (srv, db) => {
+  nurDiese(db); const a = vorlage(db, 'Theke wischen'), b = vorlage(db, 'Boden wischen'), c = vorlage(db, 'Kühlhaus', { shift: 'open' }), d = vorlage(db, 'Mitnahme', { carry: 1 });
+  let mgr = await srv.client().as('manager_halle');
+  assert.equal((await next(mgr)).total, 3); await next(mgr, 'open');
+  assert.equal((await mgr.post(`/api/tasks/${aufgabeVon(db, b, GESTERN).id}/complete`)).status, 200);
+  um(HEUTE, '00:30'); mgr = await srv.client().as('manager_halle');
+  assert.deepEqual(await liste(mgr), [['Theke wischen', GESTERN, true, false], ['Mitnahme', GESTERN, true, false]]);
+  assert.deepEqual((await liste(mgr, 'open')).map((t) => t.slice(0, 3)), [['Kühlhaus', GESTERN, true], ['Kühlhaus', HEUTE, false]], 'Öffnung: Frühdienst sieht beide Tage');
+  const n = await next(mgr); assert.deepEqual([n.next.title, n.next.work_date, n.next.previous_day, n.total], ['Theke wischen', GESTERN, true, 2]);
+  const ov = (await mgr.get(`/api/tasks/overview?branch=${HALLE}`)).data;
+  assert.deepEqual(ov.daily.map((t) => [t.title, t.date, t.previous_day]), [['Kühlhaus', GESTERN, true], ['Kühlhaus', HEUTE, false], ['Theke wischen', GESTERN, true], ['Mitnahme', GESTERN, true]]);
+  const dash = (await mgr.get(`/api/dashboard?branch=${HALLE}`)).data[0];
+  assert.equal(dash.overdue, 0, 'laufender Betriebstag ist noch nicht überfällig');
+  assert.equal((await mgr.post(`/api/tasks/${aufgabeVon(db, a, GESTERN).id}/complete`)).status, 200);
+  assert.deepEqual(await liste(mgr), [['Mitnahme', GESTERN, true, false]], 'erledigt: dieselbe Aufgabe springt nicht sofort für den neuen Tag nach');
+  um(HEUTE, '06:00');
+  assert.deepEqual(await liste(mgr), [['Mitnahme', GESTERN, false, true], ['Theke wischen', HEUTE, false, false], ['Boden wischen', HEUTE, false, false], ['Mitnahme', HEUTE, false, false]]);
+  assert.equal((await mgr.get(`/api/dashboard?branch=${HALLE}`)).data[0].overdue, 2);
+  assert.equal(aufgabeVon(db, c, GESTERN).status, 'open'); void d;
+});
+
+mit('Vor Mitternacht erledigter Hygiene-Check gilt bis 06:00 für die Aufgaben des Betriebstags, eine Sperre bleibt Sperre', [GESTERN, '22:00'], async (srv, db) => {
+  nurDiese(db); const a = vorlage(db, 'Theke wischen'), b = vorlage(db, 'Boden wischen'), o = vorlage(db, 'Neu', { shift: 'open' });
+  const uid = db.prepare("SELECT id FROM users WHERE username = 'demo.mitarbeiter.halle'").get().id;
+  db.prepare("INSERT INTO branch_settings (branch_id, key, value) VALUES (?,'gate_release','0'),(?,'gate_hygiene','1') ON CONFLICT(branch_id, key) DO UPDATE SET value = excluded.value").run(HALLE, HALLE);
+  db.prepare('DELETE FROM hygiene_checks').run();
+  const check = (tag, shift, status) => db.prepare("INSERT INTO hygiene_checks (branch_id, user_id, work_date, shift, answers, all_ok, review_status) VALUES (?,?,?,?,'{}',1,?)").run(HALLE, uid, tag, shift, status);
+  check(GESTERN, 'close', 'none');
+  generateTasks(db, HALLE, GESTERN);
+  um(HEUTE, '00:30'); const emp = await srv.client().as('employee_halle');
+  assert.deepEqual([(await next(emp)).locked, (await next(emp)).next.work_date], [undefined, GESTERN]);
+  assert.equal((await emp.post(`/api/tasks/${aufgabeVon(db, a, GESTERN).id}/start`)).status, 200);
+  assert.equal((await emp.post(`/api/tasks/${aufgabeVon(db, a, GESTERN).id}/complete`)).status, 200);
+  assert.equal((await emp.post(`/api/tasks/${aufgabeVon(db, a, HEUTE).id}/complete`)).data.error, 'hygiene_check_required', 'nicht für den neuen Tag');
+  assert.equal((await next(emp, 'open')).locked, true); void o;
+  check(HEUTE, 'close', 'blocked');
+  assert.equal((await emp.post(`/api/tasks/${aufgabeVon(db, b, GESTERN).id}/complete`)).data.error, 'hygiene_blocked');
+  um(HEUTE, '06:00'); db.prepare('DELETE FROM hygiene_checks WHERE work_date = ?').run(HEUTE);
+  assert.equal((await emp.post(`/api/tasks/${aufgabeVon(db, b, GESTERN).id}/complete`)).data.error, 'hygiene_check_required', 'ab 06:00 gilt der neue Tag');
+});
+
+mit('Zuteilung nach Mitternacht: Aufgaben des Betriebstags bleiben bei dessen Besetzung und gehen nicht an die nächste Schicht', [GESTERN, '22:00'], async (srv, db) => {
+  nurDiese(db); const a = vorlage(db, 'Theke wischen'), m = vorlage(db, 'Mitnahme', { carry: 1 });
+  const [emp, lead] = ['demo.mitarbeiter.halle', 'demo.schichtfuehrer.halle'].map((n) => db.prepare('SELECT id FROM users WHERE username = ?').get(n).id);
+  const da = db.prepare("INSERT INTO shift_presence (branch_id, work_date, shift, user_id, status, source, updated_by) VALUES (?,?,'close',?,'present','manager',?)");
+  da.run(HALLE, GESTERN, lead, lead); da.run(HALLE, HEUTE, emp, lead);
+  let c = await srv.client().as('shift_lead_halle'); await next(c);
+  const wer = (tag) => [a, m].map((v) => aufgabeVon(db, v, tag).assigned_to);
+  assert.deepEqual(wer(GESTERN), [lead, lead]);
+  um(HEUTE, '00:30'); c = await srv.client().as('shift_lead_halle'); const n = await next(c);
+  assert.deepEqual([wer(GESTERN), wer(HEUTE)], [[lead, lead], [emp, emp]]);
+  assert.deepEqual([n.personal, n.total, n.next.work_date], [true, 2, GESTERN]);
+});
+
+mit('Schädlingskontrolle zählt für den Betriebstag', [GESTERN, '23:50'], async (srv, db) => {
+  nurDiese(db); const p = vorlage(db, 'Schädlingskontrolle', { action: 'pest_check', category: 'pest' });
+  const kontrolle = async (c) => { const { areas } = (await c.get(`/api/pest?branch=${HALLE}`)).data; const { status } = await c.post('/api/pest', { branch: HALLE, areas: areas.map((area) => ({ area, finding: false, done: true })) });
+    db.prepare('UPDATE pest_checks SET created_at = ? WHERE id = (SELECT MAX(id) FROM pest_checks)').run(new Date().toISOString()); return status; }; // Datenbank kennt die gestellte Uhr nicht
+  const ab = async (c, tag) => { const r = await c.post(`/api/tasks/${aufgabeVon(db, p, tag).id}/complete`); return r.data.error ?? r.status; };
+  let mgr = await srv.client().as('manager_halle'); await next(mgr); assert.equal(await kontrolle(mgr), 200);
+  um(HEUTE, '00:10'); mgr = await srv.client().as('manager_halle');
+  assert.deepEqual((await liste(mgr)).map((t) => t[1]), [GESTERN]);
+  assert.equal(await ab(mgr, HEUTE), 'pest_missing', 'Kontrolle von gestern Abend hakt den neuen Tag nicht ab');
+  assert.equal(await ab(mgr, GESTERN), 200);
+  assert.equal(await kontrolle(mgr), 200);
+  um(HEUTE, '06:00'); assert.equal(await ab(mgr, HEUTE), 'pest_missing', 'Kontrolle um 00:10 gehört zu gestern');
+  assert.equal(await kontrolle(mgr), 200); assert.equal(await ab(mgr, HEUTE), 200);
+});
+
+mit('Fotokontrolle einer Schädlings-Station läuft über Mitternacht weiter', [GESTERN, '23:50'], async (srv, db) => {
+  db.prepare("INSERT INTO branch_settings (branch_id, key, value) VALUES (?,'strict_photos',?) ON CONFLICT(branch_id, key) DO UPDATE SET value = excluded.value").run(HALLE, JSON.stringify({ enabled: true, views: 2 }));
+  const pid = Number(db.prepare("INSERT INTO pest_points (branch_id, code, location, kind) VALUES (?,'T1','Lager (fiktiv)','bait')").run(HALLE).lastInsertRowid);
+  let c = await srv.client().as('manager_halle'); const id = (await c.post(`/api/photo-controls/point/${pid}`)).data.id; assert.ok(id);
+  um(HEUTE, '00:10'); c = await srv.client().as('manager_halle');
+  assert.equal((await c.post(`/api/photo-controls/point/${pid}`)).data.id, id);
+  um(HEUTE, '06:00'); assert.notEqual((await c.post(`/api/photo-controls/point/${pid}`)).data.id, id);
+});
+
+mit('Wochenaufgabe über die Wochengrenze, Intervall ab Betriebstag, Marinade vom Abend', ['2027-01-31', '22:00'], async (srv, db) => {
+  // 31.01.2027 ist ein Sonntag, danach beginnt eine neue Woche
+  nurDiese(db); vorlage(db, 'Woche', { frequency: 'weekly', weekdays: '7' });
+  const iv = vorlage(db, 'Intervall', { interval: 2 }), ma = vorlage(db, 'Marinieren', { action: 'marinade' });
+  let mgr = await srv.client().as('manager_halle'); await next(mgr);
+  const mid = db.prepare('SELECT id FROM marinades LIMIT 1').get().id, spalten = db.prepare('PRAGMA table_info(marinade_batches)').all().filter((s) => s.notnull && s.dflt_value === null && !s.pk).map((s) => s.name);
+  const wert = { branch_id: HALLE, marinade_id: mid, created_by: 1, batch_code: 'T-1', created_at: new Date().toISOString() }; for (const s of spalten) wert[s] ??= 1; wert.created_at = new Date().toISOString();
+  db.prepare(`INSERT INTO marinade_batches (${Object.keys(wert).join(',')}) VALUES (${Object.keys(wert).map(() => '?').join(',')})`).run(...Object.values(wert));
+  um('2027-02-01', '00:20'); mgr = await srv.client().as('manager_halle');
+  const ov = (await mgr.get(`/api/tasks/overview?branch=${HALLE}`)).data;
+  assert.deepEqual(ov.weekly.filter((t) => t.previous_day).map((t) => [t.title, t.date]), [['Woche', '2027-01-31']]);
+  for (const v of [iv, ma]) assert.equal((await mgr.post(`/api/tasks/${aufgabeVon(db, v, '2027-01-31').id}/complete`)).status, 200);
+  um('2027-02-02', '12:00'); generateTasks(db, HALLE, '2027-02-02');
+  assert.ok(aufgabeVon(db, iv, '2027-02-02'), 'alle 2 Tage ab dem Betriebstag 31.01.');
+});

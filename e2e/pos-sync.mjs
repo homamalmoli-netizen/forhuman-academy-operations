@@ -56,6 +56,29 @@ try {
   assert.equal(srv.db.prepare("SELECT username FROM users WHERE pos_staff_ref = 'ref-e2e-0001'").get().username, 'ada.beispiel');
   assert.equal(srv.db.prepare("SELECT pos_staff_ref FROM users WHERE username = 'demo.mitarbeiter.halle'").get().pos_staff_ref, 'ref-e2e-0002');
   await page.screenshot({ path: 'docs/screenshots/96-pos-einladungscodes-mobile.png', fullPage: true });
+  // Rollen-Zuordnung: gespeicherte Rollen ohne aktive Person bleiben sichtbar; ein zweites Fenster überschreibt nichts
+  const zuordnung = () => JSON.parse(srv.db.prepare('SELECT role_map FROM pos_connections WHERE company_id = 1').get().role_map);
+  srv.db.prepare('UPDATE pos_connections SET role_map = ? WHERE company_id = 1').run(JSON.stringify({ chef: 'manager' }));
+  await page.reload(); await page.locator('form[data-submit=pos-staff-preview] button').first().click();
+  const rollen = page.locator('form[data-submit=pos-roles]'); await rollen.waitFor();
+  assert.equal(await rollen.locator('select[name="r:chef"]').inputValue(), 'manager');
+  assert.ok(await rollen.getByText('zurzeit niemand im POS').isVisible());
+  srv.db.prepare('UPDATE pos_connections SET role_map = ? WHERE company_id = 1').run(JSON.stringify({ chef: 'manager', lead: 'shift_lead' })); // anderes Fenster
+  await rollen.locator('select[name="r:kitchen"]').selectOption('trainer'); await rollen.scrollIntoViewIfNeeded();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 390), 'kein seitliches Scrollen');
+  await rollen.locator('button').click(); await page.locator('.flash.ok').waitFor();
+  assert.deepEqual(zuordnung(), { chef: 'manager', lead: 'shift_lead', kitchen: 'trainer' });
+  await rollen.locator('select[name="r:lead"]').selectOption(''); await rollen.locator('button').click();
+  await page.waitForFunction(() => !document.querySelector('select[name="r:lead"]'));
+  assert.deepEqual(zuordnung(), { chef: 'manager', kitchen: 'trainer' });
+  // Rückkehr ohne Zuordnung mit Leitungsrechten in einer Filiale ohne POS-Zuordnung: ausdrücklich belassen
+  const adaId = srv.db.prepare("SELECT id FROM users WHERE username = 'ada.beispiel'").get().id;
+  srv.db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (?,2,'manager')").run(adaId);
+  srv.db.prepare("UPDATE users SET active = 0, pos_deactivated_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(adaId); staff[0].role = 'neu';
+  await page.locator('form[data-submit=pos-staff-preview] button').first().click();
+  const lassen = page.locator(`form.pos-sync input[name="k:${adaId}:2"]`); await lassen.check();
+  await page.locator('form.pos-sync button.primary').click(); await page.locator('.flash.ok', { hasText: 'Abgleich fertig' }).waitFor();
+  assert.deepEqual(srv.db.prepare('SELECT branch_id, role FROM memberships WHERE user_id = ? ORDER BY branch_id').all(adaId).map((m) => `${m.branch_id}:${m.role}`), ['1:employee', '2:manager']);
   // Verknüpfung lösen: Abbrechen ändert nichts, Bestätigen löst
   const row = page.locator('table.tbl tr', { hasText: 'demo.mitarbeiter.halle' }), ref = () => srv.db.prepare("SELECT pos_staff_ref FROM users WHERE username = 'demo.mitarbeiter.halle'").get().pos_staff_ref;
   page.once('dialog', (d) => d.dismiss());

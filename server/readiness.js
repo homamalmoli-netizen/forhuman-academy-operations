@@ -5,6 +5,7 @@
 // Arbeitgeberbelehrung nach §43 Abs. 4 IfSG bei Aufnahme und danach alle 2 Jahre. Jährliche Hygieneschulung = ForHuman-Standard (Warnung).
 import { audit } from './db.js';
 import { berlinDate } from './app.js';
+import { taskDay } from './daily.js';
 import { certStatus } from './accounts.js';
 import { openTrainings } from './inventory.js';
 import { HANDBOOK_VERSION } from './handbook.js';
@@ -87,6 +88,15 @@ export function workGate(db, userId, branchId, shift = null, date = berlinDate()
     if (q.review_status === 'blocked') return { ok: false, reason: 'hygiene_blocked', message: 'Heute keine Arbeit mit Lebensmitteln – bitte mit der Leitung sprechen.' };
   }
   return { ok: true };
+}
+
+/** Sperre für eine bestimmte Aufgabe: Vor 06:00 gilt für Aufgaben des laufenden Betriebstags auch der Hygiene-Check dieses Tages.
+ *  Eine Sperre oder offene Prüfung an einem der beiden Tage gilt immer. */
+export function taskGate(db, userId, branchId, shift, workDate) {
+  const now = workGate(db, userId, branchId, shift), day = taskDay(workDate);
+  if (day === berlinDate() || (!now.ok && now.reason !== 'hygiene_check_required')) return now;
+  const night = workGate(db, userId, branchId, shift, day);
+  return now.ok && night.reason === 'hygiene_check_required' ? now : night;
 }
 
 export function purgeHygiene(db, now = new Date()) {

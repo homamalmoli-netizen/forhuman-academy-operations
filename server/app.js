@@ -13,7 +13,7 @@ import { seedTemplates, seedCalendar, seedStations } from './seed.js';
 import { registerCleaningCalendar, cleaningInfo, ZONES } from './cleaning-calendar.js';
 import { registerStations, stationDashboard, stationAccess, myStationIds } from './stations.js';
 import { registerInventory, inventoryStatus, runReminders, openTrainings } from './inventory.js';
-import { registerDaily, dailyStatus } from './daily.js';
+import { registerDaily, dailyStatus, nightDay, taskDay, workDay } from './daily.js';
 import { registerMarinades } from './marinades.js';
 import { registerOil, oilStatus, ensureOilTemplates, oilChangeDue } from './oil.js';
 import { registerAssign, autoAssign, shiftCandidates } from './assign.js';
@@ -23,7 +23,7 @@ import { registerAccounts, certStatus, assertStaffNotInPos } from './accounts.js
 import { registerTraining } from './training.js';
 import { registerControls, seedControls, berlinToUtc } from './controls.js';
 import { registerStock } from './stock.js';
-import { registerReadiness, workGate } from './readiness.js';
+import { registerReadiness, workGate, taskGate } from './readiness.js';
 import { registerGuides } from './guides.js';
 import { registerMaterials, materialsFor, setTemplateMaterials } from './materials.js';
 import { registerPurchasing } from './purchasing.js';
@@ -87,7 +87,7 @@ export function generateTasks(db, branchId, date) {
     } else if (t.interval_days) {
       // Intervall ab letzter Erledigung (z. B. Wartung alle 14 Tage)
       const last = db.prepare("SELECT completed_at FROM task_occurrences WHERE template_id = ? AND completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 1").get(t.id);
-      const lastDate = last ? berlinDate(new Date(last.completed_at)) : null;
+      const lastDate = last ? workDay(new Date(last.completed_at)) : null; // nach Mitternacht erledigt zählt zum Betriebstag
       due = !hasOpen(t.id) && (!lastDate || addDays(lastDate, t.interval_days) <= date);
     } else {
       due = t.frequency === 'monthly' ? t.month_day === day : t.weekdays.includes(dow);
@@ -96,6 +96,11 @@ export function generateTasks(db, branchId, date) {
   }
   return created;
 }
+
+/** Vor 06:00: offene Aufgabe des neuen Tages (Betrieb/Schließung), die es am laufenden Betriebstag auch gibt. Sie erscheint erst ab 06:00,
+ *  sonst stünde dieselbe Aufgabe doppelt da. Öffnung bleibt sichtbar, weil Frühdienste vor 06:00 beginnen. */
+export const laterTwin = (db, o, night) => !!night && o.work_date > night && o.shift !== 'open' && o.status === 'open'
+  && !!db.prepare('SELECT 1 FROM task_occurrences WHERE template_id = ? AND work_date = ?').get(o.template_id, night);
 
 export function addDays(dateStr, days) {
   const d = new Date(dateStr + 'T12:00:00Z');
@@ -134,11 +139,11 @@ function trainingLink(db, moduleId, lang) {
 function taskView(db, row, lang, user) {
   const title = j(row.title), hint = j(row.hint);
   const q = row.required_course_id ? qualification(db, user.id, row.required_course_id, row.branch_id) : { ok: true };
-  const stationOk = stationAccess(db, user, row.station_id, row.branch_id);
+  const stationOk = stationAccess(db, user, row.station_id, row.branch_id, taskDay(row.work_date));
   return {
     station_id: row.station_id ?? null, station: row.station_name ? pickLang(j(row.station_name), lang) : null,
     role: row.role || 'all', link: row.action || row.link || null,
-    overdue: row.work_date < berlinDate(), assigned_to: row.assigned_to ?? null, assigned_name: row.assigned_name ?? null, assignment_mode: row.assignment_mode ?? null,
+    overdue: row.work_date < workDay(), previous_day: row.work_date === nightDay(), assigned_to: row.assigned_to ?? null, assigned_name: row.assigned_name ?? null, assignment_mode: row.assignment_mode ?? null,
     started_at: row.started_at ?? null, started_by: row.started_name ?? null, cleaning_agent: row.cleaning_agent ?? null, fryer_id: row.fryer_id ?? null,
     id: row.id, status: row.status, shift: row.shift, work_date: row.work_date, position: row.position, icon: row.icon,
     category: row.category, frequency: row.frequency,
@@ -381,12 +386,13 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const branchId = needBranch(ctx, ctx.query.get('branch'));
     const L = ctx.query.get('lang') || 'de';
     const today = berlinDate();
-    const gate = workGate(db, u.id, branchId, null, today);
+    const night = nightDay(), gate = workGate(db, u.id, branchId, null, today).ok ? { ok: true } : taskGate(db, u.id, branchId, null, workDay());
     if (!gate.ok) return { locked: true, gate };
     generateTasks(db, branchId, today);
     const lead = can(u, branchId, 'shift_lead', 'manager', 'admin');
     const title = (t) => { const x = j(t.title); return x[L] || x.de || ''; };
     const row = (t, o, date) => ({ id: o?.id || null, template_id: t.id, title: title(t), icon: t.icon, shift: t.shift, date,
+      previous_day: !!night && date === night,
       status: o ? o.status : date < today ? 'missed' : 'upcoming', done_by: o?.done_by || null, done_at: o?.completed_at || null, mine: !o?.assigned_to || o.assigned_to === u.id });
     const tpls = db.prepare(`SELECT * FROM task_templates WHERE branch_id = ? AND active = 1 ${lead ? '' : "AND role = 'all'"} ORDER BY shift, position`).all(branchId);
     const occ = db.prepare(`SELECT o.*, cu.display_name done_by FROM task_occurrences o LEFT JOIN users cu ON cu.id = o.completed_by
@@ -394,10 +400,12 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const dow = isoWeekday(today);
     const monday = addDays(today, 1 - dow);
     const shiftOrder = { open: 0, run: 1, close: 2 };
-    const daily = tpls.filter((t) => t.frequency === 'daily').flatMap((t) => { const o = occ.get(t.id, today); return o ? [row(t, o, today)] : []; })
+    // Vor 06:00: noch offene Aufgaben des laufenden Betriebstags, mit ihrem Datum
+    const previous = (t) => { const o = night && occ.get(t.id, night); return o && ['open', 'rework'].includes(o.status) ? [row(t, o, night)] : []; };
+    const daily = tpls.filter((t) => t.frequency === 'daily').flatMap((t) => { const o = occ.get(t.id, today); return [...previous(t), ...(o && !laterTwin(db, o, night) ? [row(t, o, today)] : [])]; })
       .sort((a, b) => shiftOrder[a.shift] - shiftOrder[b.shift]);
     const weekly = tpls.filter((t) => t.frequency === 'weekly' && !t.interval_days && !t.fryer_id).flatMap((t) =>
-      [...t.weekdays].map(Number).filter((d) => d >= 1 && d <= 7).map((d) => { const date = addDays(monday, d - 1); return row(t, occ.get(t.id, date), date); }))
+      [...(night < monday ? previous(t) : []), ...[...t.weekdays].map(Number).filter((d) => d >= 1 && d <= 7).map((d) => { const date = addDays(monday, d - 1); return row(t, occ.get(t.id, date), date); })])
       .sort((a, b) => a.date.localeCompare(b.date));
     const ym = today.slice(0, 8);
     const monthly = tpls.filter((t) => t.frequency === 'monthly' && t.month_day).map((t) => { const date = ym + String(t.month_day).padStart(2, '0'); return row(t, occ.get(t.id, date), date); })
@@ -413,28 +421,34 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (!SHIFTS.includes(shift)) throw bad('shift');
     const date = berlinDate();
     // Serverseitige Sperre: ohne Freigabe bzw. Hygiene-Check keine regulären Aufgaben (Lernbereiche bleiben offen)
-    const gate = workGate(db, u.id, branchId, shift, date);
-    if (!gate.ok) return { locked: true, gate, next: null, tasks: [], personal: [], team_open: [] };
+    // Vor 06:00 zählen die Aufgaben des laufenden Betriebstags mit dessen Hygiene-Check, Besetzung und Stationsplan
+    const night = nightDay(), gate = workGate(db, u.id, branchId, shift, date), nightGate = night ? taskGate(db, u.id, branchId, shift, night) : gate;
+    if (!gate.ok && !nightGate.ok) return { locked: true, gate: nightGate, next: null, tasks: [], personal: [], team_open: [] };
     generateTasks(db, branchId, date);
     runReminders(db, branchId, date);
-    const dist = autoAssign(db, branchId, date, shift, notify);
+    const plan = new Map((night ? [night, date] : [date]).map((d) => { const { active } = autoAssign(db, branchId, d, shift, notify);
+      return [d, { active, personal: active && shiftCandidates(db, branchId, d, shift).includes(u.id), mine: myStationIds(db, u.id, branchId, shift, d) }]; }));
+    const at = (t) => plan.get(taskDay(t.work_date));
     const rows = db.prepare(`${OCC_SELECT} WHERE o.branch_id = ? AND o.shift = ?
-      AND (o.work_date = ? OR (o.work_date < ? AND t.carry_over = 1 AND o.status IN ('open','rework')))
-      ORDER BY CASE o.status WHEN 'rework' THEN 0 ELSE 1 END, o.work_date, o.position`).all(branchId, shift, date, date);
+      AND (o.work_date = ? OR (o.work_date < ? AND (t.carry_over = 1 OR o.work_date = ?) AND o.status IN ('open','rework')))
+      ORDER BY CASE o.status WHEN 'rework' THEN 0 ELSE 1 END, o.work_date, o.position`).all(branchId, shift, date, date, night ?? '')
+      .filter((r) => (r.work_date === date ? gate : nightGate).ok && !laterTwin(db, r, night));
+    // Frühdienst: Vom Vortag ist nichts offen, für die Öffnung des neuen Tages fehlt der Hygiene-Check (Betrieb/Schließung sind bis 06:00 einfach fertig)
+    if (!gate.ok && !rows.length && shift === 'open') return { locked: true, gate, next: null, tasks: [], personal: [], team_open: [] };
     const L = lang(ctx);
-    const mine = myStationIds(db, u.id, branchId, shift);
+    const mine = [...new Set([...plan.values()].flatMap((p) => p.mine))];
     const lead = can(u, branchId, 'shift_lead', 'manager', 'admin');
     // Struktur: mit Positionsplan sieht die Person nur ihre Stationen + allgemeine Aufgaben, ihre Stationen zuerst
     let tasks = rows.filter((r) => lead || (r.role || 'all') === 'all').map((r) => taskView(db, r, L, u));
     // Persönliche Ansicht: Ist die Verteilung aktiv und die Person eingeteilt, sieht sie nur ihre eigenen Aufgaben
-    const personal = dist.active && shiftCandidates(db, branchId, date, shift).includes(u.id);
-    const teamOpen = personal ? tasks.filter((t) => t.assigned_to && t.assigned_to !== u.id && ['open', 'rework'].includes(t.status)).length : 0;
-    if (personal) tasks = tasks.filter((t) => t.assigned_to === u.id || (!t.assigned_to && !['open', 'rework'].includes(t.status) && t.completed_by === u.display_name));
-    const otherCount = mine.length ? tasks.filter((t) => t.station_id && !mine.includes(t.station_id)).length : 0;
+    const personal = [...plan.values()].some((p) => p.personal);
+    const teamOpen = personal ? tasks.filter((t) => at(t).personal && t.assigned_to && t.assigned_to !== u.id && ['open', 'rework'].includes(t.status)).length : 0;
+    if (personal) tasks = tasks.filter((t) => !at(t).personal || t.assigned_to === u.id || (!t.assigned_to && !['open', 'rework'].includes(t.status) && t.completed_by === u.display_name));
+    const otherCount = mine.length ? tasks.filter((t) => t.station_id && at(t).mine.length && !at(t).mine.includes(t.station_id)).length : 0;
     if (mine.length) {
-      tasks = tasks.filter((t) => !t.station_id || mine.includes(t.station_id));
+      tasks = tasks.filter((t) => !t.station_id || !at(t).mine.length || at(t).mine.includes(t.station_id));
       const rank = (t) => (t.status === 'rework' ? 0 : t.station_id ? 1 : 2);
-      tasks.sort((a, b) => rank(a) - rank(b) || a.position - b.position);
+      tasks.sort((a, b) => rank(a) - rank(b) || a.work_date.localeCompare(b.work_date) || a.position - b.position);
     }
     const isDone = (t) => ['done', 'approved'].includes(t.status);
     const actionable = tasks.filter((t) => ['open', 'rework'].includes(t.status));
@@ -446,13 +460,13 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       const g = groupMap.get(key); g.total++; if (isDone(t)) g.done++;
     }
     return {
-      date, shift, my_station_ids: mine, personal, team_open: teamOpen, distribution_active: dist.active,
+      date, shift, my_station_ids: mine, personal, team_open: teamOpen, distribution_active: [...plan.values()].some((p) => p.active),
       total: tasks.length, done: tasks.filter(isDone).length,
       problems: tasks.filter((t) => t.status === 'problem').length,
       other_station_tasks: otherCount,
       groups: [...groupMap.values()].sort((a, b) => (a.station_id ? 0 : 1) - (b.station_id ? 0 : 1)),
       open_trainings: openTrainings(db, branchId).filter((o) => o.user_id === u.id).map((o) => ({ course_id: o.course_id, title: o.title, expired: o.expired })),
-      blocked: actionable.filter((t) => !t.qualified).map((t) => ({ id: t.id, title: t.title, icon: t.icon, station: t.station,
+      blocked: actionable.filter((t) => !t.qualified).map((t) => ({ id: t.id, title: t.title, icon: t.icon, station: t.station, work_date: t.work_date, previous_day: t.previous_day,
         reason: !t.course_ok ? 'course' : 'station', required_course_id: t.required_course_id })),
       photo_pending: actionable.filter(t=>t.photo_control?.status==='pending').length,
       next,
@@ -496,18 +510,19 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (!row) throw notFound();
     const branchId = needBranch(ctx, row.branch_id);
     if (!['open', 'rework'].includes(row.status)) throw new HttpError(409, 'not_open', 'Aufgabe ist nicht offen');
-    { const g = workGate(db, u.id, branchId, row.shift); if (!g.ok) throw new HttpError(403, g.reason, g.message); }
+    { const g = taskGate(db, u.id, branchId, row.shift, row.work_date); if (!g.ok) throw new HttpError(403, g.reason, g.message); }
+    const day = taskDay(row.work_date); // Nachweise zählen für den Betriebstag der Aufgabe: Was gestern Abend erfasst wurde, gilt bis 06:00
     if (row.required_course_id && !qualification(db, u.id, row.required_course_id, branchId).ok) throw new HttpError(403, 'not_qualified', 'Schulung oder praktische Freigabe fehlt');
-    if (!stationAccess(db, u, row.station_id, branchId)) throw new HttpError(403, 'not_certified', 'Für diese Station nicht freigegeben');
+    if (!stationAccess(db, u, row.station_id, branchId, day)) throw new HttpError(403, 'not_certified', 'Für diese Station nicht freigegeben');
     if (row.role === 'shift_lead' && !can(u, branchId, 'shift_lead', 'manager', 'admin')) throw new HttpError(403, 'shift_lead_only', 'Diese Aufgabe ist für Schichtführer');
     if (row.assigned_to && row.assigned_to !== u.id && !can(u, branchId, 'manager', 'shift_lead', 'admin')) throw new HttpError(403, 'assigned_other', 'Diese Aufgabe ist einer anderen Person zugewiesen');
     const action = row.action || row.link;
     if (action === 'oil_change') throw new HttpError(409, 'oil_change_missing', 'Ölwechsel im Ölmanager eintragen – die Aufgabe wird dann automatisch erledigt');
     if (action === 'oil_check') {
-      const missing = db.prepare('SELECT * FROM fryers WHERE branch_id = ? AND blocked = 0').all(branchId).filter((f) => !oilStatus(db, f).measured_today);
+      const missing = db.prepare('SELECT * FROM fryers WHERE branch_id = ? AND blocked = 0').all(branchId).filter((f) => !oilStatus(db, f, day).measured_today && !oilStatus(db, f).measured_today);
       if (missing.length) throw new HttpError(409, 'oil_check_missing', `Noch nicht geprüft: ${missing.map((f) => f.name).join(', ')}`);
     }
-    if (action === 'inventory' && inventoryStatus(db, branchId).state !== 'done') throw new HttpError(409, 'inventory_missing', 'Erst die Inventur dieser Woche abschließen');
+    if (action === 'inventory' && inventoryStatus(db, branchId, day).state !== 'done' && inventoryStatus(db, branchId).state !== 'done') throw new HttpError(409, 'inventory_missing', 'Erst die Inventur dieser Woche abschließen');
     if (action === 'daily_early' || action === 'daily_late') {
       // Es zählt der Tag der Aufgabe: Nach Mitternacht hakt die Zählung des Vortags nicht die Aufgabe des neuen Tages ab
       const st = dailyStatus(db, branchId, row.work_date)[action === 'daily_early' ? 'early' : 'late'];
@@ -516,12 +531,12 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (action === 'marinade') {
       // Jede Marinier-Aufgabe braucht eine neue Charge im Protokoll seit der letzten erledigten Marinier-Aufgabe (sonst seit heute 0 Uhr)
       const last = db.prepare("SELECT MAX(completed_at) t FROM task_occurrences o JOIN task_templates t2 ON t2.id = o.template_id WHERE o.branch_id = ? AND t2.action = 'marinade' AND o.status = 'done'").get(branchId).t;
-      const since = last && berlinDate(new Date(last)) === berlinDate() ? last : berlinToUtc(berlinDate(), '00:00').toISOString(); // Mitternacht in Berlin, unabhängig von der Server-Zeitzone
+      const since = last && berlinDate(new Date(last)) >= day ? last : berlinToUtc(day, '00:00').toISOString(); // Mitternacht in Berlin, unabhängig von der Server-Zeitzone
       if (!db.prepare('SELECT 1 FROM marinade_batches WHERE branch_id = ? AND created_at > ?').get(branchId, since)) throw new HttpError(409, 'marinade_missing', 'Erst die Charge im Marinierprotokoll eintragen');
     }
     if (action === 'pest_check') {
       const lastPest = db.prepare('SELECT created_at FROM pest_checks WHERE branch_id = ? ORDER BY id DESC LIMIT 1').get(branchId);
-      if (!lastPest || berlinDate(new Date(lastPest.created_at)) !== berlinDate()) throw new HttpError(409, 'pest_missing', 'Erst die Schädlingskontrolle ausfüllen');
+      if (!lastPest || workDay(new Date(lastPest.created_at)) !== day) throw new HttpError(409, 'pest_missing', 'Erst die Schädlingskontrolle ausfüllen');
     }
     const policy = photoPolicy(db,row);
     const run = policy?.id ? db.prepare('SELECT * FROM photo_control_runs WHERE id=?').get(policy.id) : null;
@@ -680,11 +695,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw bad('date');
     if (date === berlinDate()) generateTasks(db, branchId, date);
     const shift = ctx.query.get('shift');
-    const today = date === berlinDate();
-    if (today && shift) autoAssign(db, branchId, date, shift, notify);
+    const today = date === berlinDate(), night = today ? nightDay() : null;
+    if (today && shift) for (const d of night ? [night, date] : [date]) autoAssign(db, branchId, d, shift, notify);
     return db.prepare(`${OCC_SELECT} WHERE o.branch_id = ? AND (? IS NULL OR o.shift = ?)
-      AND (o.work_date = ? OR (? AND o.work_date < ? AND t.carry_over = 1 AND o.status IN ('open','rework'))) ORDER BY o.shift, o.work_date, o.position`)
-      .all(branchId, shift, shift, date, today ? 1 : 0, date).map((r) => taskView(db, r, lang(ctx), u));
+      AND (o.work_date = ? OR (? AND o.work_date < ? AND (t.carry_over = 1 OR o.work_date = ?) AND o.status IN ('open','rework'))) ORDER BY o.shift, o.work_date, o.position`)
+      .all(branchId, shift, shift, date, today ? 1 : 0, date, night ?? '').filter((r) => !laterTwin(db, r, night)).map((r) => taskView(db, r, lang(ctx), u));
   });
 
   route('POST', '/api/shifts/approve', (ctx) => {
@@ -740,10 +755,10 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     return ids.map((branchId) => {
       generateTasks(db, branchId, date);
       runReminders(db, branchId, date);
-      const c = db.prepare(`SELECT shift, status, COUNT(*) n FROM task_occurrences WHERE branch_id = ? AND work_date = ? GROUP BY shift, status`).all(branchId, date);
+      const c = db.prepare(`SELECT shift, status, COUNT(*) n FROM task_occurrences WHERE branch_id = ? AND (work_date = ? OR (work_date = ? AND status IN ('open','rework'))) GROUP BY shift, status`).all(branchId, date, workDay());
       const by = {};
       for (const r of c) { by[r.shift] ??= { open: 0, done: 0, problem: 0 }; const k = ['done', 'approved'].includes(r.status) ? 'done' : r.status === 'problem' ? 'problem' : 'open'; by[r.shift][k] += r.n; }
-      const overdue = db.prepare("SELECT COUNT(*) n FROM task_occurrences WHERE branch_id = ? AND work_date < ? AND status IN ('open','rework')").get(branchId, date).n;
+      const overdue = db.prepare("SELECT COUNT(*) n FROM task_occurrences WHERE branch_id = ? AND work_date < ? AND status IN ('open','rework')").get(branchId, workDay()).n;
       const learners = db.prepare("SELECT DISTINCT user_id FROM memberships WHERE branch_id = ? AND role = 'employee'").all(branchId).map((r) => r.user_id);
       const courses = db.prepare('SELECT id FROM courses WHERE active = 1').all();
       let qualifiedCount = 0;

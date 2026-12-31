@@ -197,12 +197,14 @@ function materialBox(n) {
     <span><b>${m.color ? `<span class="zone-dot c-${m.color}"></span>` : ''}${esc(m.name)}</b>${m.note ? `<small>${esc(m.note)}</small>` : ''}${m.supplier || m.article_no ? `<small>${esc([m.supplier, m.article_no].filter(Boolean).join(' · '))}</small>` : ''}</span></li>`).join('')}</ul></section>`;
 }
 
+// Vor 06:00: Aufgabe gehört noch zum gestrigen Betriebstag – klar mit Datum
+const prevDay = (t, date) => (t.previous_day ? `<div class="tag warn" data-previous-day>${icon('history')} ${esc(tr('previous_day'))} · <bdi>${esc(new Date(date + 'T12:00:00').toLocaleDateString('de-DE'))}</bdi></div>` : '');
 function taskCard(n) {
   const sayText = `${n.title}. ${n.hint || ''}`;
   return `<article class="task-card ${n.status === 'rework' ? 'rework' : ''}" data-task="${n.id}">
         ${n.status === 'rework' ? `<div class="tag warn">${icon('history')} ${esc(tr('rework'))}</div>` : `<div class="tag">${esc(tr('next_task'))}</div>`}
         <div class="station-tag">${n.station ? esc(n.station) : esc(tr('general'))}</div>
-        ${n.overdue ? `<div class="tag warn">${icon('warn')} ${esc(tr('overdue'))} · ${esc(new Date(n.work_date).toLocaleDateString('de-DE'))}</div>` : ''}
+        ${n.overdue ? `<div class="tag warn">${icon('warn')} ${esc(tr('overdue'))} · ${esc(new Date(n.work_date).toLocaleDateString('de-DE'))}</div>` : prevDay(n, n.work_date)}
         ${n.cleaning_agent && !n.product ? `<p class="note">${esc(tr('cleaning_agent'))}: <b>${esc(n.cleaning_agent)}</b></p>` : ''}
         <div class="task-icon">${icon(n.icon, 'huge')}</div>
         <h1 class="task-title">${esc(n.title)}</h1>
@@ -257,7 +259,7 @@ async function viewShift() {
   const trainings = d.open_trainings?.length ? `<section class="card banner-card">${icon('school')} <b>${esc(tr('open_trainings'))}</b>
       <ul class="plain">${d.open_trainings.map((o) => `<li><a href="#/learn/${o.course_id}">${esc(o.title)}</a>${o.expired ? ` <small class="badge warn">${esc(tr('expired_training'))}</small>` : ''}</li>`).join('')}</ul></section>` : '';
   const blocked = d.blocked.length ? `<section class="card muted"><h3>${icon('lock')} ${esc(tr('blocked_tasks'))}</h3>
-      <ul class="plain">${d.blocked.map((b) => `<li>${icon(b.icon)} ${esc(b.title)}${b.station ? ` <small>(${esc(b.station)})</small>` : ''} ${b.reason === 'course' ? `<a href="#/learn/${b.required_course_id}">${esc(tr('tab_learn'))} →</a>` : `<small class="badge warn">${esc(tr('needs_station_check'))}</small>`}</li>`).join('')}</ul></section>` : '';
+      <ul class="plain">${d.blocked.map((b) => `<li>${prevDay(b, b.work_date)}${icon(b.icon)} ${esc(b.title)}${b.station ? ` <small>(${esc(b.station)})</small>` : ''} ${b.reason === 'course' ? `<a href="#/learn/${b.required_course_id}">${esc(tr('tab_learn'))} →</a>` : `<small class="badge warn">${esc(tr('needs_station_check'))}</small>`}</li>`).join('')}</ul></section>` : '';
   const ctl = await get(`/api/controls/mine?branch=${S.branch}`).catch(() => ({ runs: [], reminders: [] }));
   const ctlOpen = ctl.runs.filter((r) => r.state !== 'done' && r.state !== 'late_done');
   const controls = (ctl.reminders.length || ctlOpen.length) ? `<section class="card banner-card controls-card">
@@ -452,7 +454,7 @@ async function viewTaskList(period) {
   const BADGE = { done: 'ok', open: 'warn', rework: 'change', problem: 'change', missed: 'change', upcoming: '', skipped: '' };
   const row = (t) => {
     const canDo = t.id && ['open', 'rework'].includes(t.status) && t.date <= d.today;
-    const inner = `${icon(t.status === 'done' ? 'check' : t.icon, 'big')}<div><b>${esc(t.title)}</b>
+    const inner = `${icon(t.status === 'done' ? 'check' : t.icon, 'big')}<div>${prevDay(t, t.date)}<b>${esc(t.title)}</b>
       <small>${esc(tr('shift_' + t.shift))}${t.done_by ? ` · ${icon('check')} ${esc(t.done_by)} ${fmtTime(t.done_at)}` : ''}</small></div>
       <span class="badge ${BADGE[t.status] ?? ''}">${esc(tr('status_' + t.status))}</span>`;
     return canDo ? `<li><a class="task-row st-${t.status}" href="#/task/${t.id}">${inner}</a></li>` : `<li><div class="task-row st-${t.status}">${inner}</div></li>`;
@@ -484,7 +486,7 @@ async function viewHome() {
   const cert = levels.filter((l) => l.state === 'certified').length;
   const ready = levels.filter((l) => ['open', 'preparing'].includes(l.state)).length;
   const nx = nextLesson(areas);
-  const daily = tasks && !tasks.locked ? tasks.daily.filter((t) => t.date === tasks.today || !t.date) : null;
+  const daily = tasks && !tasks.locked ? tasks.daily : null;
   const tOpen = daily ? daily.filter((t) => t.status !== 'done').length : 0;
   const pct = levels.length ? Math.round((cert / levels.length) * 100) : 0;
   const first = (S.me.display_name || '').split(' ')[0];
@@ -1394,7 +1396,7 @@ async function viewCleaning() {
   let d;
   try { d = await get(`/api/cleaning?${qs({ branch: S.branch, lang: S.lang })}`); } catch (e) { return render(__seq, errorBox(e)); }
   const badge = { open: '', in_progress: 'warn', done: 'ok', overdue: 'change', rework: 'change', problem: 'change' };
-  const row = (t) => `<li class="clean-row st-${t.status}"><div class="clean-main">${icon(t.icon, 'big')}<div><b>${t.zone ? `<span class="zone-dot ${t.zone_color ? "c-" + t.zone_color : "c-none"}" title="${esc(tr("zone_" + t.zone))}"></span>` : ""}${esc(t.title)}</b>
+  const row = (t) => `<li class="clean-row st-${t.status}"><div class="clean-main">${icon(t.icon, 'big')}<div><b>${t.zone ? `<span class="zone-dot ${t.zone_color ? "c-" + t.zone_color : "c-none"}" title="${esc(tr("zone_" + t.zone))}"></span>` : ""}${esc(t.title)}</b>${prevDay(t, t.work_date)}
       <small>${esc(tr('shift_' + t.shift))}${t.assigned ? ` · ${esc(tr('assigned_to'))}: ${esc(t.assigned)}` : ''}${t.cleaning_agent ? ` · ${esc(t.cleaning_agent)}` : ''}</small>
       ${t.status === 'done' ? `<small>${icon('check')} ${esc(t.completed_by || '')} ${fmtTime(t.completed_at)}</small>` : ''}${t.status === 'in_progress' ? `<small>${esc(t.started_by || '')} · ${fmtTime(t.started_at)}</small>` : ''}
       ${t.status === 'rework' && t.note ? `<small class="bad-text">${esc(t.note)}</small>` : ''}</div>
@@ -1915,8 +1917,8 @@ async function mStaffing(arg) {
       <td>${x.present ? `<button class="small" data-action="presence-set" data-shift="${sh}" data-user="${x.id}" data-status="absent">abwesend</button>` : `<button class="small primary" data-action="presence-set" data-shift="${sh}" data-user="${x.id}" data-status="present">einteilen</button>`}</td></tr>`).join('')}</tbody></table>
     <h2>Aufgaben dieser Schicht</h2>
     <table class="tbl"><thead><tr><th>Aufgabe</th><th>Status</th><th>Zuständig</th></tr></thead><tbody>
-    ${tasks.map((t) => `<tr class="st-${t.status}"><td>${icon(t.icon)} ${esc(t.title)}${t.overdue ? ' <span class="badge change">überfällig</span>' : ''}${t.role === 'shift_lead' ? ' <small>(Schichtführer)</small>' : ''}</td><td>${esc(statusDE[t.status] || t.status)}${t.completed_by ? `<br><small>${esc(t.completed_by)} ${fmtTime(t.completed_at)}</small>` : ''}</td>
-      <td>${['open', 'rework'].includes(t.status) ? `<select class="small-select" data-change="task-assign" data-id="${t.id}"><option value="">– nicht zugewiesen –</option>${present.map((x) => `<option value="${x.id}" ${x.id === t.assigned_to ? 'selected' : ''}>${esc(x.display_name)}</option>`).join('')}</select>${t.assignment_mode === 'manual' ? ' <small>manuell</small>' : ''}`
+    ${tasks.map((t) => `<tr class="st-${t.status}"><td>${icon(t.icon)} ${esc(t.title)}${t.overdue ? ` <span class="badge change">überfällig</span> <small>${esc(new Date(t.work_date + 'T12:00:00').toLocaleDateString('de-DE'))}</small>` : ''}${prevDay(t, t.work_date)}${t.role === 'shift_lead' ? ' <small>(Schichtführer)</small>' : ''}</td><td>${esc(statusDE[t.status] || t.status)}${t.completed_by ? `<br><small>${esc(t.completed_by)} ${fmtTime(t.completed_at)}</small>` : ''}</td>
+      <td>${['open', 'rework'].includes(t.status) ? `<select class="small-select" data-change="task-assign" data-id="${t.id}"><option value="">– nicht zugewiesen –</option>${present.map((x) => `<option value="${x.id}" ${x.id === t.assigned_to ? 'selected' : ''}>${esc(x.display_name)}</option>`).join('')}${t.assigned_to && !present.some((x) => x.id === t.assigned_to) ? `<option value="${t.assigned_to}" selected>${esc(t.assigned_name)}</option>` : ''}</select>${t.assignment_mode === 'manual' ? ' <small>manuell</small>' : ''}`
         : ['done', 'approved'].includes(t.status) ? `<input id="return-${t.id}" class="small-select" placeholder="Grund"><button class="small" data-action="task-return" data-id="${t.id}">zurückgeben</button>` : ''}</td></tr>`).join('')}</tbody></table>`;
 }
 
@@ -2583,7 +2585,7 @@ async function mUsers() {
     <h2 id="pos">POS-Anbindung</h2>
     <p class="note">Die Academy holt Filialen und Mitarbeiter aus dem ForHuman POS. Der Schlüssel (fha_…) wird im POS unter Einstellungen › Academy-Schnittstelle erzeugt, hier nur verschlüsselt gespeichert und nie wieder angezeigt. Arbeitszeiten werden nicht übertragen.</p>
     ${S.pos.invites ? `<section class="card pos-invites"><h3>Neue Zugänge – Einladungscodes (nur jetzt sichtbar)</h3><table class="tbl"><thead><tr><th>Benutzer</th><th>Code</th></tr></thead><tbody>${S.pos.invites.map((i) => `<tr><td>${esc(i.username)}</td><td class="invite-code">${esc(i.invite_code)}</td></tr>`).join('')}</tbody></table><form data-submit="pos-invites-hide"><button class="secondary">Ausblenden</button></form></section>` : ''}
-    ${posConns.map((c) => { const stores = S.pos.stores[c.company_id], pre = S.pos.preview[c.company_id];
+    ${posConns.map((c) => { const stores = S.pos.stores[c.company_id], pre = S.pos.preview[c.company_id], posRoles = pre ? [...new Set([...pre.pos_roles, ...Object.keys(c.role_map)])].sort() : [];
       return `<section class="card pos-card" data-company="${c.company_id}"><h3>${esc(c.company_name)} <span class="badge ${c.enabled ? 'ok' : 'warn'}">${c.enabled ? 'eingeschaltet' : 'ausgeschaltet'}</span></h3>
       ${c.secret_ready ? '' : '<p class="bad-text">Auf dem Server fehlt POS_KEY_SECRET. Ohne das kann kein Schlüssel gespeichert werden.</p>'}
       <p>Letzter erfolgreicher Abruf: ${esc(when(c.last_ok_at))} · Letzter Abgleich: ${esc(when(c.last_sync_at))} · Verknüpfte Mitarbeiter: ${c.linked_staff}${c.last_error ? `<br><span class="bad-text">Letzter Fehler: ${esc(c.last_error)}</span>` : ''}${c.enabled && c.auto_sync ? `<br>Automatischer Abgleich: ${esc(when(c.auto_at))}` : ''}${c.auto_note ? `<br><span class="bad-text">${esc(c.auto_note)}</span>` : ''}</p>
@@ -2605,14 +2607,14 @@ async function mUsers() {
         ${pre.protected ? `<p class="note">Nicht angefasst: ${pre.protected} Betreiber-/Admin-Konto(en).</p>` : ''}
         ${pre.conflicts.length ? `<p class="bad-text">Übersprungen, weil das Konto Rollen in einer anderen Gesellschaft hat (Konto-Nr. ${pre.conflicts.map((n) => esc(n)).join(', ')}). Bitte dort klären.</p>` : ''}
         ${pre.locked_matches.length ? `<p class="bad-text">Gesperrte Konten mit gleichem Namen gefunden. Ist es dieselbe Person: Konto erst unter Mitarbeiter & Zugänge aktivieren, dann hier zuordnen. Ist es eine andere Person: trotzdem neu anlegen.</p>${pre.locked_matches.map((m) => `<label>${esc(m.name)} (gesperrtes Konto Nr. ${esc(m.user_id)})<select name="x:${esc(m.staff_ref)}"><option value="skip">Jetzt nicht</option><option value="create">Andere Person – trotzdem neu anlegen</option>${pre.unlinked.map((u) => `<option value="${u.id}">Vorhandenes Konto: ${esc(u.display_name)} (${esc(u.username)})</option>`).join('')}</select></label>`).join('')}` : ''}
-        ${pre.unmapped_returns.length ? `<p class="bad-text">Kommt aus der POS-Sperre zurück, aber die POS-Rolle ist nicht zugeordnet – nur Mitarbeiter-Rechte: ${pre.unmapped_returns.map((p) => `${esc(p.name)} (${esc(p.pos_role || 'ohne Rolle')})`).join(', ')}. Bitte zuerst die Rollen zuordnen.</p>` : ''}
+        ${pre.unmapped_returns.length ? `<p class="bad-text">Kommt aus der POS-Sperre zurück, aber die POS-Rolle ist nicht zugeordnet – nur Mitarbeiter-Rechte: ${pre.unmapped_returns.map((p) => `${esc(p.name)} (${esc(p.pos_role || 'ohne Rolle')})`).join(', ')}. Bitte zuerst die Rollen zuordnen.</p>${pre.role_changes.filter((r) => r.uncoupled).map((r) => `<label class="check"><input type="checkbox" name="k:${r.user_id}:${r.branch_id}"> ${esc(r.name)}: Rechte in „${esc(r.branch)}“ (ohne POS-Zuordnung) belassen – ${esc(r.from_roles.map((x) => roleName[x]).join(', '))}</label>`).join('')}` : ''}
         ${pre.role_changes.length ? `<p><b>Rollen ändern sich:</b></p><ul class="plain">${pre.role_changes.map((r) => `<li>${esc(r.name)} – ${esc(r.branch)}: ${esc(r.from_roles.map((x) => roleName[x]).join(', ') || 'kein Zugang')} → ${esc(r.to_roles.map((x) => roleName[x]).join(', ') || 'kein Zugang')}${r.new_lead ? ' <b>(neue Leitungsrechte)</b>' : ''}</li>`).join('')}</ul>` : ''}
         ${pre.locks.length ? `<p><b>Werden gesperrt:</b> ${pre.locks.map((l) => esc(l.name)).join(', ')}</p>` : ''}
         ${pre.unlinked.length ? `<p class="note">Ohne POS-Verknüpfung (der Abgleich ändert und sperrt sie nicht): ${pre.unlinked.map((l) => esc(l.display_name)).join(', ')}</p>` : ''}
         ${pre.fresh.length ? `<p>Neu im POS – bitte je Person wählen:</p>${pre.fresh.map((f) => `<label>${esc(f.name)} · ${esc(roleName[f.role])}<select name="p:${esc(f.staff_ref)}"><option value="skip">Jetzt nicht</option><option value="create">Neues Konto anlegen</option>${pre.unlinked.map((u) => `<option value="${u.id}">Vorhandenes Konto: ${esc(u.display_name)} (${esc(u.username)})</option>`).join('')}</select></label>`).join('')}` : '<p>Keine neuen Personen.</p>'}
         ${pre.lock > 0 && (pre.lock === pre.linked_active || (pre.lock > 3 && pre.lock * 2 > pre.linked_active)) ? '<label class="check"><input type="checkbox" name="confirm_mass_lock" required> Ich habe im POS und bei der Filialzuordnung geprüft, dass diese Konten gesperrt werden sollen</label>' : ''}
         <button class="primary">Jetzt abgleichen</button></form>
-        ${pre.pos_roles.length ? `<form data-submit="pos-roles" data-id="${c.company_id}" class="form"><h3>Rollen-Zuordnung POS → Academy</h3><p class="note">Ohne Zuordnung behalten vorhandene Konten ihre Rollen; neue Konten werden Mitarbeiter.</p>${pre.pos_roles.map((r) => `<label>POS-Rolle „${esc(r)}“<select name="r:${esc(r)}"><option value="">nicht zuordnen</option>${Object.entries(roleName).map(([k, v]) => `<option value="${k}" ${pre.role_map[r] === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>`).join('')}<button class="secondary">Zuordnung speichern</button></form>` : ''}` : ''}</section>`; }).join('')}`;
+        ${posRoles.length ? `<form data-submit="pos-roles" data-id="${c.company_id}" class="form"><h3>Rollen-Zuordnung POS → Academy</h3><p class="note">Ohne Zuordnung behalten vorhandene Konten ihre Rollen; neue Konten werden Mitarbeiter.</p>${posRoles.map((r) => `<label>POS-Rolle „${esc(r)}“${pre.pos_roles.includes(r) ? '' : ' <small>(zurzeit niemand im POS)</small>'}<select name="r:${esc(r)}" data-pos-role="${esc(r)}" data-was="${esc(c.role_map[r] || '')}"><option value="">nicht zuordnen</option>${Object.entries(roleName).map(([k, v]) => `<option value="${k}" ${c.role_map[r] === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>`).join('')}<button class="secondary">Zuordnung speichern</button></form>` : ''}` : ''}</section>`; }).join('')}`;
 }
 
 // --- Router ----------------------------------------------------------------------------
@@ -3202,13 +3204,13 @@ document.addEventListener('submit', async (ev) => {
       case 'pos-staff-preview': S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); break;
       case 'pos-staff-sync': {
         const picks = Object.entries(fd).filter(([k]) => k.startsWith('p:')).map(([k, v]) => [k.slice(2), v]);
-        const body = { create: picks.filter(([, v]) => v === 'create').map(([k]) => k), links: Object.entries(fd).filter(([k, v]) => /^[px]:/.test(k) && /^\d+$/.test(v)).map(([k, v]) => ({ staff_ref: k.slice(2), user_id: Number(v) })), create_anyway: Object.entries(fd).filter(([k, v]) => k.startsWith('x:') && v === 'create').map(([k]) => k.slice(2)), confirm_mass_lock: !!fd.confirm_mass_lock, lock_token: S.pos.preview[form.dataset.id]?.lock_token };
+        const body = { create: picks.filter(([, v]) => v === 'create').map(([k]) => k), links: Object.entries(fd).filter(([k, v]) => /^[px]:/.test(k) && /^\d+$/.test(v)).map(([k, v]) => ({ staff_ref: k.slice(2), user_id: Number(v) })), create_anyway: Object.entries(fd).filter(([k, v]) => k.startsWith('x:') && v === 'create').map(([k]) => k.slice(2)), keep_uncoupled: Object.keys(fd).filter((k) => k.startsWith('k:')).map((k) => k.slice(2)), confirm_mass_lock: !!fd.confirm_mass_lock, lock_token: S.pos.preview[form.dataset.id]?.lock_token };
         const run = (extra) => post(`/api/pos/connections/${form.dataset.id}/staff/sync`, { ...body, ...extra });
         let r;
         try { r = await run(); } catch (e) { if (e.body?.error !== 'link_role_loss') throw e; if (!confirm(`${e.message}\n\nTrotzdem abgleichen?`)) return; r = await run({ confirm_link_loss: true }); }
         delete S.pos.preview[form.dataset.id]; if (r.invites.length) S.pos.invites = [...(S.pos.invites || []), ...r.invites]; // noch nicht notierte Codes bleiben stehen
-        S.flash = { type: 'ok', text: `Abgleich fertig: ${r.created} neu, ${r.linked} zugeordnet, ${r.updated} aktualisiert, ${r.locked} gesperrt, ${r.reactivated} wieder freigegeben${r.unmapped_returns ? `, ${r.unmapped_returns} ohne zugeordnete POS-Rolle zurück (nur Mitarbeiter-Rechte)` : ''}` }; break; }
-      case 'pos-roles': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { role_map: Object.fromEntries(Object.entries(fd).filter(([k, v]) => k.startsWith('r:') && v).map(([k, v]) => [k.slice(2), v])) }); S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); S.flash = { type: 'ok', text: tr('saved') }; break;
+        S.flash = { type: 'ok', text: `Abgleich fertig: ${r.created} neu, ${r.linked} zugeordnet, ${r.updated} aktualisiert, ${r.locked} gesperrt, ${r.reactivated} wieder freigegeben${r.unmapped_returns ? `, ${r.unmapped_returns} ohne zugeordnete POS-Rolle zurück (nur Mitarbeiter-Rechte, außer ausdrücklich belassen)` : ''}` }; break; }
+      case 'pos-roles': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { role_map: Object.fromEntries([...form.querySelectorAll('select[data-pos-role]')].filter((s) => s.value !== s.dataset.was).map((s) => [s.dataset.posRole, s.value || null])) }); S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'pos-count-retry': { const r = await post(`/api/pos/counts/${form.dataset.id}/retry`); S.flash = { type: r.status === 'sent' ? 'ok' : 'error', text: r.status === 'sent' ? 'An die Kasse gesendet.' : 'Noch nicht angenommen. Bitte später erneut versuchen.' }; break; }
       case 'pos-daily-load': S.pos.daily = { ...S.pos.daily, [form.dataset.id]: await get(`/api/pos/connections/${form.dataset.id}/daily-items`) }; break;
       case 'pos-daily-save': { const r = await api('PUT', `/api/pos/connections/${form.dataset.id}/daily-items`, { items: [...form.querySelectorAll('input[name=item]:checked')].map((x) => Number(x.value)), meat: Object.fromEntries([...form.querySelectorAll('input[name=item]:checked')].map((x) => [x.value, Number(fd['meat' + x.value])]).filter(([, v]) => v)) }); delete S.pos.daily[form.dataset.id]; S.flash = { type: 'ok', text: r.items ? `${r.items} Artikel aus der Kasse werden täglich gezählt.` : 'Es gilt wieder die Artikelliste der Academy.' }; break; }
