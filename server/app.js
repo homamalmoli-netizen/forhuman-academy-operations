@@ -1233,8 +1233,10 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const u = needUser(ctx);
     const b = ctx.query.get('branch');
     if (b) needBranch(ctx, b, 'manager', 'admin'); else if (!u.is_admin) throw forbidden();
+    // Nach einem Wechsel der Gesellschaft sieht die neue nur Einträge ab dem Wechsel; der Betreiber sieht alles
+    const since = u.is_admin ? 0 : db.prepare("SELECT COALESCE(MAX(id), 0) AS n FROM audit_log WHERE action = 'branch_company' AND branch_id = ? AND json_extract(payload, '$.from') <> json_extract(payload, '$.to')").get(Number(b)).n;
     return db.prepare(`SELECT a.*, u.display_name AS actor FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
-      WHERE (? IS NULL OR a.branch_id = ?) ORDER BY a.id DESC LIMIT 200`).all(b ? Number(b) : null, b ? Number(b) : null);
+      WHERE (? IS NULL OR a.branch_id = ?) AND a.id > ? ORDER BY a.id DESC LIMIT 200`).all(b ? Number(b) : null, b ? Number(b) : null, since);
   });
   route('GET', '/api/admin/settings', (ctx) => { needAdmin(ctx); return Object.fromEntries(db.prepare('SELECT key, value FROM settings').all().map((r) => [r.key, r.value])); });
   route('PUT', '/api/admin/settings', (ctx) => {

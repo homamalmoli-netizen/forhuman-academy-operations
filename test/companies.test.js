@@ -3,6 +3,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, emptyBranch, HALLE, LEUNA } from './helpers.js';
 import { branchRecords } from '../server/companies.js';
+import { berlinDate, addDays, generateTasks } from '../server/app.js';
+import { runReminders } from '../server/inventory.js';
+import { runControlReminders } from '../server/controls.js';
+import { runDailyReports } from '../server/reports.js';
+import { escalateProblems } from '../server/incidents.js';
+import { remindMaintenance } from '../server/maintenance.js';
+import { escalateLeaderControl } from '../server/quality.js';
+
+/** Dieselben Läufe wie in server/index.js, für vier Tage im Voraus und mit geöffneter Schichtseite */
+function hintergrund(db) {
+  const tell = (d, b, kind, message, ref, user = null, audience = 'manager') => d.prepare('INSERT OR IGNORE INTO notifications (branch_id, kind, message, ref, user_id, audience) VALUES (?,?,?,?,?,?)').run(b, kind, message, ref, user, audience).changes;
+  for (let i = 0; i < 4; i++) {
+    const day = addDays(berlinDate(), i), late = new Date(`${day}T22:30:00Z`);
+    for (const { id } of db.prepare('SELECT id FROM branches').all()) { generateTasks(db, id, day); runReminders(db, id, day, late); runControlReminders(db, id, late, tell); escalateProblems(db, id, late, tell); remindMaintenance(db, id, tell, day); escalateLeaderControl(db, id, late, tell); }
+    runDailyReports(db, late, tell);
+  }
+}
 import { createSession } from '../server/auth.js';
 
 // Fiktives Konto direkt anlegen und anmelden (ohne Passwortwechsel-Schritt)
@@ -277,16 +294,40 @@ test('Filiale mit Unterlagen wechselt die Gesellschaft nicht: Nachweise, Fotos u
     await leuna.photo(LEUNA, 'problem'); await blocked('Foto über die App'); emptyBranch(db, LEUNA);
     await one('Störung', 'problems', { branch_id: LEUNA, description: 'Test (fiktiv)', reported_by: emp });
     await one('Nachweis in einer anderen Filiale der alten Gesellschaft', 'certificates', { user_id: emp, branch_id: HALLE, type: 'ifsg_followup', issued_on: '2026-01-01', uploaded_by: emp });
-    // Aufgaben: geplante, unberührte sperren nicht, versäumte schon
-    const tpl = db.prepare('SELECT id FROM task_templates WHERE branch_id = ?').get(LEUNA).id, task = (d) => ({ template_id: tpl, branch_id: LEUNA, shift: 'open', work_date: d, position: 1 });
-    await one('versäumte Aufgabe', 'task_occurrences', task('2026-01-01'));
-    const k = task('2999-01-01'); db.prepare(`INSERT INTO task_occurrences (${Object.keys(k)}) VALUES (?,?,?,?,?)`).run(...Object.values(k));
+    // Was der laufende Betrieb für jede Filiale von selbst anlegt, sperrt nicht; sobald jemand daran arbeitet, schon
+    hintergrund(db);
+    const auto = (t) => db.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE branch_id = ?`).get(LEUNA).n;
+    for (const t of ['task_occurrences', 'control_runs', 'daily_reports', 'notifications']) assert.ok(auto(t) > 0, `${t} wird automatisch angelegt`);
+    assert.deepEqual(branchRecords(db, LEUNA), []);
+    const touch = async (why, t, set, back) => { const id = db.prepare(`SELECT id FROM ${t} WHERE branch_id = ? ORDER BY id LIMIT 1`).get(LEUNA).id; db.prepare(`UPDATE ${t} SET ${set} WHERE id = ?`).run(id); await blocked(why); db.prepare(`UPDATE ${t} SET ${back} WHERE id = ?`).run(id); assert.deepEqual(branchRecords(db, LEUNA), [], why); };
+    await touch('begonnene Aufgabe', 'task_occurrences', `started_by = ${emp}`, 'started_by = NULL');
+    await touch('von der Leitung zugeteilte Kontrolle', 'control_runs', "assignment_mode = 'manager'", 'assignment_mode = NULL');
+    await touch('von Hand erstellter Bericht', 'daily_reports', `generated_by = ${emp}`, 'generated_by = NULL');
     // jede neue Tabelle mit Filialbezug sperrt von selbst
     db.exec('CREATE TABLE kuenftig (id INTEGER PRIMARY KEY, branch_id INTEGER)'); await one('künftige Tabelle', 'kuenftig', { branch_id: LEUNA });
     assert.equal((await move(1)).status, 200, 'gleiche Gesellschaft ist kein Wechsel');
     assert.equal((await move()).status, 200, 'ohne Unterlagen geht der Wechsel'); assert.equal(owner(), cid);
+    assert.equal(auto('notifications'), 0, 'Meldungen der alten Gesellschaft sind weg');
+    // Protokoll: Die neue Gesellschaft sieht Einträge erst ab dem Wechsel, der Betreiber alle
+    const fr = loginAs(srv, 'neu.admin', 'Neu-Admin (fiktiv)'); await admin.req('PUT', `/api/companies/${cid}/admins/${fr.id}`);
+    const log = async (c) => (await c.get(`/api/audit?branch=${LEUNA}`)).data; const wechsel = (await log(admin)).find((x) => x.action === 'branch_company').id;
+    assert.ok((await log(admin)).some((x) => x.id < wechsel)); assert.ok((await log(fr.c)).every((x) => x.id > wechsel));
     // der vorgesehene Weg: neue Filiale direkt in der neuen Gesellschaft
     const made = await admin.post('/api/admin/branches', { code: 'leuna-neu', name: 'Leuna neu (fiktiv)', company_id: cid }); assert.equal(made.status, 200);
     assert.deepEqual(branchRecords(db, made.data.id), [], 'frisch angelegt heißt ohne Unterlagen');
+  } finally { await srv.close(); }
+});
+
+test('Konto mit Unterlagen aus einer Gesellschaft bekommt in einer anderen keine Rolle; ohne Unterlagen geht es', async () => {
+  const srv = await startServer(), { db } = srv;
+  try {
+    const admin = await srv.client().as('admin'), cid = (await admin.post('/api/companies', { name: 'Neue Firma GmbH (fiktiv)', kind: 'franchise' })).data.id;
+    trainerOutOfLeuna(db); assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 200);
+    const emp = db.prepare("SELECT id FROM users WHERE username = 'demo.mitarbeiter.halle'").get().id, roles = (id, branch, list) => admin.req('PUT', `/api/staff/${id}/roles`, { branch, roles: list }), n = (id) => db.prepare('SELECT COUNT(*) AS n FROM memberships WHERE user_id = ?').get(id).n;
+    assert.equal((await roles(emp, HALLE, [])).status, 200, 'Rollen entziehen geht immer'); assert.equal(n(emp), 0);
+    const r = await roles(emp, LEUNA, ['employee']); assert.deepEqual([r.status, r.data.error, n(emp)], [409, 'account_other_company', 0]);
+    const a = await admin.req('PUT', `/api/companies/${cid}/admins/${emp}`); assert.deepEqual([a.status, a.data.error], [409, 'account_other_company']);
+    assert.equal((await roles(emp, HALLE, ['employee'])).status, 200, 'zurück in die eigene Gesellschaft geht');
+    const neu = loginAs(srv, 'ohne.unterlagen', 'Ohne Unterlagen (fiktiv)'); assert.equal((await roles(neu.id, LEUNA, ['employee'])).status, 200);
   } finally { await srv.close(); }
 });

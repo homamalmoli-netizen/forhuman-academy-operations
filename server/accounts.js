@@ -7,6 +7,7 @@ import { hashPassword, verifyPassword, createSession, rolesIn, can, loginAllowed
 import { berlinDate } from './app.js';
 import { openTrainings } from './inventory.js';
 import { HANDBOOK_VERSION } from './handbook.js';
+import { assertNoForeignRecords } from './companies.js';
 
 const sha = (t) => createHash('sha256').update(t).digest('hex');
 const INVITE_DAYS = 7;
@@ -163,6 +164,7 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     if (!db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_staff_ref IS NOT NULL').get(id) && !db.prepare('SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ? AND b.company_id = (SELECT company_id FROM branches WHERE id = ?)').get(id, branchId)) assertStaffNotInPos(db, branchId, HttpError);
     const roles = [...new Set((Array.isArray(ctx.body.roles) ? ctx.body.roles : []).filter((r) => allowed.includes(r)))];
     tx(db, () => {
+      if (roles.length) assertNoForeignRecords(db, id, db.prepare('SELECT company_id FROM branches WHERE id = ?').get(branchId).company_id, HttpError);
       db.prepare(`DELETE FROM memberships WHERE user_id = ? AND branch_id = ? ${u.is_admin ? '' : "AND role <> 'manager'"}`).run(id, branchId);
       for (const r of roles) db.prepare('INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(id, branchId, r);
       audit(db, { actor: u.id, branch: branchId, action: 'set_roles', entity: 'user', id, payload: { roles } });

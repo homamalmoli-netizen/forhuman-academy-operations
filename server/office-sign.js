@@ -23,7 +23,7 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
   const cfg = () => { if (!officeSign) throw new HttpError(503, 'office_sign_off', 'Die Verbindung zum Digital Office ist nicht eingerichtet'); return officeSign; };
   // Der Schlüssel gehört zu EINER Gesellschaft im Office. Bei mehreren liefe ein Vertrag unter der falschen: dann nichts Neues senden.
   // Gesendete Verträge bleiben sichtbar und lassen sich zurückziehen.
-  const several = () => db.prepare('SELECT COUNT(*) AS n FROM companies WHERE active = 1').get().n > 1;
+  const several = () => db.prepare('SELECT COUNT(*) AS n FROM companies c WHERE active = 1 OR EXISTS (SELECT 1 FROM branches b WHERE b.company_id = c.id)').get().n > 1;
   /** Ein Aufruf beim Office. Fehler des Office kommen als verständliche Meldung zurück – nie mit Schlüssel oder Adresse. */
   async function call(method, path, body, { pdf = false } = {}) {
     const c = cfg();

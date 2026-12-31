@@ -29,7 +29,7 @@ async function runCompany({ db, posApi, posData, cid }) {
     if (info.data.training) await step('training', () => posData.pushTraining(cid, null));
   }
   const mass = res.errors.includes('staff:mass_lock');
-  const last = db.prepare('SELECT COALESCE(last_sync_at, updated_at) AS t FROM pos_connections WHERE company_id = ?').get(cid)?.t, linked = db.prepare('SELECT 1 FROM users WHERE pos_company_id = ? AND active = 1').get(cid), stale = !!linked && !mass && !res.staffStop && Date.now() - Date.parse(last) > 86_400_000;
+  const last = db.prepare('SELECT COALESCE(last_sync_at, updated_at) AS t FROM pos_connections WHERE company_id = ?').get(cid)?.t, linked = db.prepare('SELECT 1 FROM users WHERE pos_company_id = ? AND active = 1').get(cid), stale = (!!linked || res.errors.some((e) => /^(info|staff):/.test(e))) && !mass && !res.staffStop && Date.now() - Date.parse(last) > 86_400_000;
   const note = [res.staffStop ? `Mitarbeiter-Abgleich gestoppt: ${res.staffStop}` : '', mass ? 'Mitarbeiter-Abgleich angehalten: Es würden ungewöhnlich viele Konten gesperrt. Bitte von Hand prüfen.' : '', res.fresh ? `${res.fresh} neue Mitarbeiter im POS warten auf Zuordnung.` : '',
     res.matches ? `${res.matches} Personen im POS heißen wie ein gesperrtes Konto – bitte beim Abgleich entscheiden.` : '', res.roles ? `Bei ${res.roles} Personen hat das POS Filialen oder Rollen entzogen.` : '',
     res.keptRoles ? `Bei ${res.keptRoles} Personen würden ungewöhnlich viele Rollen wegfallen. Diese Rollen bleiben, bis von Hand abgeglichen wird.` : '',

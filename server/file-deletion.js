@@ -13,7 +13,7 @@ export function markUploadDir(db, uploadDir) {
     tx(db, () => { // Sperre: Starten zwei Prozesse zugleich, vergibt nur einer die Kennung
       if (stored(db)) return;
       // Kennt die Datenbank schon Dateien, muss mindestens eine davon hier liegen; sonst ist es der falsche Ordner
-      const known = db.prepare('SELECT storage_key FROM media WHERE purged_at IS NULL ORDER BY id DESC LIMIT 200').all();
+      const known = [...db.prepare('SELECT storage_key FROM media WHERE purged_at IS NULL ORDER BY id DESC LIMIT 200').all(), ...db.prepare('SELECT storage_key FROM file_deletions LIMIT 200').all()];
       if (known.length && !known.some((m) => existsSync(join(uploadDir, m.storage_key)))) { console.error('Datei-Ordner enthält keine der bekannten Dateien – ist der Datenträger eingehängt?'); return; }
       const id = randomUUID(); writeFileSync(join(uploadDir, MARKE), id); db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run(KEY, id);
     });

@@ -190,6 +190,7 @@ test('neu geöffnete Zählung: frischer Bestand, pünktlich bleibt pünktlich, a
   const t = await setup();
   try {
     const { st, srv, admin, link } = t, { db } = srv, e = await srv.client().as('employee_halle'), m = await srv.client().as('manager_halle'), b = { branch: HALLE, shift: 'early' };
+    await m.req('PUT', '/api/daily/settings', { branch: HALLE, early: '23:59' }); // sonst hängt der Test von der Uhrzeit ab (Frist 17:00)
     link('demo.mitarbeiter.halle', 'A'); st.staff = [person('A', 'Demo', 'Koch')]; await srv.posAuto(); await admin.req('PUT', '/api/pos/connections/1/daily-items', { items: [501] });
     const ab = (n) => e.post('/api/daily', { ...b, source: 'pos', submit: true, lines: [{ item_id: 501, counted: n }] }), stand = async () => (await m.get(`/api/daily/report?branch=${HALLE}`)).data.pos[0]?.result;
     await ab(5); db.prepare('UPDATE daily_counts SET on_time = 1').run(); await m.req('PUT', '/api/daily/settings', { branch: HALLE, early: '00:00' });
