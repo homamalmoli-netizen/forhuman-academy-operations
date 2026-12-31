@@ -192,7 +192,8 @@ export function registerQuality({ route, db, needUser, needBranch, HttpError, ba
     const strict=run?.owner_id===u.id?approvedPhotos(db,run,uploadDir):null;
     // Never block a hazard report; a normal check requires the approved photo evidence.
     if(cfg.enabled&&res==='ok'&&!strict)throw new HttpError(409,'photo_control_required','Kontrollstation vollständig fotografieren und freigeben lassen');
-    const media = strict?.at(-1).media_id ?? (ctx.body.media_id != null ? mediaInBranch(ctx.body.media_id, branchId) : null);
+    // Freigabefoto nur für die Normalkontrolle; eine Meldung zeigt immer das dazu neu aufgenommene Foto.
+    const media = res === 'ok' && strict ? strict.at(-1).media_id : ctx.body.media_id != null ? mediaInBranch(ctx.body.media_id, branchId) : null;
     if (res !== 'ok' && !media) throw bad('photo', 'Foto ist Pflicht, wenn etwas nicht in Ordnung ist');
     return tx(db, () => {
       if(res==='ok'&&strict&&db.prepare("SELECT 1 FROM pest_point_checks WHERE point_id=? AND media_id=? AND result='ok'").get(p.id,media))throw new HttpError(409,'photo_used','Kontrolle bereits gespeichert');
