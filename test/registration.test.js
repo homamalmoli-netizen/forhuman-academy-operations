@@ -119,3 +119,20 @@ test('registration off without configured mail service; never sends externally i
     assert.equal((await srv.client().post('/api/registration', { name:'Test',email:'test@example.invalid' })).status, 503);
   } finally { await srv.close(); }
 });
+
+test('POS-Anbindung aktiv: Freigabe einer Selbstregistrierung legt kein Konto an', async () => {
+  const mails = [], srv = await startServer({ registrationMail: { origin: 'https://academy.example.invalid', send: async (m) => { mails.push(m); } } });
+  try {
+    const admin = await srv.client().as('admin');
+    const id = Number(srv.db.prepare("INSERT INTO staff_registrations (display_name, email, lang, verified_at) VALUES ('Fiktive Person', 'pos@example.invalid', 'de', '2026-12-31T00:00:00.000Z')").run().lastInsertRowid);
+    srv.db.prepare("INSERT INTO pos_connections (company_id, base_url, enabled, updated_at) VALUES (1, 'https://pos.example.invalid', 1, '2026-12-31T00:00:00.000Z')").run();
+    const n = () => srv.db.prepare('SELECT COUNT(*) AS n FROM users').get().n, n0 = n();
+    const approve = () => admin.post(`/api/admin/registrations/${id}/approve`, { employee_no: '3003', branch: HALLE, role: 'employee' });
+    const r = await approve();
+    assert.deepEqual([r.status, r.data.error], [409, 'pos_staff_only']);
+    assert.match(r.data.message, /im POS anlegen/);
+    assert.deepEqual([n(), mails.length, srv.db.prepare('SELECT status FROM staff_registrations WHERE id = ?').get(id).status], [n0, 0, 'pending']);
+    srv.db.prepare('UPDATE pos_connections SET enabled = 0').run();
+    assert.equal((await approve()).status, 200, 'Anbindung aus: wie bisher');
+  } finally { await srv.close(); }
+});
