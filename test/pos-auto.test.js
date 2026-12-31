@@ -267,3 +267,15 @@ test('gesperrtes Konto gleichen Namens: Antrag nur mit Bestätigung, vorhandenes
     assert.equal((await admin.post(S, { links: [{ staff_ref: REF('B'), user_id: alt }] })).status, 400, 'gesperrtes Konto nie direkt zuordnen');
   } finally { await t.close(); }
 });
+test('Rückkehr aus der POS-Sperre: alte Leitungsrechte kommen nie zurück, auch wenn Rollenverluste zurückgehalten werden', async () => {
+  const t = await setup();
+  try {
+    const { st, srv, admin, link, uid } = t, { db } = srv, M = uid('demo.leitung.halle'), L = 'KLMN'.split(''); link('demo.leitung.halle', 'A'); await admin.req('PUT', '/api/pos/connections/1', { role_map: { kitchen: 'employee' } });
+    for (const c of L) { const id = Number(db.prepare("INSERT INTO users (username, display_name, pos_company_id, pos_staff_ref) VALUES (?,?,1,?)").run(`q.${c.toLowerCase()}`, c, REF(c)).lastInsertRowid); db.prepare("INSERT INTO memberships VALUES (?,?,'employee')").run(id, HALLE); }
+    const team = () => L.map((c) => person(c, c, 'X', [11], { role: 'kitchen' })); st.staff = team(); await srv.posAuto(); assert.equal(db.prepare('SELECT active a FROM users WHERE id = ?').get(M).a, 0);
+    for (const c of L) db.prepare("INSERT INTO memberships VALUES ((SELECT id FROM users WHERE pos_staff_ref = ?),?,'trainer')").run(REF(c), HALLE); // örtlich vergeben: überschreitet die Grenze
+    st.staff = [person('A', 'M', 'M', [11], { role: 'kitchen' }), ...team()]; const [r] = await srv.posAuto(); assert.equal(r.keptRoles, 4);
+    assert.deepEqual(db.prepare('SELECT role FROM memberships WHERE user_id = ?').all(M).map((x) => x.role), ['employee']); assert.equal(db.prepare('SELECT active a FROM users WHERE id = ?').get(M).a, 1);
+    const p = JSON.parse(db.prepare("SELECT payload p FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC").get().p); assert.equal(p.held_role_ids.length, 4); assert.deepEqual(p.role_changes.map((x) => x.id), [M]);
+  } finally { await t.close(); }
+});

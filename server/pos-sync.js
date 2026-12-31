@@ -236,13 +236,15 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     const logged = (id, d) => ({ id, branch: d.branch_id, from: d.from, to: d.to, from_roles: d.from_roles, to_roles: d.to_roles });
     const wanted = (a) => (held.has(a.user_id) ? { ...a, role: null } : a);
     // Verlust: eine Rolle fällt weg, ohne dass die Person dort Leitung wird. Zurückgehaltene Hochstufungen zählen nicht.
-    const losers = p.update.filter((a) => roleDiff(c.id, a.user_id, wanted(a)).some((d) => !d.to_roles.includes('manager') && d.from_roles.some((r) => !d.to_roles.includes(r)))).map((a) => a.user_id);
+    const losers = p.update.filter((a) => roleDiff(c.id, a.user_id, wanted(a)).some((d) => !d.to_roles.includes('manager') && d.from_roles.some((r) => !d.to_roles.includes(r))));
+    // Wer gerade aus der POS-Sperre zurückkommt, bekommt immer die Rollen des POS: nie alte Rechte zurückgeben
+    const keepable = losers.filter((a) => !a.reactivate).map((a) => a.user_id);
     // Automatisch nur einzelne Fälle: je höchstens 2 oder 10 % der Konten in 24 Stunden, sonst entscheidet ein Mensch. Sperren und Rollen zählen getrennt:
     // Zu viele Rollenverluste halten nur diese Rollen zurück; wer ausgeschieden ist, wird trotzdem gesperrt.
     const recent = (key) => db.prepare("SELECT COALESCE(SUM(json_extract(payload, ?)), 0) AS n FROM audit_log WHERE action = 'pos_staff_sync' AND entity_id = ? AND json_extract(payload, '$.auto') = 1 AND at > ?").get(`$.${key}`, c.id, new Date(Date.now() - 86_400_000).toISOString()).n;
     const tooMany = (key, n) => { if (actorId || !n) return false; const r = recent(key); return r + n > Math.max(2, Math.floor((p.linked_active + r) / 10)); };
     if (tooMany('locked', p.lock.length)) throw new HttpError(409, 'mass_lock', 'Der automatische Abgleich würde ungewöhnlich viele Konten sperren. Bitte von Hand prüfen.');
-    const keepRoles = new Set(tooMany('role_loss', losers.length) ? losers : []), lost = losers.length - keepRoles.size;
+    const keepRoles = new Set(tooMany('role_loss', keepable.length) ? keepable : []), lost = losers.length - keepRoles.size;
     // Änderungen je Filiale fürs Protokoll: höchste Rolle vorher und nachher
     const roleChanges = p.update.filter((a) => !keepRoles.has(a.user_id)).flatMap((a) => roleDiff(c.id, a.user_id, wanted(a)).map((d) => logged(a.user_id, d)));
     // „Trotzdem neu anlegen“: nur einzeln genannte Personen, nie über create: 'all'
@@ -299,7 +301,7 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
         out.locked++;
       }
       db.prepare('UPDATE pos_connections SET last_sync_at = ? WHERE company_id = ?').run(now(), c.id);
-      if (actorId || out.locked || out.reactivated || roleChanges.length) audit(db, { actor: actorId, action: 'pos_staff_sync', entity: 'company', id: c.id, payload: { auto: !actorId, created: out.created, linked: out.linked, updated: out.updated, locked: out.locked, reactivated: out.reactivated, no_branch: p.no_branch, locked_ids: p.lock, role_loss: lost, role_changes: roleChanges, conflict_ids: p.conflicts, locked_match_ids: matches, created_despite_locked_ids: forced.map((m) => m.user_id), protected: p.protected.length } });
+      if (actorId || out.locked || out.reactivated || roleChanges.length) audit(db, { actor: actorId, action: 'pos_staff_sync', entity: 'company', id: c.id, payload: { auto: !actorId, created: out.created, linked: out.linked, updated: out.updated, locked: out.locked, reactivated: out.reactivated, no_branch: p.no_branch, locked_ids: p.lock, role_loss: lost, held_role_ids: [...keepRoles], held_lead_ids: [...held], role_changes: roleChanges, conflict_ids: p.conflicts, locked_match_ids: matches, created_despite_locked_ids: forced.map((m) => m.user_id), protected: p.protected.length } });
     });
     return { ...out, fresh: freshByRef.size - (out.created - forced.length), role_loss: lost, held_roles: keepRoles.size, no_branch: p.no_branch, conflicts: p.conflicts, locked_matches: matches, protected: p.protected.length, exempt: p.exempt, held_leads: held.size };
   }
