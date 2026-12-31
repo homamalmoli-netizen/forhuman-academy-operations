@@ -1183,7 +1183,7 @@ async function viewDaily(shift) {
       <span class="badge ${badge}">${esc(tr('state_' + d.state))}${d.by ? ` · ${esc(d.by)} ${fmtTime(d.submitted_at)}` : ''}</span>
       <progress max="${d.items.length}" value="${filled}"></progress><small>${filled}/${d.items.length} · ${esc(tr('daily_rule'))}</small></section>
     ${d.source === 'pos' ? `<p class="note">${esc(tr('daily_pos'))}</p>` : ''}
-    <form data-submit="daily" data-shift="${sh}" data-source="${d.source}" class="form daily-form">
+    <form data-submit="daily" data-shift="${sh}" data-source="${d.source}" ${d.pos_mark ? `data-mark="${esc(d.pos_mark)}"` : ''} class="form daily-form">
       ${d.items.map((i) => { const head = i.category !== cat ? `<h3>${esc((cat = i.category))}</h3>` : '';
         return `${head}<div class="daily-row ${i.meat ? 'meat' : ''}"><label class="daily-name">${esc(i.name)} <small>(${esc(i.unit)})</small>${i.recount != null ? ` <small class="bad-text">${esc(tr('daily_recount'))} (${i.recount})</small>` : ''}
           <input name="c${i.item_id}" type="number" inputmode="${i.stock_version == null ? 'decimal' : 'numeric'}" step="${i.stock_version == null ? '0.01' : '1'}" min="0" value="${i.counted ?? ''}" ${i.stock_version == null ? '' : `data-version="${i.stock_version}"`} ${done ? 'disabled' : ''}></label>
@@ -3056,7 +3056,7 @@ document.addEventListener('submit', async (ev) => {
       case 'daily': {
         const ids = [...new Set(Object.keys(fd).filter((k) => /^[cmu]\d+$/.test(k)).map((k) => Number(k.slice(1))))];
         const lines = ids.filter((id) => fd['c' + id] !== '' && fd['c' + id] != null).map((id) => ({ item_id: id, counted: fd['c' + id], marinated: fd['m' + id] ?? '', unusable: fd['u' + id] ?? '', ...(form.elements['c' + id]?.dataset.version ? { stock_version: Number(form.elements['c' + id].dataset.version) } : {}) }));
-        const r = await post('/api/daily', { branch: S.branch, shift: form.dataset.shift, source: form.dataset.source, lines, submit: submitter?.value === 'submit' });
+        const r = await post('/api/daily', { branch: S.branch, shift: form.dataset.shift, source: form.dataset.source, pos_mark: form.dataset.mark, lines, submit: submitter?.value === 'submit' });
         S.flash = r.count_id && r.on_time != null ? { type: r.on_time ? 'ok' : 'error', text: tr(r.on_time ? 'daily_ontime' : 'daily_late') } : { type: 'ok', text: tr('saved') };
         if (r.pos) S.flash.text += ' ' + tr({ sent: 'daily_pos_sent', pending: 'daily_pos_pending', rejected: 'daily_pos_rejected', pos_not_linked: 'daily_pos_unlinked' }[r.pos] || 'daily_pos_failed');
         if (r.pos && !['sent', 'pending'].includes(r.pos)) S.flash.type = 'error';

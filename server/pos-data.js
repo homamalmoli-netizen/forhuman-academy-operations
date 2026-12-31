@@ -69,6 +69,13 @@ export function trainingPayload(records) {
     return { staffRef: r.staffRef, passed: r.passed, date: r.date, areas: r.areas };
   }) };
 }
+/** Marke der POS-Filiale, zu der ein gezeigter Bestand gehört. Artikelnummer und Bestandsversion können in zwei POS-Filialen zufällig gleich sein; die Marke ist es nie.
+ *  Aus der Zuordnung berechnet: Koppelt die Filiale zurück, gilt eine dort begonnene Zählung wieder (es ist derselbe Bestand). */
+export function storeMark(db, branchId) {
+  const b = db.prepare('SELECT b.company_id, b.pos_store_id, c.base_url FROM branches b JOIN pos_connections c ON c.company_id = b.company_id WHERE b.id = ?').get(branchId);
+  return b?.pos_store_id ? createHash('sha256').update(JSON.stringify([b.company_id, b.base_url, b.pos_store_id])).digest('base64url').slice(0, 22) : null;
+}
+export const STORE_CHANGED = 'Die Zuordnung zur Kasse wurde geändert oder die Seite ist veraltet. Es wurde nichts gespeichert. Bitte die Seite neu laden und neu zählen.';
 const dayPlus = (day, n) => { const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 const tellLead = (db, branchId, message, ref) => db.prepare("INSERT OR IGNORE INTO notifications (branch_id, kind, message, ref, audience) VALUES (?,'daily_inventory',?,?,'manager')").run(branchId, message, `remind:pos:${ref}`);
@@ -173,7 +180,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     const b = needBranch(ctx, ctx.query.get('branch'), ...LEAD);
     purge();
     const items = db.prepare('SELECT pos_item_id, name, kind, unit, quantity, counted, stock_version, min_quantity, on_order, reorder_quantity, fetched_at FROM pos_stock WHERE branch_id = ? ORDER BY name, pos_item_id').all(b);
-    return { fetched_at: items[0]?.fetched_at ?? null, items: items.map(({ fetched_at: _f, counted, ...i }) => ({ ...i, counted: !!counted, below_min: i.min_quantity != null && i.quantity < i.min_quantity })) };
+    return { fetched_at: items[0]?.fetched_at ?? null, pos_mark: storeMark(db, b), items: items.map(({ fetched_at: _f, counted, ...i }) => ({ ...i, counted: !!counted, below_min: i.min_quantity != null && i.quantity < i.min_quantity })) };
   });
 
   // --- Zählung als Vorschlag ---------------------------------------------------------------
@@ -208,6 +215,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     const ck = ctx.body.client_key;
     // Schlüssel vom Browser (je Absenden einmal erzeugt): Doppelklick oder erneutes Absenden derselben Zählung legt nichts Zweites an
     if (ck !== undefined && (typeof ck !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(ck) || ck.startsWith('daily-'))) throw bad('client_key'); // „daily-“ gehört der Tagesinventur
+    if (!ctx.body.pos_mark || ctx.body.pos_mark !== storeMark(db, b.id)) throw new HttpError(409, 'pos_store_changed', STORE_CHANGED); // gezählt am Bestand einer anderen POS-Filiale
     return proposeCount(b, me, ctx.body.lines, `ac-${b.id}-${ck ?? randomBytes(12).toString('base64url')}`);
   });
   /** Vorschlag anlegen und senden. stock_version je Zeile: Stand, den die zählende Person gesehen hat. Fehlt er, nie den aktuellen annehmen: Die Menge kann älter sein */

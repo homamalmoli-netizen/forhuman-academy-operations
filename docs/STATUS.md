@@ -287,7 +287,8 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 **Korrekturen aus der ChatGPT-Prüfung Runde 2 (31.12.2026):** Dateien werden nur im Ordner mit gültiger Kennung gelöscht (Prüfung vor jeder Datei).
 Wechselt die POS-Filiale oder die POS-Adresse, werden wartende Zählvorschläge gestoppt (`store_changed`; war einer schon unterwegs: `store_changed_unknown`,
 bleibt sichtbar), die Leitung wird informiert und zählt neu; die Zuordnung wird zusätzlich vor jedem Versand geprüft. Die Bestandsversion ist je Kassenartikel Pflicht
-(`stock_version_missing`, auch im Entwurf). Keine Migration.
+(`stock_version_missing`, auch im Entwurf). Jede Zählung nennt außerdem die Marke der POS-Filiale (`pos_mark`): Eine vor der Umkopplung geöffnete Seite wird
+abgelehnt (`pos_store_changed`), auch wenn Artikelnummer und Bestandsversion zufällig gleich sind. Keine Migration.
 
 **Fachlich offen (blockiert den echten Betrieb, nicht die Programmierung):** HACCP-Grenzwerte, Verbrauchsfristen, rechtliche
 Arbeitssperren, Datenschutz-Prüfung mit Hinweis an die Mitarbeiter, echte Medien und Herstellerunterlagen.

@@ -3,7 +3,7 @@ import {photoConfig,approvedPhotos} from './photo-controls.js';
 import { tx, audit } from './db.js';
 import { berlinDate } from './app.js';
 import { branchSetting } from './inventory.js';
-import { unitFactor, int, STOCK_VERSION_MISSING } from './pos-data.js';
+import { unitFactor, int, storeMark, STOCK_VERSION_MISSING, STORE_CHANGED } from './pos-data.js';
 import { HANDBOOK, HANDBOOK_VERSION, ONBOARDING_AREAS, ONBOARDING_STATEMENT, PEST_AREAS, PEST_GUIDE } from './handbook.js';
 
 export const DAILY_SHIFTS = ['early', 'late'];
@@ -96,7 +96,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     const pos = posList(branchId, st);
     if (pos) {
       const got = new Map(st.count_id ? db.prepare('SELECT * FROM daily_count_pos_lines WHERE count_id = ?').all(st.count_id).map((l) => [l.pos_item_id, l]) : []);
-      return { date, shift, ...st, source: 'pos', items: pos.map((i) => ({ item_id: i.pos_item_id, name: i.name, unit: i.unit, category: i.kind || 'Artikel aus der Kasse', meat: !!i.meat_item_id, stock_version: i.stock_version,
+      return { date, shift, ...st, source: 'pos', pos_mark: storeMark(db, branchId), items: pos.map((i) => ({ item_id: i.pos_item_id, name: i.name, unit: i.unit, category: i.kind || 'Artikel aus der Kasse', meat: !!i.meat_item_id, stock_version: i.stock_version,
         // Bestand hat sich seit dem Zwischenspeichern geändert: alte Menge nur zeigen, nie mit dem neuen Stand verschicken
         ...((l) => (l && !isDone(st) && l.stock_version !== i.stock_version ? { counted: null, marinated: null, unusable: null, recount: l.counted } : { counted: l?.counted ?? null, marinated: l?.marinated ?? null, unusable: l?.unusable ?? null }))(got.get(i.pos_item_id)) })) };
     }
@@ -118,6 +118,8 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     // Zwischen Öffnen und Speichern wurde die Liste umgestellt: nie Mengen einem falschen Artikel zuordnen
     if (ctx.body.source !== undefined && ctx.body.source !== (pos ? 'pos' : 'academy')) throw new HttpError(409, 'daily_list_changed', 'Die Artikelliste wurde gerade umgestellt. Bitte die Seite neu laden.');
     if (pos && ctx.body.source === undefined) throw new HttpError(409, 'daily_list_changed', 'Bitte die Seite neu laden: Es gilt jetzt die Artikelliste der Kasse.');
+    // Seite vor einer Umkopplung geöffnet: Die Mengen gehören zur bisherigen POS-Filiale, auch wenn Artikelnummer und Bestandsversion zufällig passen
+    if (pos && (!ctx.body.pos_mark || ctx.body.pos_mark !== storeMark(db, branchId))) throw new HttpError(409, 'pos_store_changed', STORE_CHANGED);
     const items = pos ? pos.map((i) => ({ id: i.pos_item_id, name: i.name, unit: i.unit, meat: i.meat_item_id ? 1 : 0, meat_item_id: i.meat_item_id ?? null, stock_version: i.stock_version })) : dailyItems(db);
     const given = new Map((Array.isArray(ctx.body.lines) ? ctx.body.lines : []).filter((l) => l.counted !== '' && l.counted != null).map((l) => [Number(l.item_id), l]));
     const num = (v) => (v === '' || v == null ? null : Number(v));
