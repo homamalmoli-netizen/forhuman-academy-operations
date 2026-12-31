@@ -7,6 +7,7 @@ import { tx, audit } from './db.js';
 import { issueInvite } from './accounts.js';
 
 const ROLES = ['manager', 'shift_lead', 'trainer', 'employee'];
+const ROLE_DE = { manager: 'Filialleitung', shift_lead: 'Schichtführer', trainer: 'Trainer', employee: 'Mitarbeiter' };
 const MAX_BODY = 5 * 1024 * 1024;
 const now = () => new Date().toISOString();
 
@@ -131,6 +132,17 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
   // --- Mitarbeiter-Abgleich -------------------------------------------------------------
   const TOP = ['manager', 'shift_lead', 'trainer', 'employee'];
   const topRole = (roles) => TOP.find((r) => roles.includes(r)) || null;
+  // Was der Abgleich an den Rollen einer Person ändert – eine Quelle für Vorschau und Ausführung. Nur aktive Filialen mit
+  // POS-Zuordnung werden angefasst. Ohne Zuordnung der POS-Rolle bleiben vorhandene Rollen; nur Filialen kommen dazu
+  // (als Mitarbeiter) oder fallen weg.
+  function roleDiff(cid, userId, a) {
+    const has = (br) => db.prepare('SELECT role FROM memberships WHERE user_id = ? AND branch_id = ?').all(userId, br).map((m) => m.role).sort((x, y) => TOP.indexOf(x) - TOP.indexOf(y));
+    return db.prepare('SELECT id, name FROM branches WHERE company_id = ? AND active = 1 AND pos_store_id IS NOT NULL ORDER BY id').all(cid).map((b) => {
+      const from = has(b.id);
+      const to = !a.branches.includes(b.id) ? [] : !a.role ? (from.length ? from : ['employee']) : ['shift_lead', 'trainer'].includes(a.role) ? [a.role, 'employee'] : [a.role];
+      return { branch_id: b.id, branch: b.name, from: topRole(from), to: topRole(to), from_roles: from, to_roles: to };
+    }).filter((d) => d.from_roles.join() !== d.to_roles.join());
+  }
   async function staffPlan(cid) {
     const k = conn(cid);
     if (!k?.enabled) throw new HttpError(409, 'pos_not_enabled', 'POS-Anbindung dieser Gesellschaft ist ausgeschaltet');
@@ -150,7 +162,7 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     }
     const byRef = new Map(active.map((a) => [a.staff_ref, a]));
     const linked = db.prepare('SELECT id, pos_staff_ref, active, is_admin, display_name, pos_deactivated_at FROM users WHERE pos_company_id = ?').all(cid);
-    const plan = { update: [], fresh: [], lock: [], protected: [], conflicts: [], linked_active: 0, no_branch: 0, pos_roles: [...new Set(active.map((a) => a.pos_role).filter(Boolean))].sort(), role_map: map };
+    const plan = { update: [], fresh: [], lock: [], locks: [], protected: [], conflicts: [], linked_active: 0, no_branch: 0, pos_roles: [...new Set(active.map((a) => a.pos_role).filter(Boolean))].sort(), role_map: map };
     const linkedRefs = new Set();
     for (const u of linked) {
       linkedRefs.add(u.pos_staff_ref);
@@ -162,10 +174,8 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
       const posLocked = !u.active && !!u.pos_deactivated_at, manualLocked = !u.active && !u.pos_deactivated_at;
       if (u.active) plan.linked_active++;
       if (a && a.branches.length) {
-        const cur = db.prepare('SELECT m.branch_id, m.role FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ? AND b.company_id = ?').all(u.id, cid);
-        const from = topRole(cur.map((m) => m.role)), to = a.role || (from ?? 'employee');
-        plan.update.push({ ...a, user_id: u.id, reactivate: posLocked, manual_locked: manualLocked, role_from: from, role_to: to, old_name: u.display_name });
-      } else if (u.active) plan.lock.push(u.id); // fehlt im POS, dort deaktiviert oder ohne zugeordnete Filiale
+        plan.update.push({ ...a, user_id: u.id, reactivate: posLocked, manual_locked: manualLocked, changes: roleDiff(cid, u.id, a), old_name: u.display_name });
+      } else if (u.active) { plan.lock.push(u.id); plan.locks.push({ user_id: u.id, name: u.display_name }); } // fehlt im POS, dort deaktiviert oder ohne zugeordnete Filiale
     }
     for (const a of active) {
       if (linkedRefs.has(a.staff_ref)) continue;
@@ -178,10 +188,10 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
   route('GET', '/api/pos/connections/:company/staff', async (ctx) => {
     needAdmin(ctx); const c = company(ctx.params.company);
     const p = await staffPlan(c.id);
-    return { update: p.update.length, lock: p.lock.length, no_branch: p.no_branch, linked_active: p.linked_active, protected: p.protected.length, conflicts: p.conflicts,
+    return { update: p.update.length, lock: p.lock.length, locks: p.locks, no_branch: p.no_branch, linked_active: p.linked_active, protected: p.protected.length, conflicts: p.conflicts,
       reactivate: p.update.filter((a) => a.reactivate).length, pos_roles: p.pos_roles, role_map: p.role_map,
-      // Rollenwechsel je Person sichtbar machen (auch Hochstufung zur Leitung), bevor abgeglichen wird
-      role_changes: p.update.filter((a) => a.role_from !== a.role_to).map((a) => ({ user_id: a.user_id, name: name(a) || a.old_name, from: a.role_from, to: a.role_to })),
+      // Jeden Wechsel je Person und Filiale sichtbar machen (Filial- und Rollenverlust, Hochstufung zur Leitung), bevor abgeglichen wird
+      role_changes: p.update.flatMap((a) => a.changes.map((d) => ({ user_id: a.user_id, name: name(a) || a.old_name, ...d }))),
       fresh: p.fresh.map((a) => ({ staff_ref: a.staff_ref, name: name(a) || 'Mitarbeiter', pos_role: a.pos_role, role: a.role || 'employee', branch_ids: a.branches })),
       // vorhandene Konten der Gesellschaft ohne POS-Verknüpfung – die Zentrale ordnet zu, es wird nichts geraten
       unlinked: db.prepare(`SELECT DISTINCT u.id, u.display_name, u.username FROM users u JOIN memberships m ON m.user_id = u.id JOIN branches b ON b.id = m.branch_id
@@ -201,29 +211,27 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     const out = { created: 0, linked: 0, updated: 0, locked: 0, reactivated: 0, invites: [] };
     const taken = new Set(db.prepare('SELECT username FROM users').all().map((u) => u.username.toLowerCase()));
     tx(db, () => {
-      // Rollen in den Filialen dieser Gesellschaft. Ohne Zuordnung der POS-Rolle bleiben vorhandene Rollen unverändert;
-      // nur Filialen kommen dazu (als Mitarbeiter) oder fallen weg.
       const setRoles = (userId, a) => {
-        const inCompany = 'branch_id IN (SELECT id FROM branches WHERE company_id = ?)';
-        if (a.role) db.prepare(`DELETE FROM memberships WHERE user_id = ? AND ${inCompany}`).run(userId, c.id);
-        else db.prepare(`DELETE FROM memberships WHERE user_id = ? AND ${inCompany} AND branch_id NOT IN (${a.branches.map(() => '?').join(',')})`).run(userId, c.id, ...a.branches);
-        for (const br of a.branches) {
-          if (!a.role) { if (!db.prepare('SELECT 1 FROM memberships WHERE user_id = ? AND branch_id = ?').get(userId, br)) db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,'employee')").run(userId, br); continue; }
-          db.prepare('INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(userId, br, a.role);
-          if (a.role === 'shift_lead' || a.role === 'trainer') db.prepare("INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,'employee')").run(userId, br);
+        for (const d of roleDiff(c.id, userId, a)) {
+          db.prepare('DELETE FROM memberships WHERE user_id = ? AND branch_id = ?').run(userId, d.branch_id);
+          for (const r of d.to_roles) db.prepare('INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(userId, d.branch_id, r);
         }
       };
+      const linkLoss = [];
       // 1) vorhandene Konten verknüpfen (nur Konten ausschließlich dieser Gesellschaft, nie Betreiber oder Gesellschafts-Admins)
       for (const l of links) {
         const a = freshByRef.get(String(l?.staff_ref)), uid = Number(l?.user_id);
-        const t = db.prepare(`SELECT u.id FROM users u WHERE u.id = ? AND u.active = 1 AND u.is_admin = 0 AND u.pos_staff_ref IS NULL
+        const t = db.prepare(`SELECT u.id, u.display_name FROM users u WHERE u.id = ? AND u.active = 1 AND u.is_admin = 0 AND u.pos_staff_ref IS NULL
           AND NOT EXISTS (SELECT 1 FROM company_admins a WHERE a.user_id = u.id)
           AND NOT EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = u.id AND b.company_id <> ?)
           AND EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = u.id AND b.company_id = ?)`).get(uid, c.id, c.id);
         if (!a || !t) throw bad('link', 'Zuordnung ungültig: Konto oder POS-Mitarbeiter passt nicht zu dieser Gesellschaft');
+        for (const d of roleDiff(c.id, t.id, a)) if (d.from_roles.some((r) => !d.to_roles.includes(r))) linkLoss.push(`${t.display_name} – ${d.branch}: ${d.from_roles.map((r) => ROLE_DE[r]).join(', ')} → ${d.to_roles.map((r) => ROLE_DE[r]).join(', ') || 'kein Zugang'}`);
         db.prepare('UPDATE users SET pos_company_id = ?, pos_staff_ref = ?, display_name = COALESCE(NULLIF(?, \'\'), display_name) WHERE id = ?').run(c.id, a.staff_ref, name(a), t.id);
         setRoles(t.id, a); freshByRef.delete(a.staff_ref); out.linked++;
       }
+      // Welche Konten zugeordnet werden, steht erst jetzt fest: Verluste nennen und nur mit ausdrücklicher Bestätigung ausführen (Abbruch = nichts gespeichert)
+      if (linkLoss.length && b.confirm_link_loss !== true) throw new HttpError(409, 'link_role_loss', `Durch die Zuordnung gehen Rollen verloren: ${linkLoss.join('; ')}`);
       // 2) neue Konten nur für ausdrücklich gewählte (oder alle) – Zugang per Einladungscode, kein Passwort vom System
       for (const a of freshByRef.values()) {
         if (create !== 'all' && !create.includes(a.staff_ref)) continue;
@@ -253,12 +261,12 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     return { ...out, no_branch: p.no_branch, conflicts: p.conflicts, protected: p.protected.length };
   });
 
-  // Falsche Verknüpfung lösen (Konto bleibt bestehen, Rollen unverändert)
+  // Falsche Verknüpfung lösen (Konto bleibt bestehen, Rollen unverändert; eine POS-Sperre hebt weiter nur die Zentrale auf)
   route('POST', '/api/pos/staff/:user/unlink', (ctx) => {
     const actor = needAdmin(ctx), id = Number(ctx.params.user);
     const u = db.prepare('SELECT id, pos_company_id FROM users WHERE id = ? AND pos_staff_ref IS NOT NULL').get(id);
     if (!u) throw notFound();
-    db.prepare('UPDATE users SET pos_company_id = NULL, pos_staff_ref = NULL, pos_deactivated_at = NULL WHERE id = ?').run(id);
+    db.prepare('UPDATE users SET pos_company_id = NULL, pos_staff_ref = NULL WHERE id = ?').run(id);
     audit(db, { actor: actor.id, action: 'pos_staff_unlink', entity: 'user', id, payload: { company_id: u.pos_company_id } });
     return { ok: true };
   });

@@ -2426,11 +2426,12 @@ async function mUsers() {
   const kindName = { own: 'Eigene Gesellschaft', franchise: 'Franchisenehmer' };
   const bn = Object.fromEntries(branches.map((b) => [b.id, b.name]));
   return `<h1>${icon('user')} Benutzer & Filialen</h1><table class="tbl"><thead><tr><th>Name</th><th>Benutzer</th><th>Rollen</th></tr></thead><tbody>
-    ${users.map((u) => `<tr><td>${esc(u.display_name)}</td><td>${esc(u.username)}</td><td>${u.is_admin ? 'Admin' : u.memberships.map((m) => `${esc(bn[m.branch_id])}: ${esc(m.role)}`).join(', ')}</td></tr>`).join('')}</tbody></table>
+    ${users.map((u) => `<tr><td>${esc(u.display_name)}${u.pos_company_id ? ` <button class="small" data-action="pos-unlink" data-id="${u.id}" data-name="${esc(u.display_name)}">POS-Verknüpfung lösen</button>` : ''}</td><td>${esc(u.username)}</td><td>${u.is_admin ? 'Admin' : u.memberships.map((m) => `${esc(bn[m.branch_id])}: ${esc(m.role)}`).join(', ')}</td></tr>`).join('')}</tbody></table>
     <h2>Neuer Benutzer</h2><form data-submit="user-new" class="form"><div class="grid2"><label>Anzeigename<input name="display_name" required></label><label>Benutzername<input name="username" required pattern="[A-Za-z0-9._-]{3,40}"></label>
       <label>Startpasswort (min. 10 Zeichen)<input name="password" type="password" required minlength="10" autocomplete="new-password"></label>
       <label>Filiale<select name="branch_id">${branches.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>
       <label>Rolle<select name="role"><option value="employee">Mitarbeiter</option><option value="shift_lead">Schichtführer</option><option value="trainer">Trainer</option><option value="manager">Filialleitung</option></select></label></div>
+      ${posConns.some((c) => c.enabled) ? '<p class="note">Bei aktiver POS-Anbindung werden Mitarbeiter im POS angelegt.</p><label class="check"><input type="checkbox" name="emergency"> Notfallkonto trotz POS-Anbindung anlegen</label>' : ''}
       <button class="primary">${icon('add')} Anlegen</button></form>
     <h2>Datenschutz</h2><form data-submit="settings" class="form"><label>Fotos aufbewahren (Tage, 30–3650)<input name="photo_retention_days" type="number" min="30" max="3650" value="${esc(settings.photo_retention_days)}"></label><button class="primary">Speichern</button></form>
     <h2>Neue Filiale</h2><form data-submit="branch-new" class="form"><div class="grid2"><label>Kürzel<input name="code" required pattern="[a-z0-9-]{2,30}"></label><label>Name<input name="name" required></label>
@@ -2464,7 +2465,9 @@ async function mUsers() {
       ${pre ? `<form data-submit="pos-staff-sync" data-id="${c.company_id}" class="form pos-sync"><h3>Abgleich</h3><p>Wird aktualisiert: ${pre.update} · Wird wieder freigegeben: ${pre.reactivate} · Wird gesperrt (fehlt im POS oder ohne zugeordnete Filiale): ${pre.lock} von ${pre.linked_active} · Neue ohne zugeordnete Filiale: ${pre.no_branch}</p>
         ${pre.protected ? `<p class="note">Nicht angefasst: ${pre.protected} Betreiber-/Admin-Konto(en).</p>` : ''}
         ${pre.conflicts.length ? `<p class="bad-text">Übersprungen, weil das Konto Rollen in einer anderen Gesellschaft hat (Konto-Nr. ${pre.conflicts.map((n) => esc(n)).join(', ')}). Bitte dort klären.</p>` : ''}
-        ${pre.role_changes.length ? `<p><b>Rollen ändern sich:</b></p><ul class="plain">${pre.role_changes.map((r) => `<li>${esc(r.name)}: ${esc(roleName[r.from] || '–')} → ${esc(roleName[r.to])}</li>`).join('')}</ul>` : ''}
+        ${pre.role_changes.length ? `<p><b>Rollen ändern sich:</b></p><ul class="plain">${pre.role_changes.map((r) => `<li>${esc(r.name)} – ${esc(r.branch)}: ${esc(r.from_roles.map((x) => roleName[x]).join(', ') || 'kein Zugang')} → ${esc(r.to_roles.map((x) => roleName[x]).join(', ') || 'kein Zugang')}</li>`).join('')}</ul>` : ''}
+        ${pre.locks.length ? `<p><b>Werden gesperrt:</b> ${pre.locks.map((l) => esc(l.name)).join(', ')}</p>` : ''}
+        ${pre.unlinked.length ? `<p class="note">Ohne POS-Verknüpfung (der Abgleich ändert und sperrt sie nicht): ${pre.unlinked.map((l) => esc(l.display_name)).join(', ')}</p>` : ''}
         ${pre.fresh.length ? `<p>Neu im POS – bitte je Person wählen:</p>${pre.fresh.map((f) => `<label>${esc(f.name)} · ${esc(roleName[f.role])}<select name="p:${esc(f.staff_ref)}"><option value="skip">Jetzt nicht</option><option value="create">Neues Konto anlegen</option>${pre.unlinked.map((u) => `<option value="${u.id}">Vorhandenes Konto: ${esc(u.display_name)} (${esc(u.username)})</option>`).join('')}</select></label>`).join('')}` : '<p>Keine neuen Personen.</p>'}
         ${pre.lock > 0 && (pre.lock === pre.linked_active || (pre.lock > 3 && pre.lock * 2 > pre.linked_active)) ? '<label class="check"><input type="checkbox" name="confirm_mass_lock" required> Ich habe im POS und bei der Filialzuordnung geprüft, dass diese Konten gesperrt werden sollen</label>' : ''}
         <button class="primary">Jetzt abgleichen</button></form>
@@ -2589,6 +2592,7 @@ document.addEventListener('click', async (ev) => {
     if (A === 'health-upload') { const f = document.getElementById('health-upload'); if (f) { f.elements.type.value = el.dataset.type; f.scrollIntoView({ behavior: 'smooth', block: 'start' }); f.elements.issued_on.focus({ preventScroll: true }); } return; }
     if (A === 'staff-reset') { const r = await post(`/api/staff/${el.dataset.id}/reset`); S.lastInvite = { name: el.dataset.name, ...r }; S.flash = { type: 'ok', text: 'Neuer Code erstellt – altes Passwort ist ungültig.' }; return route(); }
     if (A === 'staff-active') { await post(`/api/staff/${el.dataset.id}/active`, { active: el.dataset.val === '1' }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
+    if (A === 'pos-unlink') { if (!confirm(`POS-Verknüpfung von ${el.dataset.name} lösen? Konto und Rollen bleiben, aber der POS-Abgleich ändert und sperrt es nicht mehr.`)) return; await post(`/api/pos/staff/${el.dataset.id}/unlink`); if (S.pos) S.pos.preview = {}; S.flash = { type: 'ok', text: 'POS-Verknüpfung gelöst' }; return route(); }
     if (A === 'presence') { await post('/api/presence', { branch: S.branch, shift: S.shift }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (A === 'task-start') { await post(`/api/tasks/${el.dataset.id}/start`); return route(); }
     if (A === 'clean-log') { await post('/api/cleaning/log', { branch: S.branch, area: el.dataset.area }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
@@ -2941,7 +2945,7 @@ document.addEventListener('submit', async (ev) => {
       }
       case 'media-edit': await api('PATCH', `/api/admin/media/${form.dataset.id}`, { title: fd.title, source: fd.source, replaces_id: fd.replaces_id }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'media-review': await post(`/api/admin/media/${form.dataset.id}/review`, { approve: submitter?.value === 'approve', no_people: !!fd.no_people, note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
-      case 'user-new': await post('/api/admin/users', { username: fd.username, display_name: fd.display_name, password: fd.password, memberships: [{ branch_id: Number(fd.branch_id), role: fd.role }] }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'user-new': await post('/api/admin/users', { username: fd.username, display_name: fd.display_name, password: fd.password, memberships: [{ branch_id: Number(fd.branch_id), role: fd.role }], ...(fd.emergency ? { emergency: true } : {}) }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'inventory': {
         const lines = Object.entries(fd).filter(([k, v]) => k.startsWith('c') && v !== '').map(([k, v]) => ({ item_id: Number(k.slice(1)), counted: v }));
         await api('PUT', '/api/inventory/lines', { branch: S.branch, lines });
@@ -3016,7 +3020,10 @@ document.addEventListener('submit', async (ev) => {
       case 'pos-staff-preview': S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); break;
       case 'pos-staff-sync': {
         const picks = Object.entries(fd).filter(([k]) => k.startsWith('p:')).map(([k, v]) => [k.slice(2), v]);
-        const r = await post(`/api/pos/connections/${form.dataset.id}/staff/sync`, { create: picks.filter(([, v]) => v === 'create').map(([k]) => k), links: picks.filter(([, v]) => /^\d+$/.test(v)).map(([k, v]) => ({ staff_ref: k, user_id: Number(v) })), confirm_mass_lock: !!fd.confirm_mass_lock });
+        const body = { create: picks.filter(([, v]) => v === 'create').map(([k]) => k), links: picks.filter(([, v]) => /^\d+$/.test(v)).map(([k, v]) => ({ staff_ref: k, user_id: Number(v) })), confirm_mass_lock: !!fd.confirm_mass_lock };
+        const run = (extra) => post(`/api/pos/connections/${form.dataset.id}/staff/sync`, { ...body, ...extra });
+        let r;
+        try { r = await run(); } catch (e) { if (e.body?.error !== 'link_role_loss') throw e; if (!confirm(`${e.message}\n\nTrotzdem abgleichen?`)) return; r = await run({ confirm_link_loss: true }); }
         delete S.pos.preview[form.dataset.id]; if (r.invites.length) S.pos.invites = [...(S.pos.invites || []), ...r.invites]; // noch nicht notierte Codes bleiben stehen
         S.flash = { type: 'ok', text: `Abgleich fertig: ${r.created} neu, ${r.linked} zugeordnet, ${r.updated} aktualisiert, ${r.locked} gesperrt, ${r.reactivated} wieder freigegeben` }; break; }
       case 'pos-roles': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { role_map: Object.fromEntries(Object.entries(fd).filter(([k, v]) => k.startsWith('r:') && v).map(([k, v]) => [k.slice(2), v])) }); S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); S.flash = { type: 'ok', text: tr('saved') }; break;
