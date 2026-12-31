@@ -19,7 +19,7 @@
 #     von keinem anderen systemd-Dienst benutzt. Sonst Abbruch, bevor irgendetwas verändert wird.
 #   - jeder Stand wird in releases/<commit> ausgepackt, dort getestet und erst danach umgeschaltet;
 #     schlägt der Schnelltest fehl, wird automatisch auf den vorigen Stand zurückgeschaltet.
-#     Bricht ein Lauf nach dem Umschalten ab, merkt sich .rueckfall den letzten geprüften Stand für den nächsten Lauf.
+#     Bricht ein Lauf nach dem Umschalten ab, merkt sich .rueckfall den letzten geprüften Stand; der nächste Lauf stellt ihn zuerst wieder her.
 #   - DEMO_MODE=1: Datenbank nur im Arbeitsspeicher, nur erfundene Daten. Keine Produktionsdatenbank, kein POS.
 #   - Standard nur 127.0.0.1 (Zugriff per https-Proxy mit Passwort, siehe docs/DEMO-SERVER.md); öffentlich nur mit --public.
 set -euo pipefail
@@ -152,8 +152,8 @@ ensure_host_key() {
   host_key_ok "$KNOWN_HOSTS" && return 0
   local tmp; tmp=$(mktemp "$KEY_DIR/.hosts.XXXXXX"); TMP_FILES+=("$tmp")
   ssh-keyscan -T 15 -p "$GITHUB_PORT" -t ed25519 "$GITHUB_HOST" 2>/dev/null > "$tmp" || true
-  [ -s "$tmp" ] || fail "$GITHUB_HOST ist nicht erreichbar (Internet oder Firewall, ausgehend Port $GITHUB_PORT). Die laufende App ist unverändert."
-  host_key_ok "$tmp" || fail "Der Host-Schlüssel von $GITHUB_HOST passt NICHT zum hinterlegten Fingerabdruck. Nicht weitermachen und Hilfe holen. Die laufende App ist unverändert."
+  [ -s "$tmp" ] || fail "$GITHUB_HOST ist nicht erreichbar (Internet oder Firewall, ausgehend Port $GITHUB_PORT). $APP_NOTE"
+  host_key_ok "$tmp" || fail "Der Host-Schlüssel von $GITHUB_HOST passt NICHT zum hinterlegten Fingerabdruck. Nicht weitermachen und Hilfe holen. $APP_NOTE"
   mv -f -- "$tmp" "$KNOWN_HOSTS"
 }
 
@@ -188,10 +188,10 @@ ensure_access() {
   if ! git ls-remote --exit-code "$REPO" refs/heads/main >/dev/null 2>"$err"; then
     if grep -qiE 'permission denied|repository not found' "$err"; then
       show_key
-      fail "Noch kein Zugang zu GitHub. Die laufende App ist unverändert."
+      fail "Noch kein Zugang zu GitHub. $APP_NOTE"
     fi
     tail -n 3 "$err" | sed 's/^/  /' >&2
-    fail "GitHub antwortet nicht wie erwartet. Die laufende App ist unverändert."
+    fail "GitHub antwortet nicht wie erwartet. $APP_NOTE"
   fi
   # Darf der Schlüssel schreiben? Dann meldet der Schreibdienst seinen Stand (Länge + Commit). Es wird nichts gesendet.
   # Weiter geht es nur, wenn GitHub das Schreiben ausdrücklich ablehnt. Keine oder eine unklare Antwort zählt nicht als „nur lesen“.
@@ -200,12 +200,72 @@ ensure_access() {
     [ "$try" -eq 1 ] || sleep 2
     answer=$(timeout --foreground -k 5 "$GITHUB_TIMEOUT" ssh "${ssh_opts[@]}" "$GITHUB_USER@$GITHUB_HOST" "git-receive-pack '$GITHUB_PATH.git'" </dev/null 2>"$err" | head -c 44 | tr -d '\0' || true)
     if [[ "$answer" =~ ^[0-9a-f]{44}$ ]]; then
-      fail "Der Schlüssel darf bei GitHub auch schreiben. Bitte unter Settings → Deploy keys löschen und ohne „Allow write access“ neu eintragen. Die laufende App ist unverändert."
+      fail "Der Schlüssel darf bei GitHub auch schreiben. Bitte unter Settings → Deploy keys löschen und ohne „Allow write access“ neu eintragen. $APP_NOTE"
     fi
     if [ -z "$answer" ] && grep -qiE '^ERROR: .*(read[- ]only|denied to )' "$err"; then return 0; fi
   done
   tail -n 3 "$err" | sed 's/^/  /' >&2
-  fail "Es ließ sich nicht prüfen, ob der Schlüssel nur lesen darf (Verbindung gestört?). In ein paar Minuten noch einmal starten. Die laufende App ist unverändert."
+  fail "Es ließ sich nicht prüfen, ob der Schlüssel nur lesen darf (Verbindung gestört?). In ein paar Minuten noch einmal starten. $APP_NOTE"
+}
+
+# --- Rückfall ---------------------------------------------------------------------------
+# .rueckfall gibt es nur zwischen Umschalten und bestandenem Schnelltest. Liegt sie beim Start noch da, wurde der letzte
+# Lauf abgebrochen: „current“ ist dann ungeprüft. In der Datei steht der letzte geprüfte Stand (leer = es gab noch keinen).
+FALLBACK="$DIR/.rueckfall"
+APP_NOTE="Die laufende App ist unverändert."
+
+smoke() {
+  local ok=0 _ jar fails=0
+  for _ in $(seq 1 20); do curl -fsS -o /dev/null "http://127.0.0.1:$PORT/" && { ok=1; break; }; sleep 1; done
+  [ "$ok" -eq 1 ] || { echo "  ✗ Demo antwortet nicht"; return 1; }
+  jar=$(mktemp); TMP_FILES+=("$jar")
+  local desc role path
+  while IFS='|' read -r desc role path; do
+    if curl -fsS -c "$jar" -b "$jar" -H 'x-fh-request: 1' -H 'content-type: application/json' -d "{\"persona\":\"$role\"}" "http://127.0.0.1:$PORT/api/demo/session" >/dev/null \
+      && curl -fsS -b "$jar" -H 'x-fh-request: 1' "http://127.0.0.1:$PORT$path" >/dev/null; then echo "  ✓ $desc"; else echo "  ✗ $desc"; fails=$((fails+1)); fi
+  done <<'LIST'
+Anmeldung Mitarbeiter|employee_halle|/api/me
+Aufgaben (Mitarbeiter)|employee_halle|/api/tasks/overview?branch=1
+Akademie Deutsch|employee_halle|/api/train?branch=1&lang=de
+Akademie Arabisch|employee_halle|/api/train?branch=1&lang=ar
+Abschlussprüfung (Status)|employee_halle|/api/train/final?branch=1
+Leitung: Nachbestellliste|manager_halle|/api/stock/reorder?branch=1
+Leitung: Lagerbestand & Reichweite|manager_halle|/api/stock/overview?branch=1
+Betreiber: Material|admin|/api/materials
+Betreiber: Medienverwaltung|admin|/api/admin/media-library
+LIST
+  rm -f "$jar"
+  [ "$fails" -eq 0 ]
+}
+
+go_back() { # $1 = geprüftes Release; leer = keins: Dienst aus, auch nach einem Neustart des Servers
+  if [ -n "$1" ]; then
+    ln -sfn "$1" "$DIR/.current-new"; mv -T -- "$DIR/.current-new" "$DIR/current"
+    systemctl restart "$SERVICE" || true
+    if smoke; then echo "  vorheriger Stand läuft wieder"; else echo "  ACHTUNG: auch der vorherige Stand antwortet nicht"; fi
+  else
+    if [ -f "$UNIT_TARGET/$SERVICE.service" ]; then systemctl disable --now "$SERVICE" || fail "Der Dienst $SERVICE ließ sich nicht abschalten. Bitte Hilfe holen: Es läuft vielleicht ein ungeprüfter Stand."; fi
+    rm -f -- "$DIR/current"
+    echo "  Die Demo ist abgeschaltet: Es gibt noch keinen geprüften Stand."
+  fi
+  rm -f -- "$FALLBACK"   # zuletzt: Bricht das Zurückschalten ab, holt der nächste Lauf es nach
+}
+
+repair() {
+  if [ ! -f "$FALLBACK" ] || [ -L "$FALLBACK" ]; then return 0; fi
+  local good; good=$(head -n1 "$FALLBACK")
+  if [ -n "$good" ] && { [[ ! "$good" =~ ^$DIR/releases/[0-9a-f]{40}$ ]] || [ ! -d "$good" ]; }; then
+    APP_NOTE="ACHTUNG: Der letzte Lauf wurde abgebrochen und sein Rückfall fehlt. Es läuft vielleicht der neue, ungeprüfte Stand."
+    echo "  $APP_NOTE"
+  elif [ "$ACCESS_ONLY" -eq 1 ]; then
+    APP_NOTE="ACHTUNG: Der letzte Lauf wurde abgebrochen. Es läuft vielleicht der neue, ungeprüfte Stand. Bitte das Skript ohne --check-access starten."
+    echo "  $APP_NOTE"
+  else
+    say "Der letzte Lauf wurde abgebrochen – zuerst zurück auf den geprüften Stand"
+    go_back "$good"
+    if [ -n "$good" ]; then APP_NOTE="Die App steht wieder auf dem letzten geprüften Stand (${good##*/})."
+    else APP_NOTE="Die Demo ist abgeschaltet, es gibt noch keinen geprüften Stand."; fi
+  fi
 }
 
 check_dir
@@ -215,6 +275,8 @@ if [ "$CHECK_ONLY" -eq 1 ]; then echo "OK: $DIR ist als Demo-Ordner zulässig"; 
 command -v git >/dev/null || fail "git fehlt (Ubuntu/Debian: apt install -y git)"
 command -v curl >/dev/null || fail "curl fehlt (Ubuntu/Debian: apt install -y curl)"
 command -v tar >/dev/null || fail "tar fehlt"
+
+repair
 
 say "Zugang zu GitHub prüfen (nur lesen)"
 ensure_access
@@ -287,20 +349,14 @@ if [ "$RUN_TESTS" -eq 1 ]; then
   if ! ( cd "$REL" && sudo -u fhdemo env HOME=/tmp "$NODE_BIN" --no-warnings --test --test-reporter=tap test/*.test.js > "$TEST_LOG" 2>&1 ); then
     tail -n 20 "$TEST_LOG"
     [ "$NEW_REL" -eq 1 ] && rm -rf -- "$REL"
-    fail "Tests fehlgeschlagen – die laufende Demo bleibt unverändert"
+    fail "Tests fehlgeschlagen. $APP_NOTE"
   fi
   grep -E '^# (pass|fail)' "$TEST_LOG" || true
 fi
 
 PREV=$(readlink "$DIR/current" 2>/dev/null || true)
-# .rueckfall gibt es nur zwischen Umschalten und bestandenem Schnelltest. Liegt sie noch da, wurde der letzte Lauf
-# abgebrochen: „current“ ist dann ungeprüft, der Rückfall ist der dort notierte Stand (leer = es gab noch keinen).
-FALLBACK="$DIR/.rueckfall"
-if [ -f "$FALLBACK" ] && [ ! -L "$FALLBACK" ]; then
-  PREV=$(head -n1 "$FALLBACK")
-  if [[ ! "$PREV" =~ ^$DIR/releases/[0-9a-f]{40}$ ]] || [ ! -d "$PREV" ]; then PREV=""; fi
-  echo "  Der letzte Lauf wurde vor dem Schnelltest abgebrochen. Rückfall: ${PREV:-keiner}"
-fi
+# Nur wenn der notierte Rückfall fehlte (siehe repair): „current“ ist ungeprüft und taugt nicht als Rückfall
+[ ! -e "$FALLBACK" ] || PREV=""
 printf '%s\n' "$PREV" > "$FALLBACK.neu"
 mv -T -- "$FALLBACK.neu" "$FALLBACK"
 say "Umschalten auf ${SHA:0:7}${PREV:+ (vorher ${PREV##*/})}"
@@ -336,42 +392,11 @@ systemctl daemon-reload
 systemctl enable --quiet "$SERVICE"
 systemctl restart "$SERVICE"
 
-smoke() {
-  local ok=0 _ jar fails=0
-  for _ in $(seq 1 20); do curl -fsS -o /dev/null "http://127.0.0.1:$PORT/" && { ok=1; break; }; sleep 1; done
-  [ "$ok" -eq 1 ] || { echo "  ✗ Demo antwortet nicht"; return 1; }
-  jar=$(mktemp); TMP_FILES+=("$jar")
-  local desc role path
-  while IFS='|' read -r desc role path; do
-    if curl -fsS -c "$jar" -b "$jar" -H 'x-fh-request: 1' -H 'content-type: application/json' -d "{\"persona\":\"$role\"}" "http://127.0.0.1:$PORT/api/demo/session" >/dev/null \
-      && curl -fsS -b "$jar" -H 'x-fh-request: 1' "http://127.0.0.1:$PORT$path" >/dev/null; then echo "  ✓ $desc"; else echo "  ✗ $desc"; fails=$((fails+1)); fi
-  done <<'LIST'
-Anmeldung Mitarbeiter|employee_halle|/api/me
-Aufgaben (Mitarbeiter)|employee_halle|/api/tasks/overview?branch=1
-Akademie Deutsch|employee_halle|/api/train?branch=1&lang=de
-Akademie Arabisch|employee_halle|/api/train?branch=1&lang=ar
-Abschlussprüfung (Status)|employee_halle|/api/train/final?branch=1
-Leitung: Nachbestellliste|manager_halle|/api/stock/reorder?branch=1
-Leitung: Lagerbestand & Reichweite|manager_halle|/api/stock/overview?branch=1
-Betreiber: Material|admin|/api/materials
-Betreiber: Medienverwaltung|admin|/api/admin/media-library
-LIST
-  rm -f "$jar"
-  [ "$fails" -eq 0 ]
-}
-
 say "Schnelltest"
 if ! smoke; then
   journalctl -u "$SERVICE" -n 30 --no-pager || true
-  if [ -n "$PREV" ] && [ -d "$PREV" ]; then
-    say "Zurückschalten auf ${PREV##*/}"
-    ln -sfn "$PREV" "$DIR/.current-new"; mv -T -- "$DIR/.current-new" "$DIR/current"
-    rm -f -- "$FALLBACK"
-    systemctl restart "$SERVICE"
-    if smoke; then echo "  vorheriger Stand läuft wieder"; else echo "  ACHTUNG: auch der vorherige Stand antwortet nicht"; fi
-  else
-    systemctl stop "$SERVICE" || true
-  fi
+  if [ -d "$PREV" ]; then say "Zurückschalten auf ${PREV##*/}"; else PREV=""; fi
+  go_back "$PREV"
   fail "Schnelltest fehlgeschlagen – neuer Stand ${SHA:0:7} ist NICHT aktiv"
 fi
 rm -f -- "$FALLBACK"

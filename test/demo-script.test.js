@@ -127,42 +127,58 @@ describe('Anleitung SERVER-ZUGANG.md', { skip: !hasTools && 'bash/git fehlt' }, 
     }
   });
 
-  test('Fall A: Sicherung (A2, A3), Update und Rückweg (R1–R6) laufen genau so, wie sie dastehen', () => {
+  // „ab“: So oft wird der Rückweg begonnen und nach so vielen Schritten abgebrochen, bevor er bei R1 neu startet.
+  for (const [lage, ab] of [['in einem Zug', []], ['zweimal hintereinander', [6]], ['nach R3 abgebrochen, neu ab R1', [3]], ['nach R4 abgebrochen, neu ab R1', [4]]])
+  test(`Fall A: Sicherung (A2, A3), Update (A5) und Rückweg (R1–R6) laufen genau so, wie sie dastehen – ${lage}`, () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'fh-rueckweg-')));
     try {
       const app = join(base, 'app'), data = join(base, 'data'), backups = join(base, 'backups'), bin = join(base, 'bin'), log = join(base, 'log');
       for (const d of [join(app, 'scripts'), join(data, 'uploads'), bin]) mkdirSync(d, { recursive: true });
       const stub = (n, body) => writeFileSync(join(bin, n), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
       stub('sudo', 'exec "$@"'); stub('sleep', ':'); stub('curl', 'echo 200'); stub('chown', `echo "chown $*" >> '${log}'`);
-      stub('systemctl', `echo "systemctl $*" >> '${log}'; case "$1" in stop) echo inactive > '${base}/dienst' ;; start|restart) echo active > '${base}/dienst' ;; is-active) cat '${base}/dienst' ;; esac`);
+      stub('systemctl', `echo "systemctl $*" >> '${log}'; case "$1" in stop) echo inactive > '${base}/dienst' ;; start|restart) echo active > '${base}/dienst' ;; is-active) cat '${base}/dienst' ;; show) echo appdienst ;; esac`);
       const env = { PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`, HOME: base, LANG: 'C.UTF-8' };
       const go = (cmd) => { const r = spawnSync('bash', ['-c', cmd.replaceAll('/opt/forhuman-academy', app).replaceAll('/var/lib/forhuman', data).replaceAll('/var/backups/forhuman', backups)], { env, encoding: 'utf8' }); return r.stdout + r.stderr; };
       const section = (from, to) => { const a = doc.indexOf(from), b = doc.indexOf(to, a + 1); assert.ok(a >= 0 && b > a, from); return boxes(doc.slice(a, b)); };
       const git = (...a) => execFileSync('git', ['-C', app, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' }).trim();
-      const sql = (q) => execFileSync(process.execPath, ['--no-warnings', '-e', "const { DatabaseSync } = require('node:sqlite'); const d = new DatabaseSync(process.argv[1]); if (process.argv[2].startsWith('SELECT')) console.log(JSON.stringify(d.prepare(process.argv[2]).all())); else d.exec(process.argv[2]); d.close();", join(data, 'app.db'), q], { encoding: 'utf8' }).trim();
-      for (const f of ['backup.js', 'restore.js']) writeFileSync(join(app, 'scripts', f), readFileSync(join(root, 'scripts', f)));
+      const sql = (q, f = 'app.db') => execFileSync(process.execPath, ['--no-warnings', '-e', "const { DatabaseSync } = require('node:sqlite'); const d = new DatabaseSync(process.argv[1]); if (process.argv[2].startsWith('SELECT')) console.log(JSON.stringify(d.prepare(process.argv[2]).all())); else d.exec(process.argv[2]); d.close();", join(data, f), q], { encoding: 'utf8' }).trim();
+      const neu = (f) => writeFileSync(join(app, 'scripts', f), readFileSync(join(root, 'scripts', f)));
+      // Ausgangsstand wie auf dem Server: mit dem alten restore.js, das die -wal löscht
+      neu('backup.js'); writeFileSync(join(app, 'scripts/restore.js'), readFileSync(join(root, 'test/fixtures/restore-alt.js')));
       writeFileSync(join(app, 'package.json'), '{"type":"module"}'); writeFileSync(join(app, 'code.txt'), 'alt');
       execFileSync('git', ['init', '-q', '-b', 'main', app]); git('add', '-A'); git('commit', '-qm', 'alt'); const alt = git('rev-parse', 'HEAD');
+      const origin = join(base, 'origin.git'); execFileSync('git', ['clone', '-q', '--bare', app, origin]); git('remote', 'add', 'origin', origin);
       sql("CREATE TABLE users (n TEXT); CREATE TABLE branches (n TEXT); CREATE TABLE task_occurrences (n TEXT); INSERT INTO users VALUES ('DEMO alt')");
       writeFileSync(join(data, 'uploads', 'a.jpg'), 'alt'); writeFileSync(join(base, 'dienst'), 'active');
 
+      assert.match(boxes(doc.slice(doc.indexOf('**A1.'), doc.indexOf('**A2.')))[0], /User=/, 'A1 zeigt den Dienstbenutzer');
       const a2 = section('**A2.', '**A3.'); assert.equal(a2.length, 1); assert.equal(go(a2[0]), 'Ende\n');
       writeFileSync(join(app, 'code.txt'), 'von Hand'); assert.match(go(a2[0]), /code\.txt/); git('checkout', '-q', '--', 'code.txt');
       const a3 = section('**A3.', '**A4.'); assert.equal(a3.length, 2); go(a3[0]); const noted = go(a3[1]);
       assert.match(noted, new RegExp(`^Sicherung: ${backups}/\\d{4}-\\S+\nStand: ${alt}\n$`));
 
-      // Update: neuer Code, umgebaute Datenbank, neues Foto
-      writeFileSync(join(app, 'code.txt'), 'neu'); git('commit', '-qam', 'neu');
+      // Update: neuer Code mit neuem restore.js, umgebaute Datenbank, neues Foto
+      writeFileSync(join(app, 'code.txt'), 'neu'); neu('restore.js'); git('commit', '-qam', 'neu'); git('push', '-q', 'origin', 'HEAD:main'); git('reset', '-q', '--hard', alt);
+      const a5 = section('**A5.', '### Später aktualisieren (Fall A)'); assert.match(go(a5[0]), /Neu gestartet/); assert.equal(readFileSync(join(app, 'code.txt'), 'utf8'), 'neu');
       sql('ALTER TABLE users ADD COLUMN neu TEXT'); writeFileSync(join(data, 'uploads', 'a.jpg'), 'neu');
+      // Der Server schließt die Datenbank beim Stoppen nicht: letzte Einträge stehen nur in der -wal
+      spawnSync(process.execPath, ['--no-warnings', '-e', "const { DatabaseSync } = require('node:sqlite'); const d = new DatabaseSync(process.argv[1]); d.exec(\"PRAGMA journal_mode=WAL; INSERT INTO users (n) VALUES ('DEMO letzter Eintrag')\"); process.kill(process.pid, 'SIGKILL');", join(data, 'app.db')]);
+      assert.ok(statSync(join(data, 'app.db-wal')).size > 0, 'offene, gefüllte -wal');
 
       const back = section('### Zurück zum alten Stand (Fall A)', '## Fall B'); assert.equal(back.length, 6);
+      const daten = back.findIndex((x) => x.includes('restore.js')), code = back.findIndex((x) => x.includes('reset --hard'));
+      assert.ok(daten > 0 && daten < code, 'erst die Daten, dann der Code');
+      for (const n of ab) back.slice(0, n).forEach(go);
+      writeFileSync(log, '');
       const out = back.map(go);
-      assert.equal(out[0], noted); assert.match(out[1], /^inactive$/m); assert.match(out[2], /HEAD is now at/);
-      assert.match(out[3], /Integrität ok[\s\S]*Wiederhergestellt\./); assert.equal(out[4], 'Rechte ok\n'); assert.equal(out[5], 'active\n200\n');
+      assert.equal(out[0], noted); assert.match(out[1], /^inactive$/m); assert.match(out[code], /HEAD is now at/);
+      assert.match(out[daten], /Integrität ok[\s\S]*Wiederhergestellt\./); assert.equal(out[4], 'Rechte ok\n'); assert.equal(out[5], 'active\n200\n');
       assert.equal(git('rev-parse', 'HEAD'), alt); assert.equal(readFileSync(join(app, 'code.txt'), 'utf8'), 'alt');
       assert.equal(sql('SELECT * FROM users'), '[{"n":"DEMO alt"}]'); assert.equal(readFileSync(join(data, 'uploads', 'a.jpg'), 'utf8'), 'alt');
+      const copies = readdirSync(data).filter((f) => /^app\.db\.vor-restore-.*Z$/.test(f)).map((f) => sql('SELECT n FROM users', f));
+      assert.ok(copies.some((c) => c.includes('DEMO letzter Eintrag')), `letzte Einträge fehlen in der Kopie: ${copies}`);
       const l = readFileSync(log, 'utf8');
-      assert.ok(l.includes(`chown -R forhuman:forhuman ${data}\n`)); assert.ok(l.indexOf('systemctl stop') < l.indexOf('chown -R forhuman') && l.indexOf('chown -R forhuman') < l.indexOf('systemctl start'));
+      assert.ok(l.includes(`chown -R appdienst: ${data}\n`), 'Dienstbenutzer aus systemd, nicht fest'); assert.ok(l.indexOf('systemctl stop') < l.indexOf('chown -R appdienst') && l.indexOf('chown -R appdienst') < l.indexOf('systemctl start'));
     } finally { rmSync(base, { recursive: true, force: true }); }
   });
 });
@@ -235,7 +251,7 @@ esac
     sh('systemctl', `echo "systemctl $*" >> '${base}/calls'
 stop() { [ -f '${base}/pid' ] && kill "$(cat '${base}/pid')" 2>/dev/null; rm -f '${base}/pid'; sleep 0.2; }
 case "$1" in
-  stop) stop ;;
+  stop|disable) stop ;;
   restart) stop; U='${units}/forhuman-academy-demo.service'; cd "$(sed -n 's/^WorkingDirectory=//p' "$U")" || exit 1
     env $(sed -n 's/^Environment=//p' "$U") node server/index.js >/dev/null 2>&1 & echo $! > '${base}/pid'
     if [ -e '${base}/abbruch' ]; then rm '${base}/abbruch'; kill -HUP $PPID; fi ;; # Verbindung weg, bevor der Schnelltest lief
@@ -351,6 +367,39 @@ exit 0`);
     assert.equal(readlinkSync(join(demo(), 'current')), cur);
     assert.equal(existsSync(join(demo(), '.rueckfall')), false);
     assert.equal((await fetch(`http://127.0.0.1:${appPort}/`)).status, 200);
+  });
+
+  test('Abbruch, danach scheitert der nächste Lauf früh: geprüfter Stand läuft wieder, --check-access warnt nur', { timeout: 90000 }, async () => {
+    const cur = readlinkSync(join(demo(), 'current'));
+    const sha = commit('4c', `${APP}// ungeprüft\n`);
+    writeFileSync(join(base, 'abbruch'), ''); assert.equal(run().status, 143);
+    const before = calls();
+    const c = run(['--check-access']);
+    assert.equal(c.status, 0, c.stderr); assert.match(c.stdout, /ungeprüfte/); assert.equal(calls(), before, 'nur prüfen heißt nur prüfen');
+    deny(); const c2 = run(['--check-access']);
+    assert.equal(c2.status, 1); assert.match(c2.stderr, /ungeprüfte/); assert.doesNotMatch(c2.stderr, /App ist unverändert/); assert.equal(calls(), before);
+    assert.ok(readlinkSync(join(demo(), 'current')).endsWith(sha));
+    const r = run(); allow();
+    assert.equal(r.status, 1); assert.match(r.stderr, /Noch kein Zugang/); assert.match(r.stderr, /letzten geprüften Stand/); assert.doesNotMatch(r.stderr, /unverändert/);
+    assert.equal(readlinkSync(join(demo(), 'current')), cur); assert.equal(existsSync(join(demo(), '.rueckfall')), false);
+    assert.match(calls().slice(before.length), /systemctl restart/);
+    assert.equal((await fetch(`http://127.0.0.1:${appPort}/`)).status, 200);
+  });
+
+  test('erste Installation scheitert oder bricht ab: Dienst ist aus und startet auch nach einem Neustart nicht', { timeout: 90000 }, async () => {
+    const old = env; env = { ...env, DEMO_DIR: join(base, 'forhuman-academy-demo-erst') };
+    const off = async (from, r) => {
+      assert.match(calls().slice(from), /systemctl disable --now forhuman-academy-demo/, r.stdout + r.stderr);
+      assert.equal(existsSync(join(env.DEMO_DIR, 'current')), false); assert.equal(existsSync(join(env.DEMO_DIR, '.rueckfall')), false);
+      await assert.rejects(fetch(`http://127.0.0.1:${appPort}/`));
+    };
+    commit('4d', 'process.exit(3);\n');
+    let from = calls().length; const r1 = run();
+    assert.equal(r1.status, 1); await off(from, r1);
+    commit('4e', APP); writeFileSync(join(base, 'abbruch'), ''); assert.equal(run().status, 143);
+    deny(); from = calls().length; const r2 = run(); allow();
+    assert.equal(r2.status, 1); assert.match(r2.stderr, /noch keinen geprüften Stand/); await off(from, r2);
+    env = old;
   });
 
   test('erste Installation ohne vorhandenen Ordner', () => {

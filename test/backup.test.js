@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, writeFileSync, mkdirSync, readFileSync, existsSync, chownSync, chmodSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,9 +58,44 @@ syncBuiltinESMExports();`);
   restore();
   for (const f of [file, up, join(up, 'b'), join(up, 'b', 'a.jpg')]) { const s = statSync(f); assert.deepEqual([s.uid, s.gid], want, f); }
   const lines = readFileSync(log, 'utf8').trim().split('\n');
-  assert.equal(lines.length, 4, 'Datenbank, Fotoordner, Unterordner, Foto'); for (const l of lines) assert.ok(l.endsWith(` ${want.join(':')}`), l);
+  assert.equal(lines.length, 6, 'Datenbank, Fotoordner, Unterordner, Foto, Kopie der alten Datenbank und -wal'); for (const l of lines) assert.ok(l.endsWith(` ${want.join(':')}`), l);
   assert.equal(statSync(file).mode & 0o777, 0o600); assert.equal(statSync(up).mode & 0o777, 0o700);
   const names = readdirSync(dir);
   assert.ok(names.some((f) => /^app\.db\.vor-restore-.*-wal$/.test(f))); assert.equal(names.includes('app.db-wal'), false);
   assert.equal(names.some((f) => f.includes('.neu-')), false);
+});
+
+test('Restore: harter Abbruch an jeder Stelle, dann zweiter Lauf: alte Datenbank, -wal und Fotos bleiben zusammen', { timeout: 120000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fh-abbruch-'));
+  const src = join(dir, 'backup'), hook = join(dir, 'hook.mjs');
+  mkdirSync(join(src, 'uploads'), { recursive: true }); writeFileSync(join(src, 'uploads', 'a.jpg'), 'BACKUP');
+  const node = (...a) => spawnSync(process.execPath, ['--no-warnings', ...a], { encoding: 'utf8' });
+  const js = (code, ...a) => node('-e', `const { DatabaseSync } = require('node:sqlite'); const d = new DatabaseSync(process.argv[1]); ${code}`, ...a);
+  const schema = 'CREATE TABLE users (n TEXT); CREATE TABLE branches (n TEXT); CREATE TABLE task_occurrences (n TEXT);';
+  js(`d.exec("${schema} INSERT INTO users VALUES ('BACKUP')"); d.close()`, join(src, 'app.db'));
+  const read = (f) => js("console.log(d.prepare('SELECT n FROM users').all().map((x) => x.n).join()); d.close()", f).stdout.trim();
+  // Beendet den Prozess hart vor der N-ten verändernden Dateiaktion
+  writeFileSync(hook, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+let n = 0;
+for (const f of ['renameSync', 'rmSync', 'copyFileSync', 'cpSync', 'writeFileSync', 'lchownSync', 'chmodSync']) { const real = fs[f]; fs[f] = (...a) => { if (++n === Number(process.env.KILL)) process.kill(process.pid, 'SIGKILL'); return real(...a); }; }
+syncBuiltinESMExports();`);
+  let kills = 0;
+  for (let k = 1; ; k++) {
+    const data = join(dir, `d${k}`), file = join(data, 'app.db'), up = join(data, 'uploads');
+    mkdirSync(up, { recursive: true }); writeFileSync(join(up, 'a.jpg'), 'ALT');
+    js(`d.exec("PRAGMA journal_mode=WAL; ${schema}"); d.exec('PRAGMA wal_checkpoint(TRUNCATE)'); d.exec("INSERT INTO users VALUES ('LETZTER')"); process.kill(process.pid, 'SIGKILL')`, file);
+    assert.ok(statSync(`${file}-wal`).size > 0);
+    const env = { ...process.env, DATABASE_FILE: file, UPLOAD_DIR: up };
+    const go = (KILL) => spawnSync(process.execPath, ['--no-warnings', '--import', hook, 'scripts/restore.js', src, '--ja'], { env: { ...env, KILL }, encoding: 'utf8' });
+    const first = go(String(k)); if (first.signal === 'SIGKILL') { kills++; const second = go('0'); assert.equal(second.status, 0, `Abbruch ${k}: ${second.stderr}`); } else assert.equal(first.status, 0, first.stderr);
+    const names = readdirSync(data), info = `Abbruch ${k}: ${names.join(' ')}`;
+    assert.equal(read(file), 'BACKUP', info); assert.equal(readFileSync(join(up, 'a.jpg'), 'utf8'), 'BACKUP', info);
+    assert.deepEqual(names.filter((f) => /\.neu-|laeuft/.test(f)), [], info);
+    // Jede Kopie ist für sich vollständig; die mit den letzten Einträgen hat unter demselben Zeitstempel auch die alten Fotos
+    const sets = names.filter((f) => /^app\.db\.vor-restore-.*Z$/.test(f)).map((f) => [f.replace('app.db.vor-restore-', ''), read(join(data, f))]);
+    for (const [s, v] of sets) assert.ok(v === 'LETZTER' || v === 'BACKUP', `${info}: Kopie ${s} unvollständig („${v}“)`);
+    assert.ok(sets.some(([s, v]) => { const f = join(data, `uploads.vor-restore-${s}`, 'a.jpg'); return v === 'LETZTER' && existsSync(f) && readFileSync(f, 'utf8') === 'ALT'; }), info);
+    if (first.signal !== 'SIGKILL') break;
+  }
+  assert.ok(kills >= 8, `nur ${kills} Abbruchstellen geprüft`);
 });

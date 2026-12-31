@@ -83,11 +83,11 @@ Nichts löschen und den Ordner nicht neu anlegen.
 **A1. Prüfen, wo die Daten liegen**
 
 ```
-sudo systemctl cat forhuman-academy | grep -E 'DATABASE_FILE|UPLOAD_DIR|WorkingDirectory'
+sudo systemctl cat forhuman-academy | grep -E 'User=|DATABASE_FILE|UPLOAD_DIR|WorkingDirectory'
 ```
 
-**Das musst du sehen:** `DATABASE_FILE=/var/lib/forhuman/app.db`, `UPLOAD_DIR=/var/lib/forhuman/uploads` und `WorkingDirectory=/opt/forhuman-academy`.
-Steht dort etwas anderes: **anhalten** und nachfragen.
+**Das musst du sehen:** `DATABASE_FILE=/var/lib/forhuman/app.db`, `UPLOAD_DIR=/var/lib/forhuman/uploads`, `WorkingDirectory=/opt/forhuman-academy` und eine Zeile mit `User=`. Dahinter steht der Benutzer der App, meist `forhuman`. Ein anderer Name ist in Ordnung.
+Fehlt eine Zeile oder steht dort ein anderer Ordner: **anhalten** und nachfragen.
 
 **A2. Prüfen, ob am Code von Hand etwas geändert wurde**
 
@@ -180,6 +180,7 @@ Nur wenn nach **A5** die App nicht richtig läuft. Alter Code **und** Sicherung 
 
 - Alles, was nach der Sicherung aus A3 eingetragen wurde, ist danach nicht mehr in der App. Es bleibt als Kopie auf dem Server.
 - Vorher **keine** neue Sicherung machen: Der Rückweg nimmt immer die letzte.
+- Verbindung weg, bevor R6 fertig ist? Einfach wieder bei **R1** anfangen. Nach R6 nicht noch einmal machen.
 
 **R1. Nachsehen, wohin es zurückgeht**
 
@@ -197,7 +198,15 @@ sudo systemctl stop forhuman-academy; systemctl is-active forhuman-academy
 
 **Das musst du sehen:** `inactive` oder `failed`. Steht dort `active`: anhalten.
 
-**R3. Alten Code zurückholen**
+**R3. Daten aus der Sicherung zurückholen**
+
+```
+sudo sh -c 'D=$(dirname "$(ls /var/backups/forhuman/*/stand.txt | tail -n 1)") && cd /opt/forhuman-academy && git show FETCH_HEAD:scripts/restore.js | DATABASE_FILE=/var/lib/forhuman/app.db UPLOAD_DIR=/var/lib/forhuman/uploads node --no-warnings --input-type=module - "$D" --ja'
+```
+
+**Das musst du sehen:** `Backup geprüft: Integrität ok` und `Wiederhergestellt.` Sonst anhalten, die App **nicht** starten und nachfragen.
+
+**R4. Alten Code zurückholen**
 
 ```
 sudo sh -c 'umask 022; D=$(dirname "$(ls /var/backups/forhuman/*/stand.txt | tail -n 1)") && git -C /opt/forhuman-academy reset --hard "$(cat "$D/stand.txt")"'
@@ -205,18 +214,10 @@ sudo sh -c 'umask 022; D=$(dirname "$(ls /var/backups/forhuman/*/stand.txt | tai
 
 **Das musst du sehen:** eine Zeile mit `HEAD is now at` und dem Anfang deines alten Stands.
 
-**R4. Daten aus der Sicherung zurückholen**
-
-```
-sudo sh -c 'D=$(dirname "$(ls /var/backups/forhuman/*/stand.txt | tail -n 1)") && cd /opt/forhuman-academy && DATABASE_FILE=/var/lib/forhuman/app.db UPLOAD_DIR=/var/lib/forhuman/uploads node --no-warnings scripts/restore.js "$D" --ja'
-```
-
-**Das musst du sehen:** `Backup geprüft: Integrität ok` und `Wiederhergestellt.` Sonst anhalten, die App **nicht** starten und nachfragen.
-
 **R5. Daten wieder der App geben**
 
 ```
-sudo chown -R forhuman:forhuman /var/lib/forhuman && echo Rechte ok
+sudo sh -c 'U=$(systemctl show -p User --value forhuman-academy) && test -n "$U" && chown -R "$U:" /var/lib/forhuman && echo Rechte ok'
 ```
 
 **Das musst du sehen:** `Rechte ok`. Ohne diesen Schritt kann die App nichts speichern.
@@ -261,7 +262,7 @@ sudo bash /opt/forhuman-academy-werkzeug/scripts/demo-update.sh --tests
 
 **Das musst du sehen:** `Fertig – Demo läuft`. Eine ältere Demo wird dabei von selbst auf den neuen Zugang umgestellt.
 
-Bricht die Verbindung mittendrin ab: neu verbinden und B3 noch einmal starten. Der letzte geprüfte Stand bleibt als Rückfall erhalten.
+Bricht die Verbindung mittendrin ab: neu verbinden und B3 noch einmal starten. Das Skript stellt dann zuerst den letzten geprüften Stand wieder her. Bis dahin kann der neue, noch ungeprüfte Stand laufen.
 
 ### Später aktualisieren (Fall B)
 
@@ -297,4 +298,4 @@ sudo bash /opt/forhuman-academy/scripts/demo-update.sh --tests
 | „ist nicht erreichbar“ oder `Connection timed out` | Internet oder Firewall des Servers (ausgehend Port 22). |
 | `ssh-keygen: not found` | Schritt 2 wiederholen. |
 
-Bei allen Meldungen in dieser Tabelle läuft die App mit dem bisherigen Stand weiter.
+Bei allen Meldungen in dieser Tabelle läuft die App mit dem bisherigen Stand weiter. Ausnahme: Steht in der Meldung `ACHTUNG` oder „abgeschaltet“, gilt, was dort steht.

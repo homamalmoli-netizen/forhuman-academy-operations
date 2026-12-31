@@ -4,8 +4,8 @@
 // Prüft das Backup (Integrität, Schema) und legt den aktuellen Stand vorher als Sicherheitskopie ab (*.vor-restore-<zeit>).
 // Eigentümer und Rechte von Datenbank und Fotos bleiben erhalten.
 import { DatabaseSync } from 'node:sqlite';
-import { copyFileSync, existsSync, renameSync, cpSync, rmSync, statSync, chmodSync, lchownSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { copyFileSync, existsSync, renameSync, cpSync, rmSync, statSync, chmodSync, lchownSync, readdirSync, readFileSync, writeFileSync, openSync, fsyncSync, closeSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 
 const [src, confirm] = process.argv.slice(2);
 const file = process.env.DATABASE_FILE;
@@ -26,11 +26,22 @@ const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const like = (target) => { const s = statSync(existsSync(target) ? target : dirname(target)); return { uid: s.uid, gid: s.gid, mode: existsSync(target) ? s.mode & 0o777 : null }; };
 const own = (p, o) => lchownSync(p, o.uid, o.gid);
 const up = process.env.UPLOAD_DIR && existsSync(join(src, 'uploads')) ? resolve(process.env.UPLOAD_DIR) : null;
-const newDb = `${file}.neu-${stamp}`, newUp = up && `${up}.neu-${stamp}`;
-// Erst alles fertig danebenlegen, dann umbenennen: Schlägt Kopieren oder Zuordnen fehl, bleibt der aktuelle Stand unberührt.
+const neu = `${file}.neu-${stamp}`, newUp = up && `${up}.neu-${stamp}`;
+// Merker mit dem Zeitstempel der fertigen Sicherheitskopie. Gibt es ihn beim Start, wurde ein früherer Lauf beim Austauschen abgebrochen.
+const marker = `${file}.restore-laeuft`;
+const open = existsSync(marker) ? readFileSync(marker, 'utf8').trim() : null;
+const copy = (from, to, o) => { copyFileSync(from, to); own(to, o); if (o.mode !== null) chmodSync(to, o.mode); const h = openSync(to, 'r+'); fsyncSync(h); closeSync(h); };
+// „.neu-…“ sind immer nur halbfertige Dateien dieses Skripts
+const clean = () => { for (const p of [file, up]) if (p) for (const f of readdirSync(dirname(p))) if (f.startsWith(`${basename(p)}.neu-`)) rmSync(join(dirname(p), f), { recursive: true, force: true }); };
+const hasDb = existsSync(file), hasWal = existsSync(`${file}-wal`) && (hasDb || !open);
+// 1. Alles fertig danebenlegen, auch die Kopie des aktuellen Stands. Schlägt etwas fehl, bleibt der aktuelle Stand unberührt.
+//    -wal gehört zur alten Datenbank: Der Server schließt sie beim Stoppen nicht, die letzten Einträge stehen oft nur dort.
 try {
+  clean();
   const o = like(file);
-  copyFileSync(bdb, newDb); own(newDb, o); if (o.mode !== null) chmodSync(newDb, o.mode);
+  copy(bdb, neu, o);
+  if (hasDb) copy(file, `${neu}-alt`, o);
+  if (hasWal) copy(`${file}-wal`, `${neu}-alt-wal`, o);
   if (up) {
     const u = like(up);
     cpSync(join(src, 'uploads'), newUp, { recursive: true });
@@ -38,16 +49,21 @@ try {
     own(newUp, u); if (u.mode !== null) chmodSync(newUp, u.mode);
   }
 } catch (e) {
-  rmSync(newDb, { force: true }); if (up) rmSync(newUp, { recursive: true, force: true });
+  clean();
   console.error(`Nicht wiederhergestellt, der aktuelle Stand ist unverändert: ${e.message}${e.code === 'EPERM' ? ' – bitte mit sudo starten.' : ''}`); process.exit(1);
 }
+// 2. Sicherheitskopie benennen, -wal zuerst: Gibt es die Datenbank-Kopie, ist sie vollständig. Erst danach wird etwas ausgetauscht.
 const old = `${file}.vor-restore-${stamp}`;
-if (existsSync(file)) renameSync(file, old);
-// -wal gehört zur alten Datenbank (letzte Einträge) und bleibt deshalb bei der Sicherheitskopie
-for (const ext of ['-wal', '-shm']) if (existsSync(file + ext)) renameSync(file + ext, old + ext);
-renameSync(newDb, file);
-if (up) {
-  if (existsSync(up)) renameSync(up, `${up}.vor-restore-${stamp}`);
-  renameSync(newUp, up);
+if (hasWal) renameSync(`${neu}-alt-wal`, `${old}-wal`);
+if (hasDb) renameSync(`${neu}-alt`, old);
+if (!open) { writeFileSync(`${neu}-m`, `${stamp}\n`); renameSync(`${neu}-m`, marker); }
+// 3. Austauschen. Bricht das ab, macht der nächste Lauf fertig; die alten Fotos behalten den Zeitstempel ihrer Datenbank.
+if (up && existsSync(up)) {
+  const first = open && `${up}.vor-restore-${open}`;
+  renameSync(up, first && !existsSync(first) ? first : `${up}.vor-restore-${stamp}`);
 }
+for (const ext of ['', '-wal', '-shm']) rmSync(file + ext, { force: true });
+if (up) renameSync(newUp, up);
+renameSync(neu, file);
+rmSync(marker);
 console.log('Wiederhergestellt. Dienst starten: systemctl start forhuman-academy');
