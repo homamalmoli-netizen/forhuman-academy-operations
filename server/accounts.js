@@ -66,6 +66,13 @@ export function issueInvite(db, userId, purpose, by) {
   return { invite_code: code, expires_at: expires };
 }
 
+/** Betreiberentscheidung 23.12.2026: Ist die POS-Anbindung der Gesellschaft aktiv, werden Mitarbeiter nur noch im POS angelegt. */
+export function assertStaffNotInPos(db, branchId, HttpError) {
+  if (db.prepare('SELECT 1 FROM branches b JOIN pos_connections p ON p.company_id = b.company_id WHERE b.id = ? AND p.enabled = 1').get(branchId)) {
+    throw new HttpError(409, 'pos_staff_only', 'Für diese Gesellschaft ist die POS-Anbindung aktiv. Bitte den Mitarbeiter im POS anlegen; danach übernimmt ihn der Mitarbeiter-Abgleich. Notfallkonten legt nur der Betreiber unter Benutzer & Filialen an.');
+  }
+}
+
 export function registerAccounts({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound, notify, setCookie }) {
   const manageable = (actor, targetId) => {
     if (actor.is_admin) return true;
@@ -101,6 +108,7 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     if (!String(b.display_name || '').trim()) throw bad('display_name', 'Name fehlt');
     if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) throw new HttpError(409, 'duplicate', 'Benutzername ist vergeben');
     return tx(db, () => {
+      assertStaffNotInPos(db, branchId, HttpError);
       const id = Number(db.prepare('INSERT INTO users (username, display_name, password_hash, must_change_password, created_by) VALUES (?,?,NULL,1,?)')
         .run(username, String(b.display_name).trim().slice(0, 80), u.id).lastInsertRowid);
       db.prepare('INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(id, branchId, role);
