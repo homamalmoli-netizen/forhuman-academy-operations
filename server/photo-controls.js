@@ -56,6 +56,15 @@ export function approvedPhotos(db,run,uploadDir){
  if(rows.length!==JSON.parse(run.slots).length||rows.some(e=>e.purged_at||!existsSync(join(uploadDir,e.storage_key))))return null;
  return rows;
 }
+/** Person, deren eingereichte Fotos noch auf die Entscheidung der Leitung warten, sonst null. */
+export function pendingPhotoOwner(db,occurrenceId){return db.prepare("SELECT owner_id FROM photo_control_runs WHERE occurrence_id=? AND status='pending'").get(occurrenceId)?.owner_id??null;}
+/** Aufgabe hat eine neue Person: Fotolauf mit neuer Runde übergeben (in der Transaktion der Zuweisung). Fotos und Prüfungen alter Runden bleiben. */
+export function handOverPhotoRun(db,occurrenceId,owner,actor=null){
+ const r=db.prepare('SELECT * FROM photo_control_runs WHERE occurrence_id=?').get(occurrenceId);
+ if(!r||r.owner_id===owner)return;
+ db.prepare("UPDATE photo_control_runs SET owner_id=?,status='rework',round=round+1,review_note='Neu zugewiesen – neue Fotos nötig',reviewed_at=NULL,reviewed_by=NULL,submitted_at=NULL WHERE id=?").run(owner,r.id);
+ audit(db,{actor,branch:r.branch_id,action:'photo_handover',entity:'photo_control',id:r.id,payload:{round:r.round,from:r.owner_id,to:owner,status:r.status,finding:r.finding}});
+}
 export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,bad,notFound,forbidden,HttpError,can,readBody,uploadDir,notify,berlinDate,qualification,photoVision}){
  const aiReady=b=>!!photoVision&&(photoVision.ready?photoVision.ready(b):true);
  const conflict=(code,msg)=>new HttpError(409,code,msg);

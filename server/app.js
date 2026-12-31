@@ -18,7 +18,7 @@ import { registerOil, oilStatus, ensureOilTemplates, oilChangeDue } from './oil.
 import { registerAssign, autoAssign, shiftCandidates } from './assign.js';
 import { registerSelfRegistration } from './registration.js';
 import { registerMetro } from './metro.js';
-import { registerAccounts, certStatus } from './accounts.js';
+import { registerAccounts, certStatus, assertStaffNotInPos } from './accounts.js';
 import { registerTraining } from './training.js';
 import { registerControls, seedControls, berlinToUtc } from './controls.js';
 import { registerStock } from './stock.js';
@@ -32,7 +32,7 @@ import { registerWaste } from './waste.js';
 import { registerOfficeSign } from './office-sign.js';
 import { registerMaintenance } from './maintenance.js';
 import { registerCompanies } from './companies.js';
-import { registerPosSync, posLeads } from './pos-sync.js';
+import { registerPosSync } from './pos-sync.js';
 import { registerPosData } from './pos-data.js';
 import { runPosAuto } from './pos-auto.js';
 import { CONTROL_PATH, controlHandler, controlSetup, registerControl } from './control.js';
@@ -1111,24 +1111,25 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   // --- Admin --------------------------------------------------------------------
   route('GET', '/api/admin/users', (ctx) => {
     needAdmin(ctx);
-    return db.prepare('SELECT id, username, display_name, is_admin, active FROM users WHERE deleted_at IS NULL ORDER BY display_name').all().map((u) => ({
+    return db.prepare('SELECT id, username, display_name, is_admin, active, pos_company_id FROM users WHERE deleted_at IS NULL ORDER BY display_name').all().map((u) => ({
       ...u, memberships: db.prepare('SELECT branch_id, role FROM memberships WHERE user_id = ?').all(u.id) }));
   });
   route('POST', '/api/admin/users', (ctx) => {
     const a = needAdmin(ctx);
     const { username, display_name, password, memberships = [] } = ctx.body;
+    const emergency = ctx.body.emergency === true; // Notfallkonto: ausdrücklich vom Betreiber, trotz aktiver POS-Anbindung
     if (!/^[a-z0-9._-]{3,40}$/i.test(username || '')) throw bad('username', 'Benutzername: 3–40 Zeichen a-z 0-9 . _ -');
     if (String(password || '').length < 10) throw bad('password', 'Passwort mindestens 10 Zeichen');
     if (!String(display_name || '').trim()) throw bad('display_name');
     if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) throw new HttpError(409, 'duplicate', 'Benutzer existiert');
-    if (Array.isArray(memberships)) for (const m of memberships) posLeads(db, Number(m?.branch_id), HttpError);
     return tx(db, () => {
       const id = Number(db.prepare('INSERT INTO users (username, display_name, password_hash, must_change_password, created_by) VALUES (?,?,?,1,?)').run(username, String(display_name).slice(0, 80), hashPassword(password), a.id).lastInsertRowid);
       for (const m of memberships) {
         if (!['manager', 'shift_lead', 'trainer', 'employee'].includes(m.role) || !db.prepare('SELECT 1 FROM branches WHERE id = ?').get(Number(m.branch_id))) throw bad('membership');
+        if (!emergency) assertStaffNotInPos(db, Number(m.branch_id), HttpError);
         db.prepare('INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(id, Number(m.branch_id), m.role);
       }
-      audit(db, { actor: a.id, action: 'create', entity: 'user', id, payload: { username, memberships } });
+      audit(db, { actor: a.id, action: 'create', entity: 'user', id, payload: { username, memberships, ...(emergency ? { emergency } : {}) } });
       return { id };
     });
   });

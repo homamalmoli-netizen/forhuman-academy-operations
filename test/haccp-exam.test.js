@@ -38,6 +38,16 @@ describe('HACCP-Fragen: verbindlich in Stufenprüfung und Abschlussprüfung',()=
      }
    }
  });
+ test('safety questions are never pushed out by HACCP questions, even with more than 20 of them',async()=>{
+   const active=()=>srv.db.prepare("SELECT id,safety FROM train_questions WHERE module_id=? AND status='active'").all(mod);
+   const start=async()=>plan((await emp.post(`/api/train/modules/${mod}/start`,{branch:HALLE})).data.attempt_id).map(x=>x.q);
+   const check=async size=>{const safety=active().filter(q=>q.safety).map(q=>q.id);for(let i=0;i<5;i++){const p=await start();assert.equal(p.length,size);assert.equal(new Set(p).size,size);assert.ok(safety.every(id=>p.includes(id)));}};
+   await check(20);
+   const extra=active().filter(q=>!q.safety).slice(0,6).map(q=>q.id);
+   for(const id of extra)srv.db.prepare('UPDATE train_questions SET safety=1 WHERE id=?').run(id);
+   const n=active().filter(q=>q.safety).length;assert.ok(n>20);await check(n);
+   for(const id of extra)srv.db.prepare('UPDATE train_questions SET safety=0 WHERE id=?').run(id);
+ });
  test('archiving all HACCP questions blocks new exam',async()=>{
    srv.db.prepare("UPDATE train_questions SET status='archived' WHERE module_id=? AND seed_key LIKE 'haccp:%'").run(mod);
    assert.equal((await emp.post(`/api/train/modules/${mod}/start`,{branch:HALLE})).data.error,'haccp_missing');

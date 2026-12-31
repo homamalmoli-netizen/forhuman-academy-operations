@@ -2,7 +2,6 @@
 // Passwort selbst setzen, Zurücksetzen per neuem Code, Deaktivieren. Nachweise: §43 IfSG-Belehrung, METRO-Hygieneschulung,
 // betriebliche Folgebelehrung; privat gespeichert, Prüfung durch die Leitung. METRO ersetzt §43 nicht.
 import { randomBytes, createHash } from 'node:crypto';
-import { posLeads } from './pos-sync.js';
 import { tx, audit } from './db.js';
 import { hashPassword, verifyPassword, createSession, rolesIn, can, loginAllowed, loginFailed, loginSucceeded } from './auth.js';
 import { berlinDate } from './app.js';
@@ -67,6 +66,13 @@ export function issueInvite(db, userId, purpose, by) {
   return { invite_code: code, expires_at: expires };
 }
 
+/** Betreiberentscheidung 23.12.2026: Ist die POS-Anbindung der Gesellschaft aktiv, werden Mitarbeiter nur noch im POS angelegt. */
+export function assertStaffNotInPos(db, branchId, HttpError) {
+  if (db.prepare('SELECT 1 FROM branches b JOIN pos_connections p ON p.company_id = b.company_id WHERE b.id = ? AND p.enabled = 1').get(branchId)) {
+    throw new HttpError(409, 'pos_staff_only', 'Für diese Gesellschaft ist die POS-Anbindung aktiv. Bitte den Mitarbeiter im POS anlegen; danach übernimmt ihn der Mitarbeiter-Abgleich. Notfallkonten legt nur der Betreiber unter Benutzer & Filialen an.');
+  }
+}
+
 export function registerAccounts({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound, notify, setCookie }) {
   const manageable = (actor, targetId) => {
     if (db.prepare('SELECT 1 FROM users WHERE id = ? AND deleted_at IS NOT NULL').get(targetId)) throw notFound(); // gelöschtes Konto
@@ -102,8 +108,8 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     if (!/^[a-z0-9._-]{3,40}$/.test(username)) throw bad('username', 'Benutzername: 3–40 Zeichen a-z 0-9 . _ -');
     if (!String(b.display_name || '').trim()) throw bad('display_name', 'Name fehlt');
     if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) throw new HttpError(409, 'duplicate', 'Benutzername ist vergeben');
-    posLeads(db, branchId, HttpError);
     return tx(db, () => {
+      assertStaffNotInPos(db, branchId, HttpError);
       const id = Number(db.prepare('INSERT INTO users (username, display_name, password_hash, must_change_password, created_by) VALUES (?,?,NULL,1,?)')
         .run(username, String(b.display_name).trim().slice(0, 80), u.id).lastInsertRowid);
       db.prepare('INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(id, branchId, role);
@@ -132,12 +138,11 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     const id = Number(ctx.params.id);
     if (!manageable(u, id) || id === u.id) throw new HttpError(403, 'forbidden', 'Keine Berechtigung');
     const active = ctx.body.active ? 1 : 0;
-    // Vom POS gesperrt (fehlt dort): nur der Betreiber darf wieder freigeben. Manuelle Sperre hat Vorrang vor dem Abgleich.
-    if (active && !u.is_admin && db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_deactivated_at IS NOT NULL').get(id)) throw new HttpError(403, 'pos_locked', 'Dieses Konto wurde durch den POS-Abgleich gesperrt. Freigabe nur durch die Zentrale.');
+    // Vom POS gesperrt (fehlt dort): nur der Betreiber darf den Zustand ändern. Die POS-Sperre endet erst mit der Freigabe, nicht durch erneutes Deaktivieren.
+    if (!u.is_admin && db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_deactivated_at IS NOT NULL').get(id)) throw new HttpError(403, 'pos_locked', 'Dieses Konto wurde durch den POS-Abgleich gesperrt. Freigabe nur durch die Zentrale.');
     tx(db, () => {
-      // Eine Sperre von Hand hat Vorrang, wenn das Konto vorher aktiv war. Wer schon vom POS gesperrt ist, bleibt vom POS gesperrt:
-      // Sonst könnte die Leitung daraus eine eigene Sperre machen und sie aufheben. Kommt die Person im POS zurück, wird sie frei.
-      db.prepare('UPDATE users SET active = ?, pos_lock_exempt = (? = 1 AND (pos_deactivated_at IS NOT NULL OR (active = 1 AND pos_lock_exempt = 1))), pos_deactivated_at = CASE WHEN ? = 0 AND active = 0 THEN pos_deactivated_at END WHERE id = ?').run(active, active, active, id);
+      // Eine POS-Sperre endet nur durch Freigabe der Zentrale oder Rückkehr im POS, nie durch erneutes Sperren
+      db.prepare('UPDATE users SET active = ?, pos_lock_exempt = (? = 1 AND (pos_deactivated_at IS NOT NULL OR (active = 1 AND pos_lock_exempt = 1))), pos_deactivated_at = CASE WHEN ? = 0 THEN pos_deactivated_at END WHERE id = ?').run(active, active, active, id);
       if (!active) {
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
         db.prepare('UPDATE invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(new Date().toISOString(), id);
@@ -155,7 +160,7 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     if (!manageable(u, id) || id === u.id) throw new HttpError(403, 'forbidden', 'Keine Berechtigung');
     const allowed = u.is_admin ? ['employee', 'shift_lead', 'trainer', 'manager'] : ['employee', 'shift_lead', 'trainer'];
     // Bei verbundener Kasse: Wer weder dort verknüpft ist noch hier schon dazugehört, kommt auch nicht über eine Rolle in die Gesellschaft
-    if (!db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_staff_ref IS NOT NULL').get(id) && !db.prepare('SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ? AND b.company_id = (SELECT company_id FROM branches WHERE id = ?)').get(id, branchId)) posLeads(db, branchId, HttpError);
+    if (!db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_staff_ref IS NOT NULL').get(id) && !db.prepare('SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ? AND b.company_id = (SELECT company_id FROM branches WHERE id = ?)').get(id, branchId)) assertStaffNotInPos(db, branchId, HttpError);
     const roles = [...new Set((Array.isArray(ctx.body.roles) ? ctx.body.roles : []).filter((r) => allowed.includes(r)))];
     tx(db, () => {
       db.prepare(`DELETE FROM memberships WHERE user_id = ? AND branch_id = ? ${u.is_admin ? '' : "AND role <> 'manager'"}`).run(id, branchId);

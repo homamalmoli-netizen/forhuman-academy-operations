@@ -60,7 +60,7 @@ test('neue Mitarbeiter nur im POS: Anlegen gesperrt, Antrag wird einer Person im
   const t = await setup({ mail: true });
   try {
     const { st, srv, admin, mails } = t, app = srv.client(); st.staff = [person('A', 'Ada', 'Beispiel', [11, 22])];
-    for (const [c, p, b] of [[admin, '/api/staff', { branch: HALLE, username: 'neu.person', display_name: 'Neu', role: 'employee' }], [admin, '/api/admin/users', { username: 'neu.person', display_name: 'Neu', password: 'fiktiv-passwort-1', memberships: [{ branch_id: HALLE, role: 'employee' }] }]]) assert.equal((await c.post(p, b)).data.error, 'pos_leads');
+    for (const [c, p, b] of [[admin, '/api/staff', { branch: HALLE, username: 'neu.person', display_name: 'Neu', role: 'employee' }], [admin, '/api/admin/users', { username: 'neu.person', display_name: 'Neu', password: 'fiktiv-passwort-1', memberships: [{ branch_id: HALLE, role: 'employee' }] }]]) assert.equal((await c.post(p, b)).data.error, 'pos_staff_only');
     assert.equal(srv.db.prepare("SELECT 1 FROM users WHERE username = 'neu.person'").get(), undefined);
     await app.post('/api/registration', { name: 'Ada B.', email: 'ada@example.invalid', lang: 'ar' }); await app.post('/api/registration/verify', { token: mails[0].body.match(/verify-registration\/([\w-]+)/)[1] });
     const id = (await admin.get('/api/admin/registrations')).data[0].id, ok = (b) => admin.post(`/api/admin/registrations/${id}/approve`, { branch: HALLE, ...b });
@@ -136,7 +136,7 @@ test('Freigabe durch die Zentrale hält; Hochstufung zur Leitung nur von Hand; R
     assert.equal((await admin.post('/api/pos/connections/1/staff/sync', {})).status, 200); assert.deepEqual(rollen(B), ['manager']);
     st.staff = [person('B', 'B', 'B', [11], { role: 'trainerin' })]; await srv.posAuto(); assert.ok(rollen(B).includes('trainer')); assert.match(srv.db.prepare("SELECT payload p FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC").get().p, /"from":"manager","to":"trainer"/);
     // ohne Rolle anlegen und danach eine Rolle geben ist kein Umweg um „nur im POS anlegen“
-    const neu = (await admin.post('/api/admin/users', { username: 'ohne.rolle', display_name: 'Ohne', password: 'fiktiv-passwort-1' })).data.id; assert.equal((await admin.req('PUT', `/api/staff/${neu}/roles`, { branch: HALLE, roles: ['employee'] })).data.error, 'pos_leads');
+    const neu = (await admin.post('/api/admin/users', { username: 'ohne.rolle', display_name: 'Ohne', password: 'fiktiv-passwort-1' })).data.id; assert.equal((await admin.req('PUT', `/api/staff/${neu}/roles`, { branch: HALLE, roles: ['employee'] })).data.error, 'pos_staff_only');
     // während des Abrufs abgeschaltet: Antwort wird verworfen
     st.staff = []; st.stock[0].items[0].name = 'Neuer Name'; const vorher = srv.db.prepare('SELECT COUNT(*) n FROM users WHERE active = 1').get().n; st.onCall = () => srv.db.prepare('UPDATE pos_connections SET enabled = 0').run();
     const syn = await admin.post('/api/pos/connections/1/staff/sync', { confirm_mass_lock: true }); assert.equal(syn.data.error, 'pos_changed'); assert.equal(srv.db.prepare('SELECT COUNT(*) n FROM users WHERE active = 1').get().n, vorher);
@@ -227,5 +227,13 @@ test('neu öffnen: Anbindung aus holt nichts, zwei gleichzeitig verwerfen keine 
     await ab(1); let spaet; st.onCall = () => { st.onCall = null; db.prepare("UPDATE daily_counts SET submitted_at = '2000-01-01T00:00:00.000Z'").run(); }; spaet = await auf(); assert.equal(spaet.data.error, 'daily_changed'); assert.equal(db.prepare('SELECT status s FROM daily_counts').get().s, 'submitted');
     db.prepare('UPDATE daily_counts SET on_time = 1').run(); await admin.req('PUT', '/api/pos/connections/1', { enabled: false }); st.calls = []; const r = await auf(); assert.deepEqual([r.status, r.data.fresh_stock, st.calls], [200, false, []]);
     assert.equal(dailyStatus(db, HALLE, berlinDate(), new Date(Date.now() + 2 * 86_400_000)).early.state, 'missed');
+  } finally { await t.close(); }
+});
+test('automatischer Lauf fasst Rollen in Filialen ohne POS-Zuordnung nie an', async () => {
+  const t = await setup();
+  try {
+    const { st, srv, link, uid } = t, { db } = srv, A = uid('demo.mitarbeiter.halle'); link('demo.mitarbeiter.halle', 'A');
+    const own = Number(db.prepare("INSERT INTO branches (code, name, company_id) VALUES ('ohne-pos', 'Ohne POS (fiktiv)', 1)").run().lastInsertRowid); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,'shift_lead')").run(A, own);
+    st.staff = [person('A', 'A', 'A')]; assert.deepEqual((await srv.posAuto())[0].errors, []); assert.equal(db.prepare('SELECT role r FROM memberships WHERE user_id = ? AND branch_id = ?').get(A, own)?.r, 'shift_lead');
   } finally { await t.close(); }
 });

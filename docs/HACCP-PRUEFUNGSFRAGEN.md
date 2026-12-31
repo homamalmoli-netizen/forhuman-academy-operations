@@ -44,7 +44,8 @@ Freigabe oder HACCP-Konformitätsbescheinigung.
 | Filialleitung | 1 | 1 | METRO-Teilnahmebescheinigung |
 
 Alle neuen aktiven Fragen sind in der jeweiligen Stufenprüfung ausgewählt
-(maximal 20 Fragen insgesamt); die kumulative Prüfung zieht mindestens
+(20 Fragen insgesamt; mehr nur, wenn es über 20 aktive Sicherheitsfragen gibt,
+denn keine Sicherheitsfrage darf herausfallen); die kumulative Prüfung zieht mindestens
 eine HACCP-Frage pro betroffenem Pflichtbereich der Stufe 1, ohne die
 vorgesehene Gesamtzahl zu erhöhen. Die neuen Fragen zählen als
 Sicherheitsfragen; eine falsche Antwort verhindert Bestehen. Wenn alle
