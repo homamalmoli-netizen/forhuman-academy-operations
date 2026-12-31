@@ -135,7 +135,8 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     // Vom POS gesperrt (fehlt dort): nur der Betreiber darf wieder freigeben. Manuelle Sperre hat Vorrang vor dem Abgleich.
     if (active && !u.is_admin && db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_deactivated_at IS NOT NULL').get(id)) throw new HttpError(403, 'pos_locked', 'Dieses Konto wurde durch den POS-Abgleich gesperrt. Freigabe nur durch die Zentrale.');
     tx(db, () => {
-      // „Sperren“ einer POS-Sperre macht daraus keine eigene, die die Leitung dann aufheben könnte
+      // Eine Sperre von Hand hat Vorrang, wenn das Konto vorher aktiv war. Wer schon vom POS gesperrt ist, bleibt vom POS gesperrt:
+      // Sonst könnte die Leitung daraus eine eigene Sperre machen und sie aufheben. Kommt die Person im POS zurück, wird sie frei.
       db.prepare('UPDATE users SET active = ?, pos_lock_exempt = (? = 1 AND (pos_deactivated_at IS NOT NULL OR (active = 1 AND pos_lock_exempt = 1))), pos_deactivated_at = CASE WHEN ? = 0 AND active = 0 THEN pos_deactivated_at END WHERE id = ?').run(active, active, active, id);
       if (!active) {
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);

@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { startServer, HALLE, LEUNA } from './helpers.js';
 import { autoAssign, plannedByPos, shiftCandidates } from '../server/assign.js';
 import { berlinDate } from '../server/app.js';
+import { dailyStatus } from '../server/daily.js';
 
 const KEY = `fha_${'k'.repeat(43)}`, SECRET = 'test-geheimnis-nur-fuer-automatische-tests-0123456789', REF = (c) => `st_${c.repeat(22)}`;
 const person = (c, first, last, storeIds = [11], extra = {}) => ({ staffRef: REF(c), firstName: first, lastName: last, role: 'kitchen', storeIds, active: true, ...extra });
@@ -214,5 +215,17 @@ test('Leitung in weiterer Filiale nur von Hand; POS-Sperre nicht über Umweg auf
     // Zuweisung von Hand endet, wenn die Person nicht mehr zur Filiale gehört
     await m.get(`/api/shift/tasks?branch=${HALLE}&shift=open`); const T = uid('demo.trainer'), o = db.prepare("SELECT id FROM task_occurrences WHERE branch_id = ? AND work_date = ? AND shift = 'open' AND status = 'open' LIMIT 1").get(HALLE, day).id; db.prepare("UPDATE task_occurrences SET assigned_to = ?, assignment_mode = 'manual' WHERE id = ?").run(T, o);
     await m.post('/api/presence', { branch: HALLE, shift: 'open', status: 'present', user_id: B }); autoAssign(db, HALLE, day, 'open'); assert.equal(db.prepare('SELECT assigned_to a FROM task_occurrences WHERE id = ?').get(o).a, T); await m.req('PUT', `/api/staff/${T}/roles`, { branch: HALLE, roles: [] }); autoAssign(db, HALLE, day, 'open'); assert.notEqual(db.prepare('SELECT assigned_to a FROM task_occurrences WHERE id = ?').get(o).a, T);
+  } finally { await t.close(); }
+});
+test('neu öffnen: Anbindung aus holt nichts, zwei gleichzeitig verwerfen keine frische Abgabe, am nächsten Tag gilt „verpasst“', async () => {
+  const t = await setup();
+  try {
+    const { st, srv, admin, link } = t, { db } = srv, e = await srv.client().as('employee_halle'), m = await srv.client().as('manager_halle'), b = { branch: HALLE, shift: 'early' }; link('demo.mitarbeiter.halle', 'A'); st.staff = [person('A', 'Demo', 'Koch')]; await srv.posAuto(); await admin.req('PUT', '/api/pos/connections/1/daily-items', { items: [501] });
+    const ab = (n) => e.post('/api/daily', { ...b, source: 'pos', submit: true, lines: [{ item_id: 501, counted: n }] }), auf = () => m.post('/api/daily/reopen', b);
+    link('demo.leitung.halle', 'L'); assert.equal((await m.post('/api/pos/counts', { branch_id: HALLE, client_key: 'normal-123', lines: [{ pos_item_id: 501, quantity: 1 }] })).status, 200);
+    assert.equal((await m.post('/api/pos/counts', { branch_id: HALLE, client_key: `daily-${berlinDate()}-early-x`, lines: [{ pos_item_id: 501, quantity: 1 }] })).status, 400);
+    await ab(1); let spaet; st.onCall = () => { st.onCall = null; db.prepare("UPDATE daily_counts SET submitted_at = '2000-01-01T00:00:00.000Z'").run(); }; spaet = await auf(); assert.equal(spaet.data.error, 'daily_changed'); assert.equal(db.prepare('SELECT status s FROM daily_counts').get().s, 'submitted');
+    db.prepare('UPDATE daily_counts SET on_time = 1').run(); await admin.req('PUT', '/api/pos/connections/1', { enabled: false }); st.calls = []; const r = await auf(); assert.deepEqual([r.status, r.data.fresh_stock, st.calls], [200, false, []]);
+    assert.equal(dailyStatus(db, HALLE, berlinDate(), new Date(Date.now() + 2 * 86_400_000)).early.state, 'missed');
   } finally { await t.close(); }
 });

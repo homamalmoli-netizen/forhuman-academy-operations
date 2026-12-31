@@ -74,7 +74,7 @@ export function autoAssign(db, branchId, date, shift, notify, { rebalance = fals
     // Von Hand zugewiesen (Tausch, Aushilfe, Nacharbeit): Fehlen im Schichtplan des POS löst nichts, nur eingetragene Abwesenheit
     const absent = new Set(db.prepare("SELECT user_id FROM shift_presence WHERE branch_id = ? AND work_date = ? AND shift = ? AND status = 'absent'").all(branchId, date, shift).map((r) => r.user_id));
     const keep = (o) => o.assignment_mode === 'manual' && !absent.has(o.assigned_to)
-      && !!userObj(db, o.assigned_to)?.memberships.some((m) => m.branch_id === branchId); // gesperrt oder nicht mehr in der Filiale: lösen
+      && ((u) => !!u && (u.is_admin || u.memberships.some((m) => m.branch_id === branchId)))(userObj(db, o.assigned_to)); // gesperrt oder nicht mehr in der Filiale: lösen
     for (const o of occs) {
       if (o.assigned_to && !cands.includes(o.assigned_to) && !keep(o)) {
         db.prepare('UPDATE task_occurrences SET assigned_to = NULL, assignment_mode = NULL WHERE id = ?').run(o.id);

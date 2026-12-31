@@ -25,7 +25,7 @@ export function dailyStatus(db, branchId, date = berlinDate(), now = new Date())
     const c = db.prepare(`SELECT c.*, u.display_name AS by FROM daily_counts c LEFT JOIN users u ON u.id = c.submitted_by
       WHERE c.branch_id = ? AND c.work_date = ? AND c.shift = ?`).get(branchId, date, shift);
     const done = c?.status === 'submitted';
-    const late = !done && !c?.kept_on_time && nowLocal > `${date} ${deadline}`;
+    const late = !done && !(c?.kept_on_time && date === berlinDate(now)) && nowLocal > `${date} ${deadline}`;
     out[shift] = { deadline, state: done ? (c.on_time ? 'on_time' : 'late_done') : !c && before ? 'none' : late ? 'missed' : 'open',
       by: c?.by ?? null, submitted_at: c?.submitted_at ?? null, count_id: c?.id ?? null };
   }
@@ -173,7 +173,8 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     if (!DAILY_SHIFTS.includes(shift)) throw bad('shift');
     const find = () => db.prepare("SELECT * FROM daily_counts WHERE branch_id = ? AND work_date = ? AND shift = ? AND status = 'submitted'").get(branchId, date, shift);
     // Vorher den Bestand neu holen, damit veraltete Mengen gleich als „neu zählen“ erscheinen. Kasse weg: trotzdem öffnen und es sagen
-    const fresh = find() ? await posData().refreshStock(branchId) : false, c = find();
+    const before = find(), fresh = before ? await posData().refreshStock(branchId) : false, c = find();
+    if (before && c?.submitted_at !== before.submitted_at) throw new HttpError(409, 'daily_changed', 'Die Zählung wurde gerade geändert. Bitte die Seite neu laden.');
     if (!c || !db.prepare('SELECT 1 FROM daily_count_pos_lines WHERE count_id = ?').get(c.id)) throw new HttpError(409, 'not_reopenable', 'Nur eine heute abgegebene Zählung mit Kassenartikeln kann neu geöffnet werden');
     tx(db, () => {
       db.prepare("UPDATE daily_counts SET status = 'draft', submitted_by = NULL, submitted_at = NULL, on_time = NULL, pos_result = NULL, kept_on_time = ? WHERE id = ?").run(c.on_time ? 1 : 0, c.id);

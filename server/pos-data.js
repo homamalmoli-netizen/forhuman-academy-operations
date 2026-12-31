@@ -184,7 +184,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     if (!me?.pos_staff_ref || me.pos_company_id !== b.company_id) throw new HttpError(409, 'pos_not_linked', 'Dein Konto ist nicht mit einem POS-Mitarbeiter dieser Gesellschaft verknüpft');
     const ck = ctx.body.client_key;
     // Schlüssel vom Browser (je Absenden einmal erzeugt): Doppelklick oder erneutes Absenden derselben Zählung legt nichts Zweites an
-    if (ck !== undefined && (typeof ck !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(ck))) throw bad('client_key');
+    if (ck !== undefined && (typeof ck !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(ck) || ck.startsWith('daily-'))) throw bad('client_key'); // „daily-“ gehört der Tagesinventur
     return proposeCount(b, me, ctx.body.lines, `ac-${b.id}-${ck ?? randomBytes(12).toString('base64url')}`);
   });
   /** Vorschlag anlegen und senden. version je Zeile: Stand, den die zählende Person gesehen hat (sonst der aktuelle) */
@@ -331,6 +331,6 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     for (const row of db.prepare("SELECT * FROM pos_count_proposals WHERE company_id = ? AND status = 'pending' ORDER BY tried_at IS NOT NULL, tried_at, id LIMIT 20").all(cid)) if (row.company_id === companyOf(row.branch_id)) await sendCount(row, cid);
   }
   /** Bestand der Gesellschaft dieser Filiale neu holen; false, wenn die Kasse nicht antwortet */
-  const refreshStock = async (branchId) => { try { await syncStock(companyOf(branchId), null); return true; } catch { return false; } };
+  const refreshStock = async (branchId) => { try { const cid = companyOf(branchId); enabled(cid); await syncStock(cid, null); return true; } catch { return false; } };
   return { refreshStock, syncShifts, syncStock, pushTraining, resendCounts, dailyList, proposeDaily };
 }
