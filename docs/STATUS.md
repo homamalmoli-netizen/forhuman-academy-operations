@@ -287,5 +287,5 @@ Arbeitssperren, Datenschutz-Prüfung mit Hinweis an die Mitarbeiter, echte Medie
 **Nicht getestet:** echte Handys mit Kamera, POS-Testserver im Netz (dort Zugangsschutz vor der App), echte KI.
 
 **Sicherheitsnachweise (laufen bei jedem Testlauf in der CI):** `test/auth-sicherheit.test.js` (Passwörter, Sitzungen, Anmeldebremse, Rechte des
-Gesellschafts-Admins in `server/auth.js`), `test/trennung.test.js`, `test/trennung-gezielt.test.js`, `test/geheimnisse.test.js` (Suche nach Geheimnissen im Quelltext).
+Gesellschafts-Admins in `server/auth.js`), `test/trennung.test.js`, `test/trennung-gezielt.test.js`, `test/geheimnisse.test.js` (Suche nach Geheimnissen im Quelltext), `e2e/einschleusen.mjs` (fremde Texte auf jeder Seite nur als Text), `scripts/sicherheit.sh` (Scanner Semgrep, eigener CI-Schritt).
 **Zusätzlich vom Betreiber festzulegen:** Aufbewahrungsfrist für Nachweise gelöschter Konten.

@@ -103,6 +103,7 @@ function shell(content, { tabs = true } = {}) {
       </div></header>` : '';
   document.body.classList.toggle('with-side', !!nav);
   stopPhotoCamera();
+  // nosemgrep – fremde Texte laufen durch esc(); geprüft von e2e/einschleusen.mjs
   $app.innerHTML = `${demo}${off}${head}${sync}<main id="main" tabindex="-1">${flash}${content}</main>${nav}`;
   // Balken und Fortschrittsring per Skript setzen (die Sicherheitsrichtlinie erlaubt keine style-Attribute im HTML)
   $app.querySelectorAll('[data-w]').forEach((el) => { el.style.width = Math.max(0, Math.min(100, Number(el.dataset.w) || 0)) + '%'; });
@@ -1125,6 +1126,7 @@ async function viewGoods() {
   try {
     const stock = await get(`/api/stock?branch=${S.branch}`);
     const el = document.getElementById('stock');
+    // nosemgrep – fremde Texte laufen durch esc(); geprüft von e2e/einschleusen.mjs
     if (el) el.innerHTML = stockTable(stock, false);
   } catch { /* Anzeige bleibt */ }
 }
@@ -3105,7 +3107,9 @@ document.addEventListener('submit', async (ev) => {
       case 'product': await api('PATCH', `/api/products/${form.dataset.id}`, fd); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'product-new': await post('/api/products', { branch: S.branch, name_de: fd.name_de, station_id: fd.station_id || null }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'retained-delete': if (!confirm(`Alle aufbewahrten Nachweise von ${form.dataset.name} endgültig löschen?`)) return; await post(`/api/admin/retained/${form.dataset.id}/delete`); S.flash = { type: 'ok', text: 'Nachweise gelöscht' }; break;
-      case 'settings': await api('PUT', '/api/admin/settings', { photo_retention_days: Number(fd.photo_retention_days), evidence_retention_days: fd.evidence_retention_days }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'settings': {
+        const save = (extra) => api('PUT', '/api/admin/settings', { photo_retention_days: Number(fd.photo_retention_days), evidence_retention_days: fd.evidence_retention_days, ...extra });
+        try { await save(); } catch (e) { if (e.body?.error !== 'evidence_confirm') throw e; if (!confirm(`${e.message}\n\nWirklich so speichern?`)) return; await save({ confirm_evidence: e.body.affected }); } S.flash = { type: 'ok', text: tr('saved') }; break; }
       case 'branch-new': await post('/api/admin/branches', fd); await loadMe(); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'company-new': await post('/api/companies', { name: fd.name, kind: fd.kind }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'company-update': await api('PATCH', `/api/companies/${form.dataset.id}`, { name: fd.name, kind: fd.kind }); S.flash = { type: 'ok', text: tr('saved') }; break;
@@ -3155,6 +3159,7 @@ document.addEventListener('toggle', async (ev) => {
   try {
     const evs = await get(`/api/problems/${d.dataset.history}/events`);
     const LBL = { reported: 'gemeldet', update: 'geändert', rework: 'Nacharbeit angefordert', fixed: 'Korrektur gemeldet', resolved: 'als erledigt bestätigt', reopened: 'Nachkontrolle nicht bestanden', verified: 'nachkontrolliert' };
+    // nosemgrep – fremde Texte laufen durch esc(); geprüft von e2e/einschleusen.mjs
     d.querySelector('.history').innerHTML = `<ol class="plain">${evs.map((e) => `<li><small>${fmtTime(e.created_at)}</small> · ${esc(e.actor || 'System')}: ${esc(LBL[e.action] || e.action)}${e.note ? ` – ${esc(e.note)}` : ''}</li>`).join('')}</ol>`;
   } catch { d.dataset.loaded = ''; }
 }, true);

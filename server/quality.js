@@ -161,7 +161,7 @@ export function registerQuality({ route, db, needUser, needBranch, HttpError, ba
     if (!ids.length) throw forbidden();
     return db.prepare(`SELECT i.id, i.branch_id, b.name branch, i.status, i.score, i.critical_fails, i.followup_of, i.started_at, i.finished_at, u.display_name inspector,
         (SELECT COUNT(*) FROM problems p WHERE p.inspection_id = i.id AND p.verified_at IS NULL) open_items
-      FROM inspections i JOIN branches b ON b.id = i.branch_id JOIN users u ON u.id = i.inspector WHERE i.branch_id IN (${ids.map(() => '?').join(',')}) ORDER BY i.id DESC LIMIT 100`).all(...ids);
+      FROM inspections i JOIN branches b ON b.id = i.branch_id JOIN users u ON u.id = i.inspector WHERE i.branch_id IN (SELECT value FROM json_each(?)) ORDER BY i.id DESC LIMIT 100`).all(JSON.stringify(ids));
   });
 
   // ---------------- Schädlings-Kontrollstellen ----------------

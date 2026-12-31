@@ -20,7 +20,7 @@ const plain = (e) => { const [a, b] = e.split(':'); return `${STEP[a] || a} (${W
 
 async function runCompany({ db, posApi, posData, cid }) {
   const res = { company_id: cid, done: [], errors: [], fresh: 0, locked: 0, held: 0, exempt: 0, roles: 0, matches: 0, keptRoles: 0 }, still = () => posApi.conn(cid)?.enabled === 1;
-  const step = async (name, fn) => { if (!still()) return; try { const r = await fn(); res.done.push(name); return r; } catch (e) { res.errors.push(`${name}:${/^[a-z_]{2,40}$/.test(e?.code || '') ? e.code : 'fehler'}`); } };
+  const step = async (name, fn) => { if (!still()) return; try { const r = await fn(); res.done.push(name); return r; } catch (e) { res.errors.push(`${name}:${/^[a-z_]{2,40}$/.test(e?.code || '') ? e.code : 'fehler'}`); if (name === 'staff' && ['pos_response', 'pos_version'].includes(e?.code)) res.staffStop = String(e.message).slice(0, 200); } };
   const info = await step('info', () => posApi.info(cid));
   if (info) {
     if (info.data.staff) { const r = await step('staff', () => posApi.syncStaff({ id: cid }, null)); if (r) Object.assign(res, { fresh: r.fresh, locked: r.locked, held: r.held_leads, exempt: r.exempt, roles: r.role_loss, keptRoles: r.held_roles, matches: r.locked_matches.length }); }
@@ -29,7 +29,7 @@ async function runCompany({ db, posApi, posData, cid }) {
     if (info.data.training) await step('training', () => posData.pushTraining(cid, null));
   }
   const mass = res.errors.includes('staff:mass_lock');
-  const note = [mass ? 'Mitarbeiter-Abgleich angehalten: Es würden ungewöhnlich viele Konten gesperrt. Bitte von Hand prüfen.' : '', res.fresh ? `${res.fresh} neue Mitarbeiter im POS warten auf Zuordnung.` : '',
+  const note = [res.staffStop ? `Mitarbeiter-Abgleich gestoppt: ${res.staffStop}` : '', mass ? 'Mitarbeiter-Abgleich angehalten: Es würden ungewöhnlich viele Konten gesperrt. Bitte von Hand prüfen.' : '', res.fresh ? `${res.fresh} neue Mitarbeiter im POS warten auf Zuordnung.` : '',
     res.matches ? `${res.matches} Personen im POS heißen wie ein gesperrtes Konto – bitte beim Abgleich entscheiden.` : '', res.roles ? `Bei ${res.roles} Personen hat das POS Filialen oder Rollen entzogen.` : '',
     res.keptRoles ? `Bei ${res.keptRoles} Personen würden ungewöhnlich viele Rollen wegfallen. Diese Rollen bleiben, bis von Hand abgeglichen wird.` : '',
     res.locked ? `${res.locked} Konten gesperrt, weil sie im POS nicht mehr aktiv sind.` : '', res.held ? `${res.held} Hochstufungen zur Filialleitung warten auf den Abgleich von Hand.` : '',
@@ -38,6 +38,7 @@ async function runCompany({ db, posApi, posData, cid }) {
   db.prepare('UPDATE pos_connections SET auto_at = ?, auto_note = ? WHERE company_id = ?').run(new Date().toISOString(), note, cid);
   // Betreiber benachrichtigen: jede Sperre sofort, alles andere einmal am Tag
   const at = new Date().toISOString(), day = at.slice(0, 10), news = [
+    res.staffStop && ['stop', day, `POS-Abgleich der Mitarbeiter gestoppt: ${res.staffStop} Ausgeschiedene werden bis dahin nicht gesperrt.`],
     mass && ['mass', day, 'POS-Abgleich angehalten: ungewöhnlich viele Sperren – bitte prüfen'],
     res.keptRoles && ['kept', day, 'POS-Abgleich: ungewöhnlich viele Rollenverluste zurückgehalten – bitte von Hand abgleichen'],
     !mass && (res.fresh || res.matches) && ['fresh', day, 'Neue Mitarbeiter im POS warten auf Zuordnung'],

@@ -110,3 +110,17 @@ test('Datei lässt sich nicht löschen: Auftrag bleibt, wird protokolliert, ange
     db.prepare("UPDATE media SET purged_at = '2026-01-01' WHERE id = ?").run(y); const { unlinkSync } = await import('node:fs'); unlinkSync(`${uploadDir}/${k(y)}`); assert.equal(runFileDeletions(db, uploadDir), 0, 'schon weg gilt als erledigt');
   } finally { await s.close(); }
 });
+test('kürzere Frist nur mit Bestätigung der genauen Zahl; METRO-Datei bleibt; fehlender Ordner gilt nicht als gelöscht', async () => {
+  const s = await startServer();
+  try {
+    const { db, uploadDir } = s, id = db.prepare("SELECT id FROM users WHERE username = 'demo.mitarbeiter.halle'").get().id, e = await s.client().as('employee_halle'), m = await s.client().as('manager_halle'), a = await s.client().as('admin'), key = (x) => db.prepare('SELECT storage_key k FROM media WHERE id = ?').get(x).k, da = (x) => existsSync(`${uploadDir}/${key(x)}`);
+    const media = await e.photo(HALLE, 'certificate'), frei = await e.photo(HALLE, 'problem'); db.prepare("INSERT INTO certificates (user_id, branch_id, type, status, media_id, uploaded_by) VALUES (?,?,'metro_hygiene','approved',?,?)").run(id, HALLE, media, id); db.prepare("INSERT OR REPLACE INTO driver_profiles (user_id, branch_id, licence_checked_on) VALUES (?,?,'2026-01-01')").run(id, HALLE);
+    purgeExpiredMedia(db, uploadDir, later(800)); assert.deepEqual([da(media), da(frei)], [true, false], 'anerkannter METRO-Nachweis bleibt, normales Foto geht');
+    await m.post(`/api/staff/${id}/active`, { active: false }); deleteExpiredAccounts(db, uploadDir, later(91)); db.prepare("UPDATE retained_records SET locked_at = '2020-01-01T00:00:00.000Z'").run();
+    const set = (x) => a.req('PUT', '/api/admin/settings', { photo_retention_days: 365, evidence_retention_days: 100, ...x }), r = await set({}); assert.deepEqual([r.status, r.data.error, r.data.affected], [409, 'evidence_confirm', 1]);
+    for (const x of [2, true, '1']) assert.equal((await set({ confirm_evidence: x })).status, 409); assert.equal(db.prepare("SELECT 1 FROM settings WHERE key = 'evidence_retention_days'").get(), undefined, 'nichts gespeichert'); assert.equal((await set({ evidence_retention_days: 7300 })).status, 200); assert.equal((await set({ confirm_evidence: 1 })).status, 200);
+    assert.equal((await m.post(`/api/drivers/${id}/deactivate`, { branch: HALLE })).status, 404);
+    const x = await m.photo(HALLE, 'problem'); db.prepare("UPDATE media SET purged_at = '2026-01-01' WHERE id = ?").run(x); db.prepare('INSERT INTO file_deletions (storage_key, media_id) VALUES (?,?)').run(key(x), x);
+    await m.photo(HALLE, 'problem'); assert.equal(runFileDeletions(db, `${uploadDir}-weg`), 1); assert.equal(db.prepare('SELECT last_error e FROM file_deletions').get().e, 'ORDNER_FEHLT'); assert.equal(runFileDeletions(db, uploadDir), 0); assert.equal(da(x), false);
+  } finally { await s.close(); }
+});
