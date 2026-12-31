@@ -1,7 +1,7 @@
 // POS-Anbindung Schritt 4–7: Vertragstest gegen ein nachgebautes POS, das genau die gemeinsamen Beispiele liefert
 // (test/fixtures/pos-vertrag-academy-v1.json – byte-gleich im POS-Repository, dort prüft der Integrationstest die echten Antworten dagegen).
 // Dazu Negativtests: falscher Schlüssel, fremde Filiale, fremde Gesellschaft, abweichende Antwort. Nur fiktive Daten.
-import test, { mock } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -18,6 +18,11 @@ const SECRET = 'test-geheimnis-nur-fuer-automatische-tests-0123456789';
 const KEY = FX.auth.exampleKey;
 const [A, B, GONE] = FX.staff.staff.map((s) => s.staffRef);
 
+// Die Beispiele tragen feste Tage (Dezember 2026). Schichten werden nach 8 Tagen gelöscht, deshalb laufen sie hier um ganze Tage verschoben ab heute; Datei und Prüfsumme bleiben gleich.
+const TAGE = Math.floor(Date.now() / 86_400_000) - Math.floor(Date.parse(FX.shifts.shifts[0].startsAt) / 86_400_000);
+const heute = (iso) => new Date(Date.parse(iso) + TAGE * 86_400_000).toISOString().replace('.000Z', iso.endsWith('.000Z') ? '.000Z' : 'Z');
+const SHIFTS = { ...FX.shifts, shifts: FX.shifts.shifts.map((x) => ({ ...x, startsAt: heute(x.startsAt), endsAt: heute(x.endsAt) })) };
+
 /** Passt ein Wert zur Form des Beispiels? Gleiche Feldnamen, gleiche Typen; bei Listen muss jedes Element zu einem Beispiel-Element passen. */
 const fits = (a, e) => a === null || e === null ? a === e
   : Array.isArray(e) ? Array.isArray(a) && a.every((x) => e.some((y) => fits(x, y)))
@@ -25,7 +30,7 @@ const fits = (a, e) => a === null || e === null ? a === e
   : typeof a === typeof e;
 
 async function fakePos() {
-  const state = { key: KEY, mode: 'ok', calls: [], stock: FX.stock, shifts: FX.shifts, staff: FX.staff, unknownRefs: new Set() };
+  const state = { key: KEY, mode: 'ok', calls: [], stock: FX.stock, shifts: SHIFTS, staff: FX.staff, unknownRefs: new Set() };
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -58,10 +63,7 @@ async function fakePos() {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   return { state, url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(r)) };
 }
-// Die Beispiele haben feste Tage und Schichten werden nach 8 Tagen gelöscht: Die Uhr steht deshalb am Tag der Beispielschichten
-const UHR = Date.parse(FX.shifts.shifts[0].startsAt);
 async function setup() {
-  mock.timers.enable({ apis: ['Date'], now: UHR });
   const pos = await fakePos();
   const srv = await startServer({ pos: { secret: SECRET, allowLocalHttp: true } });
   const admin = await srv.client().as('admin');
@@ -72,7 +74,7 @@ async function setup() {
   link('demo.schichtfuehrer.halle', A); link('demo.leitung.halle', B);
   const uid = (username) => srv.db.prepare('SELECT id FROM users WHERE username = ?').get(username).id;
   return { pos, srv, admin, uid, lead: await srv.client().as('shift_lead_halle'), manager: await srv.client().as('manager_halle'), leuna: await srv.client().as('manager_leuna'),
-    employee: await srv.client().as('employee_halle'), close: async () => { mock.timers.reset(); await srv.close(); await pos.close(); } };
+    employee: await srv.client().as('employee_halle'), close: async () => { await srv.close(); await pos.close(); } };
 }
 const dump = (db) => JSON.stringify(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((t) => db.prepare(`SELECT * FROM "${t.name}"`).all()));
 
@@ -106,7 +108,7 @@ test('Schichtplan: Lesekopie nur für verknüpfte Personen und zugeordnete Filia
     const rows = t.srv.db.prepare('SELECT * FROM pos_shifts ORDER BY starts_at').all();
     assert.deepEqual(rows.map((x) => [x.branch_id, x.user_id, x.position]), [[HALLE, t.uid('demo.schichtfuehrer.halle'), 'Fritteuse'], [LEUNA, t.uid('demo.leitung.halle'), null]]);
     assert.deepEqual(Object.keys(rows[0]).sort(), ['branch_id', 'company_id', 'ends_at', 'fetched_at', 'id', 'position', 'starts_at', 'user_id'], 'keine Ist-Zeiten, Pausen oder Notizen');
-    const day = FX.shifts.shifts[0].startsAt.slice(0, 10);
+    const day = SHIFTS.shifts[0].startsAt.slice(0, 10);
     const seen = await t.manager.get(`/api/pos/shifts?branch=${HALLE}&date=${day}`);
     assert.deepEqual([seen.status, seen.data.shifts.length, seen.data.shifts[0].position], [200, 1, 'Fritteuse']);
     assert.equal((await t.employee.get(`/api/pos/shifts?branch=${HALLE}&date=${day}`)).status, 403, 'Mitarbeiter sehen den Plan anderer nicht');

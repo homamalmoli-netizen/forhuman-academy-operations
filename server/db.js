@@ -1531,6 +1531,22 @@ const MIGRATIONS = [
   );
   ALTER TABLE users ADD COLUMN deactivated_at TEXT;
   ALTER TABLE users ADD COLUMN deleted_at TEXT;
+  -- Nachweise gelöschter Konten (Belehrungen, Hygieneschulung, Führerscheinprüfung): eigene Aufbewahrungsfrist, nur für den Betreiber sichtbar
+  CREATE TABLE retained_records (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id),
+    holder_name TEXT NOT NULL,
+    locked_at TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  -- Dateien, die noch physisch gelöscht werden müssen
+  CREATE TABLE file_deletions (
+    storage_key TEXT PRIMARY KEY,
+    media_id INTEGER REFERENCES media(id),
+    tries INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    last_try_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
   ALTER TABLE users ADD COLUMN pos_lock_exempt INTEGER NOT NULL DEFAULT 0; -- von der Zentrale trotz Fehlen im POS freigegeben
   ALTER TABLE pos_count_proposals ADD COLUMN tried_at TEXT;
   ALTER TABLE pos_connections ADD COLUMN daily_meat TEXT NOT NULL DEFAULT '{}'; -- Artikel des POS → Fleischartikel der Academy (für die Fleisch-Auswertung)

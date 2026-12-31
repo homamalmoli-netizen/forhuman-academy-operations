@@ -1,5 +1,5 @@
 // HTTP-API und Auslieferung der App. Nur Node-Bordmittel.
-import { readFileSync, existsSync, mkdirSync, writeFileSync, statSync, unlinkSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, writeFileSync, statSync } from 'node:fs';
 import { join, normalize, extname, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
@@ -33,6 +33,8 @@ import { registerWaste } from './waste.js';
 import { registerOfficeSign } from './office-sign.js';
 import { registerMaintenance } from './maintenance.js';
 import { registerCompanies } from './companies.js';
+import { queueFile, runFileDeletions } from './file-deletion.js';
+import { registerRetained, RETAIN_KEY } from './account-expiry.js';
 import { registerPosSync } from './pos-sync.js';
 import { registerPosData } from './pos-data.js';
 import { runPosAuto } from './pos-auto.js';
@@ -345,6 +347,8 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (m.purpose !== 'sop') needBranch(ctx, m.branch_id);
     // Persönliche Nachweise: nur die Person selbst und die Leitung der Filiale
     if (['certificate','photo_control'].includes(m.purpose) && m.uploaded_by !== ctx.user.id && !can(ctx.user, m.branch_id, 'manager', 'admin', ...(m.purpose === 'photo_control' ? ['shift_lead'] : []))) throw forbidden();
+    // Nachweise gelöschter Konten sieht nur noch der Betreiber
+    if (!ctx.user.is_admin && db.prepare('SELECT 1 FROM certificates c JOIN retained_records k ON k.user_id = c.user_id WHERE c.media_id = ?').get(m.id)) throw notFound();
     const file = join(uploadDir, m.storage_key);
     if (!existsSync(file)) throw notFound();
     const data = readFileSync(file);
@@ -760,7 +764,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
         certificates: (() => {
           const ppl = db.prepare("SELECT DISTINCT u.id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.branch_id = ? AND m.role IN ('employee','shift_lead','trainer') AND u.active = 1").all(branchId);
           return { missing_ifsg43: ppl.filter((p) => certStatus(db, p.id, branchId, 'ifsg43').state !== 'approved').length,
-            pending: db.prepare("SELECT COUNT(*) n FROM certificates WHERE branch_id = ? AND status = 'pending'").get(branchId).n };
+            pending: db.prepare("SELECT COUNT(*) n FROM certificates WHERE branch_id = ? AND status = 'pending' AND user_id NOT IN (SELECT user_id FROM retained_records)").get(branchId).n };
         })(),
       };
     });
@@ -1267,11 +1271,17 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const a = needAdmin(ctx);
     const days = Number(ctx.body.photo_retention_days);
     if (!Number.isInteger(days) || days < 30 || days > 3650) throw bad('photo_retention_days', '30–3650 Tage');
+    // Aufbewahrung der Nachweise gelöschter Konten: leer = noch nicht festgelegt (dann bleiben sie), sonst Tage ab der Sperre
+    const raw = ctx.body[RETAIN_KEY], keep = raw === undefined ? undefined : raw === '' || raw === null ? null : Number(raw);
+    if (keep != null && (!Number.isInteger(keep) || keep < 90 || keep > 7300)) throw bad(RETAIN_KEY, 'Nachweise: 90–7300 Tage oder leer');
     db.prepare("UPDATE settings SET value = ? WHERE key = 'photo_retention_days'").run(String(days));
-    audit(db, { actor: a.id, action: 'settings', entity: 'settings', payload: { photo_retention_days: days } });
+    if (keep === null) db.prepare('DELETE FROM settings WHERE key = ?').run(RETAIN_KEY);
+    else if (keep !== undefined) db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(RETAIN_KEY, String(keep));
+    audit(db, { actor: a.id, action: 'settings', entity: 'settings', payload: { photo_retention_days: days, ...(keep !== undefined ? { [RETAIN_KEY]: keep } : {}) } });
     return { ok: true };
   });
 
+  registerRetained({ route, db, needAdmin, notFound, uploadDir });
   registerStations({ route, db, needUser, needBranch, lang, HttpError, bad, forbidden, notFound, j, pickLang });
   registerInventory({ route, db, needUser, needBranch, HttpError, bad });
   registerDaily({ route, db, needUser, needBranch, HttpError, bad, can, notify, uploadDir, posData: () => posData });
@@ -1396,13 +1406,16 @@ export function purgeExpiredMedia(db, uploadDir, now = new Date()) {
   const cutoff = new Date(now.getTime() - days * 86400e3).toISOString();
   const rows = db.prepare(`SELECT id, storage_key FROM media WHERE purged_at IS NULL AND created_at < ?
     AND NOT EXISTS (SELECT 1 FROM certificates c JOIN users u ON u.id=c.user_id
-      JOIN memberships m ON m.user_id=c.user_id AND m.branch_id=c.branch_id
-      WHERE c.media_id=media.id AND c.type='ifsg43' AND c.status IN ('approved','pending') AND u.active=1)`).all(cutoff);
-  for (const r of rows) {
-    try { unlinkSync(join(uploadDir, r.storage_key)); } catch { /* bereits entfernt */ }
-    db.prepare('UPDATE media SET purged_at = ? WHERE id = ?').run(now.toISOString(), r.id);
-    db.prepare("UPDATE photo_control_evidence SET digest='' WHERE media_id=?").run(r.id);
-  }
+      WHERE c.media_id=media.id AND c.status IN ('approved','pending')
+        AND (c.type='ifsg43' OR EXISTS (SELECT 1 FROM retained_records k WHERE k.user_id=c.user_id)))`).all(cutoff); // Nachweise gelöschter Konten: eigene Frist
+  if (rows.length) tx(db, () => {
+    for (const r of rows) {
+      queueFile(db, r.id, r.storage_key);
+      db.prepare('UPDATE media SET purged_at = ? WHERE id = ?').run(now.toISOString(), r.id);
+      db.prepare("UPDATE photo_control_evidence SET digest='' WHERE media_id=?").run(r.id);
+    }
+  });
+  runFileDeletions(db, uploadDir);
   if (rows.length) audit(db, { action: 'purge_media', entity: 'media', payload: { count: rows.length, days } });
   return rows.length;
 }

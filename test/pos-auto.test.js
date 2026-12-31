@@ -279,3 +279,27 @@ test('Rückkehr aus der POS-Sperre: alte Leitungsrechte kommen nie zurück, auch
     const p = JSON.parse(db.prepare("SELECT payload p FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC").get().p); assert.equal(p.held_role_ids.length, 4); assert.deepEqual(p.role_changes.map((x) => x.id), [M]);
   } finally { await t.close(); }
 });
+test('Rückkehr aus der POS-Sperre mit unbekannter POS-Rolle: Filial- und Schichtleitung kommen als Mitarbeiter zurück; Rückkehrer verbrauchen die Rollengrenze nicht', async () => {
+  const t = await setup();
+  try {
+    const { st, srv, admin, link, uid } = t, { db } = srv, M = uid('demo.leitung.halle'), S = uid('demo.schichtfuehrer.halle'), E = uid('demo.mitarbeiter.halle'); link('demo.leitung.halle', 'A'); link('demo.schichtfuehrer.halle', 'B'); link('demo.mitarbeiter.halle', 'C');
+    const rollen = (id) => db.prepare('SELECT role FROM memberships WHERE user_id = ? AND branch_id = ? ORDER BY role').all(id, HALLE).map((x) => x.role), alle = [person('A', 'M', 'M', [11], { role: 'neue_rolle' }), person('B', 'S', 'S', [11], { role: 'neue_rolle' }), person('C', 'E', 'E', [11])];
+    st.staff = alle.slice(2); assert.equal((await srv.posAuto())[0].locked, 2); st.staff = alle;
+    assert.deepEqual((await admin.get('/api/pos/connections/1/staff')).data.role_changes.map((x) => [x.user_id, x.to_roles]), [M, S].sort((x, y) => x - y).map((id) => [id, ['employee']]), 'Vorschau zeigt es');
+    assert.ok(rollen(S).includes('shift_lead'));
+    assert.equal((await srv.posAuto())[0].roles, 2); assert.deepEqual([rollen(M), rollen(S)], [['employee'], ['employee']]); assert.deepEqual(db.prepare('SELECT id FROM users WHERE active = 1 AND id IN (?,?)').all(M, S).length, 2);
+    assert.equal(JSON.parse(db.prepare("SELECT payload p FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC").get().p).role_loss, 0); assert.ok(E);
+  } finally { await t.close(); }
+});
+test('doppelte Mitarbeiter-Kennung vom POS: ganz ablehnen, nichts ändern – automatisch, von Hand, Vorschau und Antrag', async () => {
+  const t = await setup();
+  try {
+    const { st, srv, admin, link } = t, { db } = srv; link('demo.mitarbeiter.halle', 'A'); link('demo.schichtfuehrer.halle', 'B'); const B = person('B', 'B', 'B'), aktiv = person('A', 'A', 'A'), weg = { ...person('A', 'A', 'A'), active: false }, bild = () => JSON.stringify([db.prepare('SELECT * FROM users').all(), db.prepare('SELECT * FROM memberships').all()]), vor = bild();
+    for (const doppelt of [[aktiv, weg], [weg, aktiv], [aktiv, person('A', 'A', 'A', [22])], [aktiv, { ...aktiv }]]) {
+      st.staff = [B, ...doppelt]; assert.deepEqual((await srv.posAuto())[0].errors, ['staff:pos_response']);
+      for (const r of [await admin.get('/api/pos/connections/1/staff'), await admin.post('/api/pos/connections/1/staff/sync', { create: 'all', confirm_link_loss: true }), await admin.get(`/api/admin/registrations/pos-staff?branch=${HALLE}`)]) { assert.equal(r.status, 502); assert.match(r.data.message, /doppelt/); }
+      assert.equal(bild(), vor);
+    }
+    st.staff = [B, aktiv]; assert.deepEqual((await srv.posAuto())[0].errors, [], 'Gegenprobe: ohne Dopplung läuft es');
+  } finally { await t.close(); }
+});
