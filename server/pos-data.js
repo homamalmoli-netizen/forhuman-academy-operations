@@ -163,11 +163,15 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   const tellLead = (branchId, message, ref) => db.prepare("INSERT OR IGNORE INTO notifications (branch_id, kind, message, ref, audience) VALUES (?,'daily_inventory',?,?,'manager')").run(branchId, message, `remind:pos:${ref}`);
   // Senden. Gleiche externalId und gleicher Inhalt bei jeder Wiederholung – das POS legt nie doppelt an (Antwort `replayed`).
   async function sendCount(row, companyId) {
-    const set = (status, extra = {}) => db.prepare('UPDATE pos_count_proposals SET status = ?, pos_id = ?, error = ?, sent_at = ?, tried_at = ? WHERE id = ?').run(status, extra.posId ?? null, extra.error ?? null, status === 'sent' ? now() : null, now(), row.id);
+    const open = () => db.prepare('SELECT status FROM pos_count_proposals WHERE id = ?').get(row.id)?.status === 'pending';
+    if (!open()) return; // inzwischen durch eine neue Zählung ersetzt
+    // Während des Sendens ersetzt: bleibt „ersetzt“; kam er trotzdem an, steht das dabei (dann in der Kasse ablehnen)
+    const set = (status, extra = {}) => { if (open()) db.prepare('UPDATE pos_count_proposals SET status = ?, pos_id = ?, error = ?, sent_at = ?, tried_at = ? WHERE id = ?').run(status, extra.posId ?? null, extra.error ?? null, status === 'sent' ? now() : null, now(), row.id);
+      else if (status === 'sent') db.prepare("UPDATE pos_count_proposals SET status = 'sent', pos_id = ?, sent_at = ? WHERE id = ? AND error = 'replaced'").run(extra.posId, now(), row.id); };
     let r;
     try { r = await call(companyId, '/counts', { method: 'POST', body: JSON.parse(row.payload), raw: true }); }
     catch (e) { if (!(e instanceof HttpError)) throw e; set('pending', { error: e.code }); return; } // nicht erreichbar, 401/403/429/5xx: bleibt offen, später erneut senden
-    if ([400, 404, 409, 422].includes(r.status)) tellLead(row.branch_id, `Die Kasse hat eine Zählung nicht angenommen (${r.status === 409 ? 'zu viele offene Zählungen oder schon vorhanden' : r.status === 404 ? 'Artikel, Filiale oder Person gilt dort nicht mehr' : 'Angaben ungültig'}). Bitte prüfen und neu zählen.`, `count:${row.id}`);
+    if ([400, 404, 409, 422].includes(r.status) && open()) tellLead(row.branch_id, `Die Kasse hat eine Zählung nicht angenommen (${r.status === 409 ? 'zu viele offene Zählungen oder schon vorhanden' : r.status === 404 ? 'Artikel, Filiale oder Person gilt dort nicht mehr' : 'Angaben ungültig'}). Bitte prüfen und neu zählen.`, `count:${row.id}`);
     if ((r.status === 200 || r.status === 201) && int(r.data?.id, 1)) set('sent', { posId: r.data.id });
     else if (r.status === 409) set('rejected', { error: 'pos_conflict' });      // zu viele offene Vorschläge oder Nummer schon mit anderem Inhalt vorhanden; der Bestandsvergleich folgt im POS erst beim Übernehmen
     else if (r.status === 404) set('rejected', { error: 'pos_unknown' });       // Filiale, Artikel oder Mitarbeiter-Kennung gilt im POS nicht (mehr)
@@ -326,5 +330,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     purge();
     for (const row of db.prepare("SELECT * FROM pos_count_proposals WHERE company_id = ? AND status = 'pending' ORDER BY tried_at IS NOT NULL, tried_at, id LIMIT 20").all(cid)) if (row.company_id === companyOf(row.branch_id)) await sendCount(row, cid);
   }
-  return { syncShifts, syncStock, pushTraining, resendCounts, dailyList, proposeDaily };
+  /** Bestand der Gesellschaft dieser Filiale neu holen; false, wenn die Kasse nicht antwortet */
+  const refreshStock = async (branchId) => { try { await syncStock(companyOf(branchId), null); return true; } catch { return false; } };
+  return { refreshStock, syncShifts, syncStock, pushTraining, resendCounts, dailyList, proposeDaily };
 }

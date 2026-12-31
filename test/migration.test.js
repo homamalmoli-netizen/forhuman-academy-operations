@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawn } from 'node:child_process';
 import { openDb } from '../server/db.js';
 
 const HAUPTSTAND = 30; // Schema des Hauptstands vor der Zusammenführung vom 31.12.2026
@@ -38,4 +39,10 @@ test('verletzte Verknüpfung: Schritt wird zurückgenommen, der Start bricht ab'
   let db = openDb(file, { upTo: HAUPTSTAND }); db.exec("PRAGMA foreign_keys = OFF; INSERT INTO memberships (user_id, branch_id, role) VALUES (77,1,'employee')"); db.close();
   assert.throws(() => openDb(file), /Verknüpfung verletzt/);
   db = openDb(file, { upTo: HAUPTSTAND }); assert.equal(db.prepare('SELECT version FROM schema_version').get().version, HAUPTSTAND); db.close();
+});
+test('zwei Prozesse starten gleichzeitig beim Update: beide laufen, Schema ist einmal angewendet', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'fh-mig-')), 'app.db'); gefuellt(file, HAUPTSTAND);
+  const start = () => new Promise((ok) => { const p = spawn(process.execPath, ['--no-warnings', '--input-type=module', '-e', `import { openDb } from ${JSON.stringify(new URL('../server/db.js', import.meta.url).href)}; openDb(process.argv[1]).close();`, file]); let err = ''; p.stderr.on('data', (d) => { err += d; }); p.on('close', (code) => ok({ code, err })); });
+  assert.deepEqual(await Promise.all([start(), start(), start()]), Array(3).fill({ code: 0, err: '' }));
+  const db = openDb(file); assert.equal(db.prepare('SELECT COUNT(*) n FROM schema_version').get().n, 1); assert.equal(db.prepare('SELECT COUNT(*) n FROM memberships').get().n, 3); db.close();
 });

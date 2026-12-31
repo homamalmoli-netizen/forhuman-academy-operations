@@ -25,7 +25,7 @@ export function dailyStatus(db, branchId, date = berlinDate(), now = new Date())
     const c = db.prepare(`SELECT c.*, u.display_name AS by FROM daily_counts c LEFT JOIN users u ON u.id = c.submitted_by
       WHERE c.branch_id = ? AND c.work_date = ? AND c.shift = ?`).get(branchId, date, shift);
     const done = c?.status === 'submitted';
-    const late = !done && nowLocal > `${date} ${deadline}`;
+    const late = !done && !c?.kept_on_time && nowLocal > `${date} ${deadline}`;
     out[shift] = { deadline, state: done ? (c.on_time ? 'on_time' : 'late_done') : !c && before ? 'none' : late ? 'missed' : 'open',
       by: c?.by ?? null, submitted_at: c?.submitted_at ?? null, count_id: c?.id ?? null };
   }
@@ -130,6 +130,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
       const missing = items.filter((i) => !given.has(i.id));
       if (missing.length) throw bad('daily_incomplete', `Noch nicht eingetragen: ${missing.map((m) => m.name).join(', ')}`);
     }
+    let submittedAt = null;
     const out = tx(db, () => {
       let id = st.count_id;
       if (!id) id = Number(db.prepare('INSERT INTO daily_counts (branch_id, work_date, shift, deadline) VALUES (?,?,?,?)').run(branchId, date, shift, st.deadline).lastInsertRowid);
@@ -150,33 +151,37 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
       // Entwurfszeilen, die bei der Abgabe nicht mehr zur gültigen Liste gehören, gelten nicht als gezählt
       db.prepare('DELETE FROM daily_count_pos_lines WHERE count_id = ? AND pos_item_id NOT IN (SELECT value FROM json_each(?))').run(id, JSON.stringify(pos ? items.map((i) => i.id) : []));
       const now = new Date();
-      const onTime = `${berlinDate(now)} ${berlinTime(now)}` <= `${date} ${st.deadline}`;
+      const onTime = !!db.prepare('SELECT 1 FROM daily_counts WHERE id = ? AND kept_on_time = 1').get(id) || `${berlinDate(now)} ${berlinTime(now)}` <= `${date} ${st.deadline}`;
       db.prepare("UPDATE daily_counts SET status = 'submitted', submitted_by = ?, submitted_at = ?, on_time = ?, deadline = ?, note = ? WHERE id = ?")
         .run(u.id, now.toISOString(), onTime ? 1 : 0, st.deadline, String(ctx.body.note || '').slice(0, 300) || null, id);
       const unusable = items.filter((i) => num(given.get(i.id)?.unusable) > 0);
       if (unusable.length) notify(db, branchId, 'daily_inventory', `Nicht verwendbare Ware gemeldet: ${unusable.map((i) => `${i.name} (${num(given.get(i.id).unusable)} ${i.unit})`).join(', ')}`, `daily:${id}`);
       if (!onTime) notify(db, branchId, 'daily_inventory', `Tagesinventur ${shift === 'early' ? 'Frühschicht' : 'Spätschicht'} verspätet abgeschlossen (Frist ${st.deadline} Uhr)`, `daily:${id}`);
       audit(db, { actor: u.id, branch: branchId, action: 'daily_inventory', entity: 'daily_count', id, payload: { date, shift, on_time: onTime } });
+      submittedAt = now.toISOString();
       return { ok: true, on_time: onTime, count_id: id };
     });
     if (!pos || !submit) return out;
     const result = await posData().proposeDaily(branchId, u.id, out.count_id);
-    db.prepare('UPDATE daily_counts SET pos_result = ? WHERE id = ?').run(result, out.count_id);
+    db.prepare('UPDATE daily_counts SET pos_result = ? WHERE id = ? AND submitted_at = ?').run(result, out.count_id, submittedAt); // nicht, wenn die Leitung inzwischen neu geöffnet hat
     return { ...out, pos: result };
   });
 
   // Kassenzählung des Tages wieder öffnen (z. B. weil die Kasse sie abgelehnt hat): nur die Leitung, mit Protokoll. Die neue Abgabe geht als neuer Vorschlag hinaus.
-  route('POST', '/api/daily/reopen', (ctx) => {
+  route('POST', '/api/daily/reopen', async (ctx) => {
     const u = needUser(ctx), branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin'), shift = ctx.body.shift, date = berlinDate();
     if (!DAILY_SHIFTS.includes(shift)) throw bad('shift');
-    const c = db.prepare("SELECT * FROM daily_counts WHERE branch_id = ? AND work_date = ? AND shift = ? AND status = 'submitted'").get(branchId, date, shift);
+    const find = () => db.prepare("SELECT * FROM daily_counts WHERE branch_id = ? AND work_date = ? AND shift = ? AND status = 'submitted'").get(branchId, date, shift);
+    // Vorher den Bestand neu holen, damit veraltete Mengen gleich als „neu zählen“ erscheinen. Kasse weg: trotzdem öffnen und es sagen
+    const fresh = find() ? await posData().refreshStock(branchId) : false, c = find();
     if (!c || !db.prepare('SELECT 1 FROM daily_count_pos_lines WHERE count_id = ?').get(c.id)) throw new HttpError(409, 'not_reopenable', 'Nur eine heute abgegebene Zählung mit Kassenartikeln kann neu geöffnet werden');
     tx(db, () => {
-      db.prepare("UPDATE daily_counts SET status = 'draft', submitted_by = NULL, submitted_at = NULL, on_time = NULL, pos_result = NULL WHERE id = ?").run(c.id);
+      db.prepare("UPDATE daily_counts SET status = 'draft', submitted_by = NULL, submitted_at = NULL, on_time = NULL, pos_result = NULL, kept_on_time = ? WHERE id = ?").run(c.on_time ? 1 : 0, c.id);
       db.prepare("UPDATE pos_count_proposals SET status = 'rejected', error = 'replaced' WHERE branch_id = ? AND status = 'pending' AND external_id LIKE ?").run(branchId, `ac-${branchId}-daily-${date}-${shift}-%`);
+      db.prepare("UPDATE pos_count_proposals SET error = 'replaced' WHERE branch_id = ? AND status = 'sent' AND external_id LIKE ?").run(branchId, `ac-${branchId}-daily-${date}-${shift}-%`);
       audit(db, { actor: u.id, branch: branchId, action: 'daily_reopen', entity: 'daily_count', id: c.id, payload: { date, shift, submitted_by: c.submitted_by, submitted_at: c.submitted_at, on_time: c.on_time, pos_result: c.pos_result } });
     });
-    return { ok: true };
+    return { ok: true, fresh_stock: fresh };
   });
 
   // Auswertung für die Leitung: wer, wann, rechtzeitig; Fleisch-Verbrauch
@@ -193,7 +198,8 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     const unusable = last ? db.prepare(`SELECT i.name, i.unit, l.unusable FROM daily_count_lines l JOIN items i ON i.id = l.item_id WHERE l.count_id = ? AND l.unusable > 0
       UNION ALL SELECT name, unit, unusable FROM daily_count_pos_lines WHERE count_id = ? AND unusable > 0`).all(last.id, last.id) : [];
     // heute abgegebene Kassenzählungen: Ausgang und Möglichkeit, sie neu zu öffnen
-    const pos = db.prepare("SELECT shift, pos_result AS result FROM daily_counts c WHERE branch_id = ? AND work_date = ? AND status = 'submitted' AND EXISTS (SELECT 1 FROM daily_count_pos_lines l WHERE l.count_id = c.id)").all(branchId, today);
+    // Der Ausgang kann sich nach der Abgabe noch ändern (später gesendet oder abgelehnt): Stand des letzten Vorschlags geht vor
+    const pos = db.prepare("SELECT shift, COALESCE(CASE WHEN pos_result IN ('sent','pending','rejected') THEN (SELECT p.status FROM pos_count_proposals p WHERE p.branch_id = c.branch_id AND p.external_id LIKE 'ac-' || c.branch_id || '-daily-' || c.work_date || '-' || c.shift || '-%' ORDER BY p.id DESC LIMIT 1) END, pos_result) AS result FROM daily_counts c WHERE branch_id = ? AND work_date = ? AND status = 'submitted' AND EXISTS (SELECT 1 FROM daily_count_pos_lines l WHERE l.count_id = c.id)").all(branchId, today);
     return { deadlines: { early: deadlineFor(db, branchId, 'early'), late: deadlineFor(db, branchId, 'late') }, days, unusable, pos,
       meat: last ? { date: last.work_date, shift: last.shift, lines: meatReport(db, branchId, last) } : null };
   });
@@ -256,7 +262,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     let media = null;
     if (ctx.body.media_id != null) {
       const m = db.prepare('SELECT * FROM media WHERE id = ?').get(Number(ctx.body.media_id));
-      if (!m || m.branch_id !== branchId) throw bad('media', 'Foto ungültig');
+      if (!m || m.purged_at || ['photo_control', 'certificate'].includes(m.purpose) || m.branch_id !== branchId) throw bad('media', 'Foto ungültig');
       media = m.id;
     }
     if (infestation && !media) throw bad('photo_required', 'Bei Befall/Spuren ist ein Foto Pflicht');

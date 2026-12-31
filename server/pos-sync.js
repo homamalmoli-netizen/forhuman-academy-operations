@@ -183,7 +183,9 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
       if (a && a.branches.length) {
         const cur = db.prepare('SELECT m.branch_id, m.role FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ? AND b.company_id = ?').all(u.id, cid);
         const from = topRole(cur.map((m) => m.role)), to = a.role || (from ?? 'employee');
-        plan.update.push({ ...a, user_id: u.id, reactivate: posLocked, manual_locked: manualLocked, role_from: from, role_to: to, old_name: u.display_name });
+        plan.update.push({ ...a, user_id: u.id, reactivate: posLocked, manual_locked: manualLocked, role_from: from, role_to: to, old_name: u.display_name,
+          // Leitungsrechte in einer Filiale, in der die Person sie noch nicht hat (auch wenn sie anderswo schon Leitung ist)
+          new_lead: a.role === 'manager' && a.branches.some((br) => !cur.some((m) => m.branch_id === br && m.role === 'manager')), cur });
       } else if (u.active && u.pos_lock_exempt) plan.exempt++; // Zentrale hat ausdrücklich freigegeben: gilt, bis die Person wieder im POS steht
       else if (u.active) plan.lock.push(u.id); // fehlt im POS, dort deaktiviert oder ohne zugeordnete Filiale
     }
@@ -201,7 +203,7 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     return { update: p.update.length, lock: p.lock.length, lock_token: lockToken(p.lock), no_branch: p.no_branch, exempt: p.exempt, linked_active: p.linked_active, protected: p.protected.length, conflicts: p.conflicts,
       reactivate: p.update.filter((a) => a.reactivate).length, pos_roles: p.pos_roles, role_map: p.role_map,
       // Rollenwechsel je Person sichtbar machen (auch Hochstufung zur Leitung), bevor abgeglichen wird
-      role_changes: p.update.filter((a) => a.role_from !== a.role_to).map((a) => ({ user_id: a.user_id, name: name(a) || a.old_name, from: a.role_from, to: a.role_to })),
+      role_changes: p.update.filter((a) => a.role_from !== a.role_to || a.new_lead).map((a) => ({ new_lead: a.new_lead, user_id: a.user_id, name: name(a) || a.old_name, from: a.role_from, to: a.role_to })),
       fresh: p.fresh.map((a) => ({ staff_ref: a.staff_ref, name: name(a) || 'Mitarbeiter', pos_role: a.pos_role, role: a.role || 'employee', branch_ids: a.branches })),
       // vorhandene Konten der Gesellschaft ohne POS-Verknüpfung – die Zentrale ordnet zu, es wird nichts geraten
       unlinked: db.prepare(`SELECT DISTINCT u.id, u.display_name, u.username FROM users u JOIN memberships m ON m.user_id = u.id JOIN branches b ON b.id = m.branch_id
@@ -225,8 +227,12 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
       if (recent + p.lock.length > Math.max(2, Math.floor((p.linked_active + recent) / 10))) throw new HttpError(409, 'mass_lock', 'Der automatische Abgleich würde ungewöhnlich viele Konten sperren. Bitte von Hand prüfen.');
     }
     // Hochstufung zur Leitung nie automatisch: Rolle bleibt, der Betreiber bestätigt sie beim Abgleich von Hand
-    const held = new Set(actorId ? [] : p.update.filter((a) => a.role === 'manager' && a.role_from !== 'manager').map((a) => a.user_id));
-    const roleChanges = p.update.filter((a) => a.role_from !== a.role_to && !held.has(a.user_id)).map((a) => ({ id: a.user_id, from: a.role_from, to: a.role_to }));
+    const held = new Set(actorId ? [] : p.update.filter((a) => a.new_lead).map((a) => a.user_id));
+    // Änderungen je Filiale fürs Protokoll: höchste Rolle vorher und nachher
+    const roleChanges = p.update.flatMap((a) => [...new Set([...a.cur.map((m) => m.branch_id), ...a.branches])].map((br) => {
+      const from = topRole(a.cur.filter((m) => m.branch_id === br).map((m) => m.role)), role = held.has(a.user_id) ? null : a.role;
+      return { id: a.user_id, branch: br, from, to: a.branches.includes(br) ? role || from || 'employee' : null };
+    })).filter((x) => x.from !== x.to);
     const freshByRef = new Map(p.fresh.map((a) => [a.staff_ref, a]));
     const out = { created: 0, linked: 0, updated: 0, locked: 0, reactivated: 0, invites: [] };
     const taken = new Set(db.prepare('SELECT username FROM users').all().map((u) => u.username.toLowerCase()));

@@ -18,7 +18,7 @@ async function setup({ mail = false } = {}) {
     if (p === '/staff') return send(200, { version: 1, staff: st.staff });
     if (p === '/shifts') return send(200, { version: 1, shifts: st.shifts });
     if (p === '/stock') return send(200, { version: 1, stores: st.stock });
-    if (p === '/counts') { st.counts.push(JSON.parse(raw)); return st.countStatus === 201 ? send(201, { id: st.counts.length, status: 'open', replayed: false }) : send(st.countStatus, {}); }
+    if (p === '/counts') { st.counts.push(JSON.parse(raw)); if (st.onCount) return void st.onCount().then(() => send(201, { id: st.counts.length, status: 'open', replayed: false })); return st.countStatus === 201 ? send(201, { id: st.counts.length, status: 'open', replayed: false }) : send(st.countStatus, {}); }
     if (p === '/training') return send(200, { ok: true, records: JSON.parse(raw).records.length, ignored: 0 });
     send(404, {});
   }); });
@@ -182,6 +182,37 @@ test('Schichtplan löst keine Zuweisung von Hand; Putzdienst in der Nacht bestim
     assert.deepEqual(plannedByPos(db, HALLE, day, 'close'), [B]); assert.deepEqual(plannedByPos(db, HALLE, day, 'open'), [B]);
     const m = await srv.client().as('manager_halle'); await m.get(`/api/shift/tasks?branch=${HALLE}&shift=open`); const o = db.prepare("SELECT o.id FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id WHERE o.branch_id = ? AND o.work_date = ? AND o.shift = 'open' AND o.status = 'open' AND t.role <> 'shift_lead' LIMIT 1").get(HALLE, day).id;
     const wer = () => db.prepare('SELECT assigned_to a FROM task_occurrences WHERE id = ?').get(o).a; db.prepare("UPDATE task_occurrences SET assigned_to = ?, assignment_mode = 'manual' WHERE id = ?").run(A, o);
-    autoAssign(db, HALLE, day, 'open'); assert.equal(wer(), A, 'Aushilfe bleibt zugewiesen'); db.prepare("INSERT INTO shift_presence (branch_id, work_date, shift, user_id, status, source, updated_by) VALUES (?,?,'open',?,'absent','manager',?)").run(HALLE, day, A, B); autoAssign(db, HALLE, day, 'open'); assert.notEqual(wer(), A, 'eingetragene Abwesenheit löst');
+    autoAssign(db, HALLE, day, 'open'); assert.equal(wer(), A, 'Aushilfe bleibt zugewiesen'); await (await srv.client().as('shift_lead_halle')).post('/api/presence', { branch: HALLE, shift: 'open', status: 'present' }); autoAssign(db, HALLE, day, 'open'); assert.equal(wer(), A, 'auch nach der Selbstmeldung einer anderen Person'); db.prepare("INSERT INTO shift_presence (branch_id, work_date, shift, user_id, status, source, updated_by) VALUES (?,?,'open',?,'absent','manager',?)").run(HALLE, day, A, B); autoAssign(db, HALLE, day, 'open'); assert.notEqual(wer(), A, 'eingetragene Abwesenheit löst');
+  } finally { await t.close(); }
+});
+test('neu geöffnete Zählung: frischer Bestand, pünktlich bleibt pünktlich, alter Vorschlag ersetzt, späterer Ausgang sichtbar', async () => {
+  const t = await setup();
+  try {
+    const { st, srv, admin, link } = t, { db } = srv, e = await srv.client().as('employee_halle'), m = await srv.client().as('manager_halle'), b = { branch: HALLE, shift: 'early' };
+    link('demo.mitarbeiter.halle', 'A'); st.staff = [person('A', 'Demo', 'Koch')]; await srv.posAuto(); await admin.req('PUT', '/api/pos/connections/1/daily-items', { items: [501] });
+    const ab = (n) => e.post('/api/daily', { ...b, source: 'pos', submit: true, lines: [{ item_id: 501, counted: n }] }), stand = async () => (await m.get(`/api/daily/report?branch=${HALLE}`)).data.pos[0]?.result;
+    await ab(5); db.prepare('UPDATE daily_counts SET on_time = 1').run(); await m.req('PUT', '/api/daily/settings', { branch: HALLE, early: '00:00' });
+    st.stock[0].items[0].stockVersion = 8; assert.equal((await m.post('/api/daily/reopen', b)).data.fresh_stock, true); const d = (await e.get(`/api/daily?branch=${HALLE}&shift=early`)).data; assert.deepEqual([d.state, d.items[0].counted, d.items[0].recount, d.items[0].stock_version], ['open', null, 5, 8]);
+    st.countStatus = 500; const r = (await ab(6)).data; assert.deepEqual([r.on_time, r.pos, await stand()], [true, 'pending', 'pending']); assert.ok(!(db.prepare("SELECT group_concat(message) t FROM notifications WHERE kind = 'daily_inventory'").get().t || '').includes('verspätet'));
+    st.countStatus = 409; await srv.posAuto(); assert.equal(await stand(), 'rejected'); assert.deepEqual(db.prepare('SELECT status, error FROM pos_count_proposals ORDER BY id').all().map((x) => ({ ...x })), [{ status: 'sent', error: 'replaced' }, { status: 'rejected', error: 'pos_conflict' }]);
+    st.mode = 'down'; const o = await m.post('/api/daily/reopen', b); assert.deepEqual([o.status, o.data.fresh_stock], [200, false]);
+  } finally { await t.close(); }
+});
+test('Leitung in weiterer Filiale nur von Hand; POS-Sperre nicht über Umweg aufhebbar; ersetzter Vorschlag geht nicht mehr hinaus; Zuweisung endet mit der Rolle', async () => {
+  const t = await setup();
+  try {
+    const { st, srv, admin, link, uid } = t, { db } = srv, B = uid('demo.schichtfuehrer.halle'), A = uid('demo.mitarbeiter.halle'), day = berlinDate(), m = await srv.client().as('manager_halle'), e = await srv.client().as('employee_halle'); link('demo.schichtfuehrer.halle', 'B'); link('demo.mitarbeiter.halle', 'A');
+    const rolle = (id, br) => db.prepare('SELECT group_concat(role) r FROM memberships WHERE user_id = ? AND branch_id = ?').get(id, br).r; await admin.req('PUT', '/api/pos/connections/1', { role_map: { store_manager: 'manager' } });
+    const leiter = (stores) => { st.staff = [person('B', 'B', 'B', stores, { role: 'store_manager' }), person('A', 'A', 'A')]; }; leiter([11]); await admin.post('/api/pos/connections/1/staff/sync', {}); assert.equal(rolle(B, HALLE), 'manager');
+    leiter([11, 22]); const [r] = await srv.posAuto(); assert.deepEqual([r.held, rolle(B, HALLE), rolle(B, LEUNA)], [1, 'manager', 'employee']); assert.ok((await admin.get('/api/pos/connections/1/staff')).data.role_changes[0].new_lead); await admin.post('/api/pos/connections/1/staff/sync', {}); assert.equal(rolle(B, LEUNA), 'manager');
+    // Vorschlag wird ersetzt, während er noch offen ist oder gerade gesendet wird
+    await admin.req('PUT', '/api/pos/connections/1/daily-items', { items: [501] }); const ab = (n) => e.post('/api/daily', { branch: HALLE, shift: 'early', source: 'pos', submit: true, lines: [{ item_id: 501, counted: n }] }), auf = () => m.post('/api/daily/reopen', { branch: HALLE, shift: 'early' });
+    st.countStatus = 500; await ab(1); st.countStatus = 201; await auf(); const n = st.counts.length; await srv.posAuto(); assert.equal(st.counts.length, n, 'ersetzter Vorschlag geht nicht mehr hinaus');
+    let offen; st.onCount = () => { st.onCount = null; offen = auf(); return offen; }; await ab(2); await offen; assert.deepEqual({ ...db.prepare('SELECT status s, pos_result p FROM daily_counts WHERE shift = \'early\' AND branch_id = ?').get(HALLE) }, { s: 'draft', p: null }); assert.equal(db.prepare('SELECT error e FROM pos_count_proposals ORDER BY id DESC').get().e, 'replaced');
+    // POS-Sperre: „Sperren“ und dann „Freigeben“ durch die Filialleitung hilft nicht
+    st.staff = st.staff.slice(0, 1); await srv.posAuto(); assert.equal(db.prepare('SELECT active a FROM users WHERE id = ?').get(A).a, 0); await m.post(`/api/staff/${A}/active`, { active: false }); assert.equal((await m.post(`/api/staff/${A}/active`, { active: true })).data.error, 'pos_locked');
+    // Zuweisung von Hand endet, wenn die Person nicht mehr zur Filiale gehört
+    await m.get(`/api/shift/tasks?branch=${HALLE}&shift=open`); const T = uid('demo.trainer'), o = db.prepare("SELECT id FROM task_occurrences WHERE branch_id = ? AND work_date = ? AND shift = 'open' AND status = 'open' LIMIT 1").get(HALLE, day).id; db.prepare("UPDATE task_occurrences SET assigned_to = ?, assignment_mode = 'manual' WHERE id = ?").run(T, o);
+    await m.post('/api/presence', { branch: HALLE, shift: 'open', status: 'present', user_id: B }); autoAssign(db, HALLE, day, 'open'); assert.equal(db.prepare('SELECT assigned_to a FROM task_occurrences WHERE id = ?').get(o).a, T); await m.req('PUT', `/api/staff/${T}/roles`, { branch: HALLE, roles: [] }); autoAssign(db, HALLE, day, 'open'); assert.notEqual(db.prepare('SELECT assigned_to a FROM task_occurrences WHERE id = ?').get(o).a, T);
   } finally { await t.close(); }
 });

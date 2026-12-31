@@ -10,24 +10,29 @@ import { tx, audit } from './db.js';
 export const ACCOUNT_KEEP_DAYS = 90;
 export const DELETED_NAME = 'Gelöschtes Konto';
 
-/** Name in Freitexten entfernen. Meldungen werden über ihr Kennzeichen gefunden; ein voller Name (mit Leerzeichen) zusätzlich im Text. */
+/** Name in Freitexten entfernen. Meldungen mit Kennzeichen gehören eindeutig zu einer Person und werden nur für diese geändert. Übrige Texte:
+ *  nur ein voller Name (mit Leerzeichen) als ganzes Wort und nur, wenn niemand sonst so heißt – sonst würde eine andere Person umbenannt. */
 function removeName(db, id, name) {
-  const all = db.prepare("SELECT id, message, ref FROM notifications WHERE ref LIKE 'cert:%' OR ref LIKE 'remind:hyg:%' OR ref LIKE 'remind:retrain:%' OR ref LIKE 'remind:vehnote:%' OR ref LIKE 'ctl:%:temp' OR instr(message, ?) > 0").all(name);
-  const ids = (sql) => new Set(db.prepare(sql).all(id).map((r) => String(r.id)));
-  const certs = ids('SELECT id FROM certificates WHERE user_id = ?'), retrain = ids('SELECT id FROM retrainings WHERE user_id = ?'), checks = ids('SELECT id FROM vehicle_checks WHERE user_id = ?'), runs = ids('SELECT id FROM control_runs WHERE completed_by = ?');
-  const drop = db.prepare('DELETE FROM notifications WHERE id = ?'), write = db.prepare('UPDATE notifications SET message = ? WHERE id = ?'), full = /\S\s+\S/.test(name);
-  for (const n of all) {
+  const word = (before, after) => new RegExp(`${before}${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${after}`, 'gu');
+  const owner = (sql) => (key) => db.prepare(sql).get(Number(key))?.u;
+  const cert = owner('SELECT user_id AS u FROM certificates WHERE id = ?'), retrain = owner('SELECT user_id AS u FROM retrainings WHERE id = ?'), check = owner('SELECT user_id AS u FROM vehicle_checks WHERE id = ?'), run = owner('SELECT completed_by AS u FROM control_runs WHERE id = ?');
+  const drop = db.prepare('DELETE FROM notifications WHERE id = ?'), write = db.prepare('UPDATE notifications SET message = ? WHERE id = ?');
+  const unique = /\S\s+\S/.test(name) && !db.prepare('SELECT 1 FROM users WHERE id <> ? AND deleted_at IS NULL AND display_name = ?').get(id, name);
+  for (const n of db.prepare("SELECT id, message, ref FROM notifications WHERE ref LIKE 'cert:%' OR ref LIKE 'remind:hyg:%' OR ref LIKE 'remind:retrain:%' OR ref LIKE 'remind:vehnote:%' OR ref LIKE 'ctl:%:temp' OR instr(message, ?) > 0").all(name)) {
     const p = String(n.ref ?? '').split(':');
-    if ((p[0] === 'cert' && certs.has(p[1])) || (p[1] === 'hyg' && p[2] === String(id)) || (p[1] === 'retrain' && retrain.has(p[2]))) { drop.run(n.id); continue; }
+    const [who, how] = p[0] === 'cert' ? [cert(p[1]), 'drop'] : p[1] === 'hyg' ? [Number(p[2]), 'drop'] : p[1] === 'retrain' ? [retrain(p[2]), 'drop'] : p[1] === 'vehnote' ? [check(p[2]), 'veh'] : p[0] === 'ctl' && p[2] === 'temp' ? [run(p[1]), 'temp'] : [undefined, 'text'];
+    if (how !== 'text' && who !== undefined && who !== id) continue; // Meldung über eine andere Person
+    if (how === 'drop' && who === id) { drop.run(n.id); continue; }
     let text = n.message;
-    if (p[1] === 'vehnote' && checks.has(p[2])) text = text.replace(/gemeldet von .*? – /, `gemeldet von ${DELETED_NAME} – `);
-    if (p[0] === 'ctl' && p[2] === 'temp' && runs.has(p[1])) text = text.replace(/eingetragen von .*?\. Sofort/, `eingetragen von ${DELETED_NAME}. Sofort`);
-    if (full) text = text.replaceAll(name, DELETED_NAME);
+    if (how === 'veh' && who === id) text = text.replace(/gemeldet von .*? – /, `gemeldet von ${DELETED_NAME} – `);
+    else if (how === 'temp' && who === id) text = text.replace(/eingetragen von .*?\. Sofort/, `eingetragen von ${DELETED_NAME}. Sofort`);
+    else if (unique) text = text.replace(word('(?<![\\p{L}\\p{N}])', '(?![\\p{L}\\p{N}])'), DELETED_NAME);
     if (text !== n.message) write.run(text, n.id);
   }
-  // ältere Störungsverläufe tragen den Namen im Text, neue nur die Kontonummer
-  for (const e of db.prepare("SELECT id, note FROM problem_events WHERE instr(note, ?) > 0").all(`Verantwortlich ${name}`))
-    db.prepare('UPDATE problem_events SET note = ? WHERE id = ?').run(e.note.split(', ').map((x) => (x === `Verantwortlich ${name}` ? `Verantwortlich ${DELETED_NAME}` : x)).join(', '), e.id);
+  // Ältere Störungsverläufe tragen den Namen im Text (der Server schrieb „…, Verantwortlich NAME, Frist …“), neue nur die Kontonummer
+  if (!db.prepare('SELECT 1 FROM users WHERE id <> ? AND deleted_at IS NULL AND display_name = ?').get(id, name))
+    for (const e of db.prepare("SELECT id, note FROM problem_events WHERE action = 'update' AND instr(note, ?) > 0").all(`Verantwortlich ${name}`))
+      db.prepare('UPDATE problem_events SET note = ? WHERE id = ?').run(e.note.replace(word('(?<=Verantwortlich )', '(?=, Frist |$)'), DELETED_NAME), e.id);
 }
 
 export function deleteExpiredAccounts(db, uploadDir, now = new Date()) {

@@ -90,9 +90,9 @@ async function welt(s, andere) {
 const tabellen = (db) => db.prepare("select name from sqlite_master where type='table' and name not in ('sessions','audit_log')").all().map((t) => t.name);
 const bild = (db, namen) => new Map(namen.map((t) => [t, db.prepare(`select * from "${t}"`).all().map((r) => JSON.stringify(r))]));
 /** Geänderte Zeilen, die nicht eindeutig zur eigenen Filiale gehören */
-function fremdeAenderung(vor, nach) {
+function fremdeAenderung(vor, nach, halle) {
  const out = [];
- for (const [t, a] of vor) { const b = nach.get(t), x = new Set(a), y = new Set(b); for (const z of [...a.filter((r) => !y.has(r)), ...b.filter((r) => !x.has(r))]) if (JSON.parse(z).branch_id !== LEUNA) out.push(`${t}: ${z.slice(0, 120)}`); }
+ for (const [t, a] of vor) { const b = nach.get(t), x = new Set(a), y = new Set(b); for (const z of [...a.filter((r) => !y.has(r)), ...b.filter((r) => !x.has(r))]) { const r = JSON.parse(z); if (r.branch_id !== LEUNA || ['user_id', 'assigned_to', 'owner_id'].some((k) => halle.includes(r[k]))) out.push(`${t}: ${z.slice(0, 120)}`); } }
  return out;
 }
 
@@ -101,11 +101,13 @@ for (const andere of [true, false]) {
   const s = await startServer({ pos: { secret: 'x'.repeat(40), allowLocalHttp: true } });
   try {
    const { A, konten, M } = await welt(s, andere), namen = tabellen(s.db), befund = [];
+   // Konten, die nur zu Halle gehören: Auch eine Zeile der eigenen Filiale darf nicht auf sie zeigen
+   const halle = s.db.prepare('select distinct user_id u from memberships where branch_id = ? and user_id not in (select user_id from memberships where branch_id = ?)').all(HALLE, LEUNA).map((r) => r.u); assert.ok(halle.length > 2);
    for (const [wer, c] of konten) for (const filiale of [HALLE, LEUNA]) for (const [m, p, b] of A(filiale)) {
     const vor = bild(s.db, namen), a = await c.req(m, p, m === 'GET' ? undefined : b), was = `${wer} Filiale ${filiale} ${m} ${p} -> ${a.status}`;
     if (a.status >= 500) befund.push(was);
     if (a.status < 300 && filiale === HALLE && !/summary|overview|read$/.test(p)) befund.push(`angenommen: ${was}`);
-    for (const x of fremdeAenderung(vor, bild(s.db, namen))) befund.push(`${was} änderte ${x}`);
+    for (const x of fremdeAenderung(vor, bild(s.db, namen), halle)) befund.push(`${was} änderte ${x}`);
    }
    assert.deepEqual(befund, []);
    // Gegenprobe: Dieselben Eingaben gelingen der berechtigten Leitung – die Ablehnungen kommen also von der Trennung

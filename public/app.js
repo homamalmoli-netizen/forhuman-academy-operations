@@ -133,7 +133,7 @@ function showError(e) {
     // Offline oder Angabe fehlt: Bildschirm (und Eingaben) behalten, nur die Fehlermeldung zeigen. Nichts wurde gespeichert.
     document.querySelectorAll('main .flash').forEach((f) => f.remove());
     document.getElementById('main')?.insertAdjacentHTML('afterbegin', `<div class="flash error" role="alert">${esc(S.flash.text)}</div>`);
-    document.querySelectorAll('button:disabled').forEach((b) => { if (!b.closest('[data-keep-disabled]')) b.disabled = false; });
+    document.querySelectorAll('button[data-busy]').forEach((b) => { b.disabled = false; delete b.dataset.busy; }); // nur beim Absenden gesperrte, nie fachlich gesperrte
     window.scrollTo(0, 0);
     if (e.status !== 0) S.flash = null;
     return;
@@ -1538,7 +1538,7 @@ const DSTATE = { none: ['–', ''], open: ['offen', ''], on_time: ['rechtzeitig'
 async function mDaily() {
   const [r, counts] = await Promise.all([get(`/api/daily/report?branch=${S.branch}`), get(`/api/pos/counts?branch=${S.branch}`)]);
   const CS = { pending: ['wird noch gesendet', 'warn'], sent: ['an die Kasse übergeben – übernommen wird dort', 'ok'], rejected: ['von der Kasse abgelehnt', 'change'] };
-  const CE = { pos_conflict: 'Zu viele offene Zählungen in der Kasse oder schon vorhanden', replaced: 'durch eine neue Zählung ersetzt', pos_unknown: 'Artikel, Filiale oder Person gilt in der Kasse nicht mehr', pos_invalid: 'Angaben ungültig' };
+  const CE = { pos_conflict: 'Zu viele offene Zählungen in der Kasse oder schon vorhanden', replaced: 'durch eine neue Zählung ersetzt – falls sie in der Kasse noch offen ist, dort bitte ablehnen', pos_unknown: 'Artikel, Filiale oder Person gilt in der Kasse nicht mehr', pos_invalid: 'Angaben ungültig' };
   const cell = (x) => `<td><span class="badge ${DSTATE[x.state][1]}">${DSTATE[x.state][0]}</span>${x.by ? `<br><small>${esc(x.by)} · ${new Date(x.submitted_at).toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' })}</small>` : ''}</td>`;
   return `<h1>${icon('box')} Tagesinventur – wer hat rechtzeitig abgegeben?</h1>
     <table class="tbl"><thead><tr><th>Datum</th><th>Frühschicht (bis ${esc(r.deadlines.early)})</th><th>Spätschicht (bis ${esc(r.deadlines.late)})</th></tr></thead><tbody>
@@ -2534,7 +2534,7 @@ async function mUsers() {
       ${pre ? `<form data-submit="pos-staff-sync" data-id="${c.company_id}" class="form pos-sync"><h3>Abgleich</h3><p>Wird aktualisiert: ${pre.update} · Wird wieder freigegeben: ${pre.reactivate} · Wird gesperrt (fehlt im POS oder ohne zugeordnete Filiale): ${pre.lock} von ${pre.linked_active} · Neue ohne zugeordnete Filiale: ${pre.no_branch}</p>
         ${pre.protected ? `<p class="note">Nicht angefasst: ${pre.protected} Betreiber-/Admin-Konto(en).</p>` : ''}
         ${pre.conflicts.length ? `<p class="bad-text">Übersprungen, weil das Konto Rollen in einer anderen Gesellschaft hat (Konto-Nr. ${pre.conflicts.map((n) => esc(n)).join(', ')}). Bitte dort klären.</p>` : ''}
-        ${pre.role_changes.length ? `<p><b>Rollen ändern sich:</b></p><ul class="plain">${pre.role_changes.map((r) => `<li>${esc(r.name)}: ${esc(roleName[r.from] || '–')} → ${esc(roleName[r.to])}</li>`).join('')}</ul>` : ''}
+        ${pre.role_changes.length ? `<p><b>Rollen ändern sich:</b></p><ul class="plain">${pre.role_changes.map((r) => `<li>${esc(r.name)}: ${esc(roleName[r.from] || '–')} → ${esc(roleName[r.to])}${r.new_lead ? ' <b>(Leitungsrechte in einer weiteren Filiale)</b>' : ''}</li>`).join('')}</ul>` : ''}
         ${pre.fresh.length ? `<p>Neu im POS – bitte je Person wählen:</p>${pre.fresh.map((f) => `<label>${esc(f.name)} · ${esc(roleName[f.role])}<select name="p:${esc(f.staff_ref)}"><option value="skip">Jetzt nicht</option><option value="create">Neues Konto anlegen</option>${pre.unlinked.map((u) => `<option value="${u.id}">Vorhandenes Konto: ${esc(u.display_name)} (${esc(u.username)})</option>`).join('')}</select></label>`).join('')}` : '<p>Keine neuen Personen.</p>'}
         ${pre.lock > 0 && (pre.lock === pre.linked_active || (pre.lock > 3 && pre.lock * 2 > pre.linked_active)) ? '<label class="check"><input type="checkbox" name="confirm_mass_lock" required> Ich habe im POS und bei der Filialzuordnung geprüft, dass diese Konten gesperrt werden sollen</label>' : ''}
         <button class="primary">Jetzt abgleichen</button></form>
@@ -2638,7 +2638,7 @@ document.addEventListener('click', async (ev) => {
       try{const photo=await capturePhoto(document.getElementById('pc-video'));stopPhotoCamera();await api('POST',`/api/photo-controls/${el.dataset.id}/capture?slot=${el.dataset.slot}&privacy=1`,photo,'image/png');return route();}
       catch(e){stopPhotoCamera();showError(e);return;}
     }
-    if (A === 'complete') { el.disabled = true; return completeTask(el.dataset.id); }
+    if (A === 'complete') { el.disabled = true; el.dataset.busy = '1'; return completeTask(el.dataset.id); }
     if (A === 'learn-step') { await post(`/api/courses/${el.dataset.id}/progress`, { lang: el.dataset.lang, step: Number(el.dataset.step) }); return route(); }
     if (A === 'camera-scan') return startCameraScan();
     if (A === 'open-link') { if (confirmLink(el.dataset.url)) window.open(el.dataset.url, '_blank', 'noopener,noreferrer'); return; }
@@ -2752,7 +2752,7 @@ document.addEventListener('submit', async (ev) => {
   const fd = Object.fromEntries(new FormData(form));
   const submitter = ev.submitter;
   const btns = form.querySelectorAll('button');
-  btns.forEach((b) => (b.disabled = true));
+  btns.forEach((b) => { if (!b.disabled) { b.disabled = true; b.dataset.busy = '1'; } });
   const hashBefore = location.hash;
   try {
     switch (kind) {
@@ -3119,7 +3119,7 @@ document.addEventListener('submit', async (ev) => {
       case 'pos-count-retry': { const r = await post(`/api/pos/counts/${form.dataset.id}/retry`); S.flash = { type: r.status === 'sent' ? 'ok' : 'error', text: r.status === 'sent' ? 'An die Kasse gesendet.' : 'Noch nicht angenommen. Bitte später erneut versuchen.' }; break; }
       case 'pos-daily-load': S.pos.daily = { ...S.pos.daily, [form.dataset.id]: await get(`/api/pos/connections/${form.dataset.id}/daily-items`) }; break;
       case 'pos-daily-save': { const r = await api('PUT', `/api/pos/connections/${form.dataset.id}/daily-items`, { items: [...form.querySelectorAll('input[name=item]:checked')].map((x) => Number(x.value)), meat: Object.fromEntries([...form.querySelectorAll('input[name=item]:checked')].map((x) => [x.value, Number(fd['meat' + x.value])]).filter(([, v]) => v)) }); delete S.pos.daily[form.dataset.id]; S.flash = { type: 'ok', text: r.items ? `${r.items} Artikel aus der Kasse werden täglich gezählt.` : 'Es gilt wieder die Artikelliste der Academy.' }; break; }
-      case 'daily-reopen': await post('/api/daily/reopen', { branch: S.branch, shift: form.dataset.shift }); S.flash = { type: 'ok', text: 'Zählung ist wieder offen. Bitte neu zählen und abgeben.' }; break;
+      case 'daily-reopen': { const r = await post('/api/daily/reopen', { branch: S.branch, shift: form.dataset.shift }); S.flash = { type: 'ok', text: `Zählung ist wieder offen. Bitte neu zählen und abgeben. Die alte Zählung in der Kasse bitte ablehnen.${r.fresh_stock ? '' : ' Achtung: Der Bestand konnte gerade nicht neu geholt werden.'}` }; break; }
       case 'registration-pos': S.regPos = { id: Number(form.dataset.id), branch: Number(fd.branch), ...await get(`/api/admin/registrations/pos-staff?branch=${Number(fd.branch)}`) }; break;
       case 'pos-stock-refresh': await post(`/api/pos/stock/refresh?branch=${S.branch}`); S.flash = { type: 'ok', text: 'Bestand aus der Kasse geholt.' }; break;
       case 'pos-invites-hide': S.pos.invites = null; break;

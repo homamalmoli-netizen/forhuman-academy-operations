@@ -42,7 +42,7 @@ test('Löschung entfernt den Namen aus Meldungen und Störungsverläufen, auch n
     assert.equal((await e.post('/api/problems', { branch: HALLE, description: 'fremdes Dokument', media_id: scan })).status, 400, 'Nachweis ist nie Störungsfoto');
     await e.post('/api/problems', { branch: HALLE, description: 'Tür klemmt', media_id: await e.photo(HALLE, 'problem') }); const p = db.prepare('SELECT MAX(id) i FROM problems').get().i;
     assert.equal((await m.req('PATCH', `/api/problems/${p}`, { assigned_to: id })).status, 200);
-    const verlauf = async () => (await m.get(`/api/problems/${p}/events`)).data.map((x) => x.note).join('|'); assert.match(await verlauf(), new RegExp(`Verantwortlich ${NAME}`)); assert.ok(!db.prepare('SELECT group_concat(note) n FROM problem_events').get().n.includes(NAME));
+    const verlauf = async () => (await m.get(`/api/problems/${p}/events`)).data.map((x) => x.note).join('|'); assert.match(await verlauf(), new RegExp(`Verantwortlich ${NAME}`)); assert.ok(!(db.prepare('SELECT group_concat(note) n FROM problem_events').get().n || '').includes(NAME));
     db.prepare("INSERT INTO problem_events (problem_id, actor, action, note) VALUES (?,?,'update',?)").run(p, lead, `Priorität high, Verantwortlich ${NAME}`); // Altbestand
     const note = db.prepare('INSERT INTO notifications (branch_id, kind, message, ref) VALUES (?,?,?,?)'); note.run(HALLE, 'hygiene', `bitte kurz mit ${NAME} sprechen`, `remind:hyg:${id}:x`); note.run(HALLE, 'x', `Frei: ${NAME} kommt`, null); note.run(HALLE, 'x', 'Maximal 3 Körbe', null); note.run(HALLE, 'hygiene', 'bitte kurz mit Max sprechen', `remind:hyg:${lead}:x`);
     // Jemand belegt den Platzhalter-Namen: die Löschung läuft trotzdem durch
@@ -60,5 +60,18 @@ test('ehemaliger Gesellschafts-Admin: die Frist beginnt mit dem Entzug des Recht
     const { db } = s, a = await s.client().as('admin'), x = db.prepare("SELECT id FROM users WHERE username = 'demo.leitung.halle'").get().id;
     db.prepare('INSERT INTO company_admins (company_id, user_id, created_by) VALUES (1, ?, ?)').run(x, x); db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(x); db.prepare("UPDATE users SET deactivated_at = '2025-01-01T00:00:00.000Z' WHERE id = ?").run(x);
     assert.equal((await a.req('DELETE', `/api/companies/1/admins/${x}`)).status, 200); assert.equal(deleteExpiredAccounts(db, s.uploadDir), 0); assert.equal(deleteExpiredAccounts(db, s.uploadDir, later(91)), 1);
+  } finally { await s.close(); }
+});
+test('Namen: nur die gelöschte Person, ganze Wörter, auch mit Komma; Namensvettern und fremde Meldungen bleiben', async () => {
+  const s = await startServer();
+  try {
+    const { db } = s, uid = (n) => db.prepare('SELECT id FROM users WHERE username = ?').get(n).id, id = uid('demo.mitarbeiter.halle'), lead = uid('demo.schichtfuehrer.halle'), nenne = (x, n) => db.prepare('UPDATE users SET display_name = ? WHERE id = ?').run(n, x);
+    const note = (m, ref = null) => db.prepare("INSERT INTO notifications (branch_id, kind, message, ref) VALUES (?,'x',?,?)").run(HALLE, m, ref), texte = () => db.prepare("SELECT message m FROM notifications WHERE kind = 'x' ORDER BY id").all().map((r) => r.m);
+    nenne(id, 'Ana Li'); nenne(lead, 'Ana Lindner'); note('Frei: Ana Lindner'); note('Frei: Ana Li.'); note('sprechen mit Ana Li', `remind:hyg:${lead}:x`);
+    const e = await s.client().as('employee_halle'); await e.post('/api/problems', { branch: HALLE, description: 'Tür klemmt', media_id: await e.photo(HALLE, 'problem') }); const p = db.prepare('SELECT MAX(id) i FROM problems').get().i, ev = (n) => db.prepare("INSERT INTO problem_events (problem_id, actor, action, note) VALUES (?,?,'update',?)").run(p, lead, n);
+    const weg = (x) => { db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(x); assert.equal(deleteExpiredAccounts(db, s.uploadDir, later(91)), 1); };
+    weg(id); assert.deepEqual(texte(), ['Frei: Ana Lindner', `Frei: ${DELETED_NAME}.`, 'sprechen mit Ana Li']);
+    nenne(lead, 'Muster, Dora'); ev('Priorität high, Verantwortlich Muster, Dora, Frist 2026-12-01'); weg(lead); assert.equal(db.prepare('SELECT note n FROM problem_events ORDER BY id DESC').get().n, `Priorität high, Verantwortlich ${DELETED_NAME}, Frist 2026-12-01`);
+    const a = uid('demo.trainer'), b = uid('demo.mitarbeiter.leuna'); nenne(a, 'Kim Doppelt'); nenne(b, 'Kim Doppelt'); note('Frei: Kim Doppelt'); weg(a); assert.equal(texte().at(-1), 'Frei: Kim Doppelt', 'Namensvetter lebt noch');
   } finally { await s.close(); }
 });

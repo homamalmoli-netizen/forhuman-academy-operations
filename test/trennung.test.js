@@ -83,3 +83,16 @@ test('Gegenprobe: Die Markierung ist für Berechtigte sichtbar, der Test kann al
     assert.ok(sicht.length >= 15, sicht.join(' '));
   } finally { await s.close(); }
 });
+
+test('freie Texte verraten keine Namen: „Verantwortlich #Nummer“ wird nie aufgelöst; Nachweisfotos sind nirgends Beleg', async () => {
+  const { s, db, halle } = await welt();
+  try {
+    const l = await s.client().as('manager_leuna'), foto = await l.photo(LEUNA, 'problem'); await l.post('/api/problems', { branch: LEUNA, description: 'Verantwortlich #5', media_id: foto }); const p = db.prepare('SELECT MAX(id) i FROM problems').get().i;
+    for (const id of halle) for (const [w, b] of [['fix', {}], ['resolve', {}], ['verify', { ok: false }], ['rework', {}]]) await l.post(`/api/problems/${p}/${w}`, { note: `Verantwortlich #${id}`, ...b });
+    const ev = await l.get(`/api/problems/${p}/events`); assert.ok(ev.data.length > 0 && ev.data.some((e) => e.note?.includes('#'))); assert.ok(!JSON.stringify(ev.data).includes(SPUR));
+    assert.equal((await l.req('PATCH', `/api/problems/${p}`, { assigned_to: halle[0] })).status, 400);
+    const nachweis = await l.photo(LEUNA, 'certificate'), PEST = (await l.get(`/api/pest?branch=${LEUNA}`)).data.areas.map((area, i) => ({ area, finding: i === 0, note: 'x' }));
+    assert.equal((await l.post('/api/pest', { branch: LEUNA, areas: PEST, media_id: nachweis })).status, 400);
+    const putz = (media_id) => l.post('/api/cleaning/log', { branch: LEUNA, area: 'Panierstation nach Benutzung', media_id }); assert.equal((await putz(nachweis)).status, 400); assert.equal((await putz(foto)).status, 200, 'normales Foto geht weiter');
+  } finally { await s.close(); }
+});

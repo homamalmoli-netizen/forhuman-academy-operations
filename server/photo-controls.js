@@ -118,7 +118,7 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
    const r=load(ctx.params.id),u=needUser(ctx);needBranch(ctx,r.branch_id,'manager','admin');
    if(r.occurrence_id&&!['open','rework'].includes(task(r.occurrence_id).status))throw conflict('not_open');
    if(r.pest_point_id&&r.work_date!==berlinDate())throw conflict('photo_day');
-   const note=String(ctx.body.note||'').trim().slice(0,500);if(!note)throw bad('note');
+   const note=String(ctx.body.note||'').trim().slice(0,500);if(!note)throw bad('note','Bitte eine kurze Begründung eintragen');
    const owner=Number(ctx.body.owner_id||r.owner_id);
    if(!db.prepare('SELECT 1 FROM users u WHERE u.id=? AND u.active=1 AND (u.is_admin=1 OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.branch_id=?))').get(owner,r.branch_id))throw bad('owner_id');
    return tx(db,()=>{
@@ -157,7 +157,7 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
    const slots=JSON.parse(r.slots),evidence=db.prepare('SELECT e.slot,m.purged_at,m.storage_key FROM photo_control_evidence e JOIN media m ON m.id=e.media_id WHERE run_id=? AND round=?').all(r.id,r.round);
    if(evidence.length!==slots.length||evidence.some(e=>e.purged_at||!existsSync(join(uploadDir,e.storage_key))))throw bad('photo_incomplete','Alle Pflichtfotos fehlen noch oder sind unvollständig');
    if(!['clear','suspect'].includes(ctx.body.result))throw bad('result');
-   const note=String(ctx.body.note||'').trim().slice(0,500);if(ctx.body.result==='suspect'&&!note)throw bad('note');
+   const note=String(ctx.body.note||'').trim().slice(0,500);if(ctx.body.result==='suspect'&&!note)throw bad('note','Bitte eine kurze Begründung eintragen');
    return tx(db,()=>{
      db.prepare("UPDATE photo_control_runs SET status='pending',finding=?,submitted_at=? WHERE id=?").run(ctx.body.result==='suspect'?note:null,new Date().toISOString(),r.id);
      notify(r.branch_id,ctx.body.result==='suspect'?'critical':'photo_review',ctx.body.result==='suspect'?'Auffälligkeit in Fotokontrolle – sofort prüfen':'Fotokontrolle wartet auf Freigabe',null,null,'manager');
@@ -202,7 +202,7 @@ export function registerPhotoControls({route,db,needUser,needBranch,needAdmin,ba
    const decision=ctx.body.decision,note=String(ctx.body.note||'').trim().slice(0,500);
    if(!['approved','rework'].includes(decision))throw bad('decision');
    if(decision==='approved'&&(r.finding||ctx.body.no_people!==true))throw bad('photo_review','Verdacht erst klären / keine Personen bestätigen');
-   if(decision==='rework'&&!note)throw bad('note');
+   if(decision==='rework'&&!note)throw bad('note','Bitte eine kurze Begründung eintragen');
    if(decision==='approved'){
      const photos=approvedPhotos(db,{...r,status:'approved'},uploadDir);if(!photos)throw bad('photo_incomplete');
      if(photos.some(e=>e.ai_result==='privacy_concern'))throw bad('privacy','Privatsphäre prüfen und neues Foto verlangen');

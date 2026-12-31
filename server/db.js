@@ -1536,6 +1536,8 @@ const MIGRATIONS = [
   ALTER TABLE pos_connections ADD COLUMN daily_meat TEXT NOT NULL DEFAULT '{}'; -- Artikel des POS → Fleischartikel der Academy (für die Fleisch-Auswertung)
   ALTER TABLE daily_count_pos_lines ADD COLUMN meat_item_id INTEGER REFERENCES items(id);
   ALTER TABLE daily_count_pos_lines ADD COLUMN marinated INTEGER CHECK (marinated IS NULL OR marinated >= 0);
+  ALTER TABLE problem_events ADD COLUMN assigned_user INTEGER REFERENCES users(id); -- neue verantwortliche Person (Name nie im Text)
+  ALTER TABLE daily_counts ADD COLUMN kept_on_time INTEGER; -- war vor dem Neu-Öffnen schon pünktlich abgegeben
   ALTER TABLE daily_counts ADD COLUMN pos_result TEXT; -- Ausgang der Übergabe an die Kasse
   UPDATE users SET deactivated_at = COALESCE(pos_deactivated_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE active = 0;
   CREATE TRIGGER users_deactivated AFTER UPDATE OF active ON users WHEN OLD.active IS NOT NEW.active
@@ -1548,24 +1550,25 @@ const MIGRATIONS = [
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */
 export function openDb(file = ':memory:', { upTo = MIGRATIONS.length } = {}) {
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA busy_timeout = 30000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
   db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)');
   const row = db.prepare('SELECT version FROM schema_version').get();
   let version = row ? row.version : 0;
-  if (!row) db.prepare('INSERT INTO schema_version (version) VALUES (0)').run();
+  if (!row) db.prepare('INSERT INTO schema_version (version) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM schema_version)').run();
   // SQLite verlangt für Umbauten an gefüllten Tabellen ausgeschaltete Fremdschlüssel (nur außerhalb einer Transaktion möglich).
   // Dafür wird jeder Schritt vor dem Festschreiben geprüft; bei einer verletzten Verknüpfung wird er zurückgenommen und der Start bricht ab.
   if (version < upTo) db.exec('PRAGMA foreign_keys = OFF');
   try {
     for (let i = version; i < upTo; i++) {
       tx(db, () => {
+        if (db.prepare('SELECT version FROM schema_version').get().version > i) return; // ein zweiter Prozess war schneller
         db.exec(MIGRATIONS[i]);
         if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error(`Migration ${i + 1}: Verknüpfung verletzt, nichts geändert`);
         db.prepare('UPDATE schema_version SET version = ?').run(i + 1);
       });
     }
   } catch (e) { db.close(); throw e; }
-  db.exec('PRAGMA foreign_keys = ON');
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000');
   return db;
 }
 

@@ -26,13 +26,13 @@ export function plannedByPos(db, branchId, date, shift) {
   return [...new Set(base.filter((r) => shift === 'run' || (shift === 'open' ? t(r.starts_at) <= first + near : t(r.ends_at) >= last - near)).map((r) => r.user_id))];
 }
 
-export function shiftCandidates(db, branchId, date, shift, { pos = true } = {}) {
+export function shiftCandidates(db, branchId, date, shift) {
   // Positionsplan zählt als eingeteilt; ausdrücklich "abwesend" schließt aus
   const fromPlan = db.prepare(`SELECT DISTINCT a.user_id FROM position_plans p JOIN position_assignments a ON a.plan_id = p.id
     WHERE p.branch_id = ? AND p.work_date = ? AND p.shift = ?`).all(branchId, date, shift).map((r) => r.user_id);
   const pres = db.prepare('SELECT user_id, status FROM shift_presence WHERE branch_id = ? AND work_date = ? AND shift = ?').all(branchId, date, shift);
   const absent = new Set(pres.filter((p) => p.status === 'absent').map((p) => p.user_id));
-  const ids = new Set([...fromPlan, ...(pos ? plannedByPos(db, branchId, date, shift) : []), ...pres.filter((p) => p.status === 'present').map((p) => p.user_id)]);
+  const ids = new Set([...fromPlan, ...plannedByPos(db, branchId, date, shift), ...pres.filter((p) => p.status === 'present').map((p) => p.user_id)]);
   return [...ids].filter((id) => !absent.has(id));
 }
 
@@ -71,10 +71,10 @@ export function autoAssign(db, branchId, date, shift, notify, { rebalance = fals
         }
       }
     }
-    // Von Hand zugewiesen (Tausch, Aushilfe, Nacharbeit): Fehlen im Schichtplan des POS löst nichts, nur Abwesenheit oder ein eigener Plan der Leitung
-    const own = shiftCandidates(db, branchId, date, shift, { pos: false });
+    // Von Hand zugewiesen (Tausch, Aushilfe, Nacharbeit): Fehlen im Schichtplan des POS löst nichts, nur eingetragene Abwesenheit
     const absent = new Set(db.prepare("SELECT user_id FROM shift_presence WHERE branch_id = ? AND work_date = ? AND shift = ? AND status = 'absent'").all(branchId, date, shift).map((r) => r.user_id));
-    const keep = (o) => o.assignment_mode === 'manual' && !own.length && !absent.has(o.assigned_to);
+    const keep = (o) => o.assignment_mode === 'manual' && !absent.has(o.assigned_to)
+      && !!userObj(db, o.assigned_to)?.memberships.some((m) => m.branch_id === branchId); // gesperrt oder nicht mehr in der Filiale: lösen
     for (const o of occs) {
       if (o.assigned_to && !cands.includes(o.assigned_to) && !keep(o)) {
         db.prepare('UPDATE task_occurrences SET assigned_to = NULL, assignment_mode = NULL WHERE id = ?').run(o.id);
@@ -229,7 +229,7 @@ export function registerAssign({ route, db, needUser, needBranch, HttpError, bad
     let media = null;
     if (ctx.body.media_id != null) {
       const m = db.prepare('SELECT * FROM media WHERE id = ?').get(Number(ctx.body.media_id));
-      if (!m || m.branch_id !== branchId) throw bad('media', 'Foto ungültig');
+      if (!m || m.purged_at || ['photo_control', 'certificate'].includes(m.purpose) || m.branch_id !== branchId) throw bad('media', 'Foto ungültig');
       media = m.id;
     }
     const id = Number(db.prepare('INSERT INTO cleaning_logs (branch_id, area, media_id, note, created_by) VALUES (?,?,?,?,?)').run(branchId, ctx.body.area, media, String(ctx.body.note || '').slice(0, 200) || null, u.id).lastInsertRowid);
