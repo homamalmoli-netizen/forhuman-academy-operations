@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
 import { startServer, HALLE } from './helpers.js';
-import { deleteExpiredAccounts, DELETED_NAME } from '../server/account-expiry.js';
+import { deleteExpiredAccounts, DELETED_NAME, NAME_REMOVED } from '../server/account-expiry.js';
+import { runFileDeletions } from '../server/file-deletion.js';
+import { purgeExpiredMedia } from '../server/app.js';
 
 const later = (days) => new Date(Date.now() + days * 86_400_000);
-test('gesperrte Konten verschwinden nach 90 Tagen mit Nachweisen; Prüfnachweise bleiben, andere Konten auch', async () => {
+test('gesperrte Konten verschwinden nach 90 Tagen; Nachweise mit eigener Frist, Prüfnachweise bleiben, andere Konten auch', async () => {
   const s = await startServer();
   try {
     const { db, uploadDir } = s, uid = (n) => db.prepare('SELECT id FROM users WHERE username = ?').get(n).id, id = uid('demo.mitarbeiter.halle'), lead = uid('demo.schichtfuehrer.halle');
@@ -17,8 +19,8 @@ test('gesperrte Konten verschwinden nach 90 Tagen mit Nachweisen; Prüfnachweise
     assert.equal(deleteExpiredAccounts(db, uploadDir, later(89)), 0); assert.equal((await m.post(`/api/staff/${lead}/active`, { active: true })).status, 200); // rechtzeitig zurück
     assert.equal(deleteExpiredAccounts(db, uploadDir, later(91)), 1); assert.equal(deleteExpiredAccounts(db, uploadDir, later(200)), 0);
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id); assert.deepEqual([u.display_name, u.username, u.password_hash, u.pos_staff_ref], [DELETED_NAME, `geloescht-${id}`, null, null]);
-    for (const t of ['memberships', 'certificates', 'sessions', 'invites']) assert.equal(db.prepare(`SELECT COUNT(*) n FROM ${t} WHERE user_id = ?`).get(id).n, 0, t);
-    assert.ok(!existsSync(`${uploadDir}/${file}`)); assert.equal(db.prepare('SELECT COUNT(*) n FROM cleaning_logs WHERE created_by = ?').get(id).n, logs, 'Hygienenachweis bleibt'); assert.equal(db.prepare('SELECT display_name d FROM users WHERE id = ?').get(lead).d === DELETED_NAME, false);
+    for (const t of ['memberships', 'sessions', 'invites']) assert.equal(db.prepare(`SELECT COUNT(*) n FROM ${t} WHERE user_id = ?`).get(id).n, 0, t);
+    assert.ok(existsSync(`${uploadDir}/${file}`), 'ohne festgelegte Frist wird kein Nachweis gelöscht'); assert.equal(db.prepare('SELECT COUNT(*) n FROM cleaning_logs WHERE created_by = ?').get(id).n, logs, 'Hygienenachweis bleibt'); assert.equal(db.prepare('SELECT display_name d FROM users WHERE id = ?').get(lead).d === DELETED_NAME, false);
     assert.ok(!(await a.get('/api/admin/users')).data.some((x) => x.id === id)); assert.throws(() => db.prepare('UPDATE users SET active = 1 WHERE id = ?').run(id), /account_deleted/); assert.equal((await e.get('/api/me')).status, 401);
     for (const p of ['/api/tasks/overview', '/api/reports/week', '/api/cleaning', '/api/staff']) assert.equal((await m.get(`${p}?branch=${HALLE}`)).status, 200, p);
   } finally { await s.close(); }
@@ -72,6 +74,39 @@ test('Namen: nur die gelöschte Person, ganze Wörter, auch mit Komma; Namensvet
     const weg = (x) => { db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(x); assert.equal(deleteExpiredAccounts(db, s.uploadDir, later(91)), 1); };
     weg(id); assert.deepEqual(texte(), ['Frei: Ana Lindner', `Frei: ${DELETED_NAME}.`, 'sprechen mit Ana Li']);
     nenne(lead, 'Muster, Dora'); ev('Priorität high, Verantwortlich Muster, Dora, Frist 2026-12-01'); weg(lead); assert.equal(db.prepare('SELECT note n FROM problem_events ORDER BY id DESC').get().n, `Priorität high, Verantwortlich ${DELETED_NAME}, Frist 2026-12-01`);
-    const a = uid('demo.trainer'), b = uid('demo.mitarbeiter.leuna'); nenne(a, 'Kim Doppelt'); nenne(b, 'Kim Doppelt'); note('Frei: Kim Doppelt'); weg(a); assert.equal(texte().at(-1), 'Frei: Kim Doppelt', 'Namensvetter lebt noch');
+    const a = uid('demo.trainer'), b = uid('demo.mitarbeiter.leuna'); nenne(a, 'Kim Doppelt'); nenne(b, 'Kim Doppelt'); note('Frei: Kim Doppelt'); weg(a); assert.equal(texte().at(-1), `Frei: ${NAME_REMOVED}`, 'Name verschwindet, ohne den Namensvetter „gelöscht“ zu nennen');
+  } finally { await s.close(); }
+});
+test('Nachweise gelöschter Konten: getrennt, nur für den Betreiber, eigene Frist, vorzeitig löschbar', async () => {
+  const s = await startServer();
+  try {
+    const { db, uploadDir } = s, uid = (n) => db.prepare('SELECT id FROM users WHERE username = ?').get(n).id, id = uid('demo.mitarbeiter.halle'), lead = uid('demo.schichtfuehrer.halle'); db.prepare("UPDATE users SET display_name = 'Ida Nachweis' WHERE id = ?").run(id);
+    const e = await s.client().as('employee_halle'), m = await s.client().as('manager_halle'), a = await s.client().as('admin'), key = (x) => db.prepare('SELECT storage_key k FROM media WHERE id = ?').get(x).k, da = (x) => existsSync(`${uploadDir}/${key(x)}`);
+    const cert = async (type, status, user = id) => { const media = await e.photo(HALLE, 'certificate'); db.prepare('INSERT INTO certificates (user_id, branch_id, type, status, media_id, uploaded_by) VALUES (?,?,?,?,?,?)').run(user, HALLE, type, status, media, id); return media; };
+    const [gut, offen, abgelehnt, fremd] = [await cert('ifsg43', 'approved'), await cert('metro_hygiene', 'pending'), await cert('other', 'rejected'), await cert('ifsg43', 'approved', lead)]; db.prepare("INSERT OR REPLACE INTO driver_profiles (user_id, branch_id, licence_checked_on) VALUES (?,?,'2026-01-01')").run(id, HALLE);
+    await m.post(`/api/staff/${id}/active`, { active: false }); db.prepare("UPDATE media SET created_at = '2020-01-01T00:00:00.000Z' WHERE id IN (?,?)").run(gut, offen); purgeExpiredMedia(db, uploadDir); assert.ok(da(gut), 'Fotofrist greift nicht für §43 einer gesperrten Person');
+    assert.equal(deleteExpiredAccounts(db, uploadDir, later(91)), 1); assert.deepEqual([da(gut), da(abgelehnt), da(fremd)], [true, false, true]);
+    db.prepare("UPDATE users SET display_name = display_name"); purgeExpiredMedia(db, uploadDir, later(5000)); assert.ok(da(gut), 'allgemeine Fotofrist löscht keine aufbewahrten Nachweise');
+    const r = (await a.get('/api/admin/retained')).data; assert.deepEqual([r.retention_days, r.people.length, r.people[0].name, r.people[0].delete_after, r.people[0].licence_checked_on, r.people[0].certificates.map((c) => c.type)], [null, 1, 'Ida Nachweis', null, '2026-01-01', ['ifsg43', 'metro_hygiene']]);
+    for (const c of [m, e]) assert.ok([401, 403].includes((await c.get('/api/admin/retained')).status)); assert.equal((await m.post(`/api/admin/retained/${id}/delete`)).status, 403); assert.equal((await m.get(`/api/media/${gut}`)).status, 404); assert.equal((await a.get(`/api/media/${gut}`)).status, 200);
+    assert.ok(!JSON.stringify((await m.get(`/api/certificates?branch=${HALLE}`)).data).includes(DELETED_NAME)); assert.ok(!JSON.stringify((await m.get(`/api/drivers?branch=${HALLE}`)).data).includes(DELETED_NAME));
+    const cid = db.prepare("SELECT id FROM certificates WHERE user_id = ? AND status = 'pending'").get(id).id; assert.equal((await m.post(`/api/certificates/${cid}/review`, { status: 'approved' })).status, 404);
+    // Frist festlegen: vorher nichts, danach alles; Grenzen geprüft
+    const set = (v) => a.req('PUT', '/api/admin/settings', { photo_retention_days: 365, evidence_retention_days: v }); for (const v of [30, 9999, 'x', 1.5]) assert.equal((await set(v)).status, 400, String(v)); assert.equal((await set('')).status, 200);
+    deleteExpiredAccounts(db, uploadDir, later(7000)); assert.ok(da(gut), 'ohne Frist nie'); assert.equal((await set(730)).status, 200); deleteExpiredAccounts(db, uploadDir, later(729)); assert.ok(da(gut)); deleteExpiredAccounts(db, uploadDir, later(731)); assert.deepEqual([da(gut), da(fremd)], [false, true]);
+    assert.deepEqual(['certificates', 'driver_profiles', 'retained_records'].map((x) => db.prepare(`SELECT COUNT(*) n FROM ${x} WHERE user_id = ?`).get(id).n), [0, 0, 0]);
+    // vorzeitig durch den Betreiber
+    await cert('ifsg43', 'approved', lead).catch(() => null); await m.post(`/api/staff/${lead}/active`, { active: false }); deleteExpiredAccounts(db, uploadDir, later(91)); assert.equal((await a.post(`/api/admin/retained/${lead}/delete`)).status, 200); assert.equal(da(fremd), false); assert.equal((await a.post(`/api/admin/retained/${lead}/delete`)).status, 404);
+  } finally { await s.close(); }
+});
+test('Datei lässt sich nicht löschen: Auftrag bleibt, wird protokolliert, angezeigt und wiederholt', async () => {
+  const s = await startServer();
+  try {
+    const { db, uploadDir } = s, e = await s.client().as('employee_halle'), a = await s.client().as('admin'), x = await e.photo(HALLE, 'problem'), y = await e.photo(HALLE, 'problem'), k = (i) => db.prepare('SELECT storage_key k FROM media WHERE id = ?').get(i).k, kaputt = () => { throw Object.assign(new Error('x'), { code: 'EACCES' }); };
+    db.prepare("UPDATE media SET purged_at = '2026-01-01' WHERE id = ?").run(x); for (const i of [x, y]) db.prepare('INSERT INTO file_deletions (storage_key, media_id) VALUES (?,?)').run(k(i), i);
+    for (let i = 0; i < 2; i++) runFileDeletions(db, uploadDir, kaputt); assert.deepEqual({ ...db.prepare('SELECT tries, last_error FROM file_deletions WHERE media_id = ?').get(x) }, { tries: 2, last_error: 'EACCES' });
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action = 'file_delete_failed'").get().n, 1, 'einmal protokolliert'); assert.equal((await a.get('/api/admin/retained')).data.failed_files, 1); assert.ok(existsSync(`${uploadDir}/${k(x)}`));
+    runFileDeletions(db, uploadDir); assert.ok(!existsSync(`${uploadDir}/${k(x)}`)); assert.ok(existsSync(`${uploadDir}/${k(y)}`), 'noch geführte Datei wird nie gelöscht'); assert.equal((await a.get('/api/admin/retained')).data.failed_files, 0); assert.equal(db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action = 'file_delete_done'").get().n, 1);
+    db.prepare("UPDATE media SET purged_at = '2026-01-01' WHERE id = ?").run(y); const { unlinkSync } = await import('node:fs'); unlinkSync(`${uploadDir}/${k(y)}`); assert.equal(runFileDeletions(db, uploadDir), 0, 'schon weg gilt als erledigt');
   } finally { await s.close(); }
 });

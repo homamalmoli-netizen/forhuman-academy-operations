@@ -18,6 +18,11 @@ const SECRET = 'test-geheimnis-nur-fuer-automatische-tests-0123456789';
 const KEY = FX.auth.exampleKey;
 const [A, B, GONE] = FX.staff.staff.map((s) => s.staffRef);
 
+// Die Beispiele tragen feste Tage (Dezember 2026). Schichten werden nach 8 Tagen gelöscht, deshalb laufen sie hier um ganze Tage verschoben ab heute; Datei und Prüfsumme bleiben gleich.
+const TAGE = Math.floor(Date.now() / 86_400_000) - Math.floor(Date.parse(FX.shifts.shifts[0].startsAt) / 86_400_000);
+const heute = (iso) => new Date(Date.parse(iso) + TAGE * 86_400_000).toISOString().replace('.000Z', iso.endsWith('.000Z') ? '.000Z' : 'Z');
+const SHIFTS = { ...FX.shifts, shifts: FX.shifts.shifts.map((x) => ({ ...x, startsAt: heute(x.startsAt), endsAt: heute(x.endsAt) })) };
+
 /** Passt ein Wert zur Form des Beispiels? Gleiche Feldnamen, gleiche Typen; bei Listen muss jedes Element zu einem Beispiel-Element passen. */
 const fits = (a, e) => a === null || e === null ? a === e
   : Array.isArray(e) ? Array.isArray(a) && a.every((x) => e.some((y) => fits(x, y)))
@@ -25,7 +30,7 @@ const fits = (a, e) => a === null || e === null ? a === e
   : typeof a === typeof e;
 
 async function fakePos() {
-  const state = { key: KEY, mode: 'ok', calls: [], stock: FX.stock, shifts: FX.shifts, staff: FX.staff, unknownRefs: new Set() };
+  const state = { key: KEY, mode: 'ok', calls: [], stock: FX.stock, shifts: SHIFTS, staff: FX.staff, unknownRefs: new Set() };
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -103,7 +108,7 @@ test('Schichtplan: Lesekopie nur für verknüpfte Personen und zugeordnete Filia
     const rows = t.srv.db.prepare('SELECT * FROM pos_shifts ORDER BY starts_at').all();
     assert.deepEqual(rows.map((x) => [x.branch_id, x.user_id, x.position]), [[HALLE, t.uid('demo.schichtfuehrer.halle'), 'Fritteuse'], [LEUNA, t.uid('demo.leitung.halle'), null]]);
     assert.deepEqual(Object.keys(rows[0]).sort(), ['branch_id', 'company_id', 'ends_at', 'fetched_at', 'id', 'position', 'starts_at', 'user_id'], 'keine Ist-Zeiten, Pausen oder Notizen');
-    const day = FX.shifts.shifts[0].startsAt.slice(0, 10);
+    const day = SHIFTS.shifts[0].startsAt.slice(0, 10);
     const seen = await t.manager.get(`/api/pos/shifts?branch=${HALLE}&date=${day}`);
     assert.deepEqual([seen.status, seen.data.shifts.length, seen.data.shifts[0].position], [200, 1, 'Fritteuse']);
     assert.equal((await t.employee.get(`/api/pos/shifts?branch=${HALLE}&date=${day}`)).status, 403, 'Mitarbeiter sehen den Plan anderer nicht');

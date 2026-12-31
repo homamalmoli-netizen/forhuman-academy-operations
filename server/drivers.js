@@ -105,7 +105,7 @@ export function registerDrivers({ route, db, needUser, needBranch, HttpError, ba
     needUser(ctx);
     const branchId = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin');
     const date = ctx.query.get('date') || berlinDate();
-    const drivers = db.prepare(`SELECT p.*, u.display_name, c.display_name checked_by_name FROM driver_profiles p JOIN users u ON u.id = p.user_id
+    const drivers = db.prepare(`SELECT p.*, u.display_name, c.display_name checked_by_name FROM driver_profiles p JOIN users u ON u.id = p.user_id AND u.deleted_at IS NULL
       LEFT JOIN users c ON c.id = p.licence_checked_by WHERE p.branch_id = ? ORDER BY p.active DESC, u.display_name`).all(branchId)
       .map((p) => ({ user_id: p.user_id, name: p.display_name, active: !!p.active, licence_class: p.licence_class, licence_checked_on: p.licence_checked_on,
         checked_by: p.checked_by_name, licence: licenceState(db, p, branchId) }));

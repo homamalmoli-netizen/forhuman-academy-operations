@@ -173,7 +173,6 @@ test('Mitarbeiter-Abgleich: zuordnen, anlegen, ändern, sperren, wieder freigebe
       person('ref-aaaa-0002', 'Björn', 'Müßig', 'shift_lead', [11, 22]),
       person('ref-aaaa-0003', 'Cem', 'Ohnefiliale', 'kitchen', [77]),            // Filiale nicht zugeordnet → wird übersprungen
       { staffRef: 'ref-aaaa-0004', active: false },                               // im POS deaktiviert
-      person('ref-aaaa-0001', 'Doppelt', 'Eintrag', 'store_manager', [11]),       // doppelte Kennung → ignoriert
       person('ref-aaaa-0005', 'Emp', 'Halle', 'kitchen', [11]),                   // gehört zum vorhandenen Demo-Konto
     ];
     const pre = await admin.get('/api/pos/connections/1/staff');

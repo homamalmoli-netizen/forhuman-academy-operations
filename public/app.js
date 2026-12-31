@@ -2482,7 +2482,7 @@ function controlSection(d) {
 }
 
 async function mUsers() {
-  const [users, branches, settings, companies, posConns, control] = await Promise.all([get('/api/admin/users'), get('/api/branches'), get('/api/admin/settings'), get('/api/companies'), get('/api/pos/connections'), get('/api/control/couplings')]);
+  const [users, branches, settings, companies, posConns, control, kept] = await Promise.all([get('/api/admin/users'), get('/api/branches'), get('/api/admin/settings'), get('/api/companies'), get('/api/pos/connections'), get('/api/control/couplings'), get('/api/admin/retained')]);
   S.pos = S.pos || { stores: {}, preview: {}, invites: null };
   const roleName = { employee: 'Mitarbeiter', shift_lead: 'Schichtführer', trainer: 'Trainer', manager: 'Filialleitung' };
   const when = (t) => (t ? new Date(t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '–');
@@ -2496,7 +2496,13 @@ async function mUsers() {
       <label>Rolle<select name="role"><option value="employee">Mitarbeiter</option><option value="shift_lead">Schichtführer</option><option value="trainer">Trainer</option><option value="manager">Filialleitung</option></select></label></div>
       ${posConns.some((c) => c.enabled) ? '<p class="note">Bei aktiver POS-Anbindung werden Mitarbeiter im POS angelegt.</p><label class="check"><input type="checkbox" name="emergency"> Notfallkonto trotz POS-Anbindung anlegen</label>' : ''}
       <button class="primary">${icon('add')} Anlegen</button></form>
-    <h2>Datenschutz</h2><form data-submit="settings" class="form"><label>Fotos aufbewahren (Tage, 30–3650)<input name="photo_retention_days" type="number" min="30" max="3650" value="${esc(settings.photo_retention_days)}"></label><button class="primary">Speichern</button></form>
+    <h2>Datenschutz</h2><form data-submit="settings" class="form"><label>Fotos aufbewahren (Tage, 30–3650)<input name="photo_retention_days" type="number" min="30" max="3650" value="${esc(settings.photo_retention_days)}"></label>
+      <label>Nachweise gelöschter Konten aufbewahren (Tage ab der Sperre, 90–7300)<input name="evidence_retention_days" type="number" min="90" max="7300" value="${esc(settings.evidence_retention_days ?? '')}" placeholder="noch nicht festgelegt"></label>
+      <p class="note">Belehrungen, Hygieneschulung und Führerscheinprüfung bleiben nach der Kontolöschung getrennt gespeichert. Welche Frist gilt, bitte mit Steuerberatung oder Rechtsberatung klären. Ohne Angabe wird nichts davon gelöscht.</p>
+      <button class="primary">Speichern</button></form>
+    ${kept.failed_files ? `<p class="bad-text">${kept.failed_files} Dateien konnten noch nicht gelöscht werden. Es wird stündlich erneut versucht.</p>` : ''}
+    ${kept.people.length ? `<h3>Aufbewahrte Nachweise</h3>${kept.people.map((p) => `<form data-submit="retained-delete" data-id="${p.user_id}" data-name="${esc(p.name)}" class="card form"><p><b>${esc(p.name)}</b> · gesperrt ${when(p.locked_at)} · ${p.delete_after ? `wird gelöscht ab ${when(p.delete_after)}` : 'keine Frist festgelegt'}</p>
+      <ul class="plain">${p.certificates.map((c) => `<li>${esc({ ifsg43: '§43-Belehrung', metro_hygiene: 'METRO-Hygieneschulung', ifsg_followup: 'Folgebelehrung' }[c.type] || 'Sonstiger Nachweis')} · ${esc(c.issued_on || '–')}${c.media_id ? ` · <a href="/api/media/${c.media_id}" target="_blank" rel="noopener">Datei</a>` : ''}</li>`).join('')}${p.licence_checked_on ? `<li>Führerschein geprüft · ${esc(p.licence_checked_on)}</li>` : ''}</ul><button class="secondary">Vorzeitig löschen</button></form>`).join('')}` : ''}
     <h2>Neue Filiale</h2><form data-submit="branch-new" class="form"><div class="grid2"><label>Kürzel<input name="code" required pattern="[a-z0-9-]{2,30}"></label><label>Name<input name="name" required></label>
       <label>Gesellschaft<select name="company_id" required>${companies.filter((c) => c.active).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label></div><button class="primary">${icon('add')} Anlegen</button></form>
     <h2 id="companies">Gesellschaften & Franchisenehmer</h2>
@@ -3098,7 +3104,8 @@ document.addEventListener('submit', async (ev) => {
       }
       case 'product': await api('PATCH', `/api/products/${form.dataset.id}`, fd); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'product-new': await post('/api/products', { branch: S.branch, name_de: fd.name_de, station_id: fd.station_id || null }); S.flash = { type: 'ok', text: tr('saved') }; break;
-      case 'settings': await api('PUT', '/api/admin/settings', { photo_retention_days: Number(fd.photo_retention_days) }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'retained-delete': if (!confirm(`Alle aufbewahrten Nachweise von ${form.dataset.name} endgültig löschen?`)) return; await post(`/api/admin/retained/${form.dataset.id}/delete`); S.flash = { type: 'ok', text: 'Nachweise gelöscht' }; break;
+      case 'settings': await api('PUT', '/api/admin/settings', { photo_retention_days: Number(fd.photo_retention_days), evidence_retention_days: fd.evidence_retention_days }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'branch-new': await post('/api/admin/branches', fd); await loadMe(); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'company-new': await post('/api/companies', { name: fd.name, kind: fd.kind }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'company-update': await api('PATCH', `/api/companies/${form.dataset.id}`, { name: fd.name, kind: fd.kind }); S.flash = { type: 'ok', text: tr('saved') }; break;

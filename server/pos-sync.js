@@ -164,11 +164,11 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     if (d.staff.some((s) => typeof s?.staffRef !== 'string' || !/^[\w.:-]{6,120}$/.test(s.staffRef))) throw new HttpError(502, 'pos_response', 'POS liefert eine ungültige Mitarbeiter-Kennung. Es wurde nichts geändert.');
     // Dasselbe gilt für Angaben in falscher Form: active muss true/false sein, aktive Personen brauchen eine Liste von Filialnummern
     if (d.staff.some((s) => typeof s.active !== 'boolean' || (s.active && !(Array.isArray(s.storeIds) && s.storeIds.every(Number.isInteger))))) throw new HttpError(502, 'pos_response', 'POS liefert unlesbare Mitarbeiter-Angaben. Es wurde nichts geändert.');
+    // Doppelte Kennung: Es ist nicht erkennbar, welcher Eintrag stimmt – ganz abbrechen, bevor Konten oder Rechte geändert werden
+    if (new Set(d.staff.map((s) => s.staffRef)).size !== d.staff.length) throw new HttpError(502, 'pos_response', 'POS liefert eine Mitarbeiter-Kennung doppelt. Es wurde nichts geändert. Bitte im POS prüfen.');
     const storeToBranch = new Map(db.prepare('SELECT id, pos_store_id FROM branches WHERE company_id = ? AND active = 1 AND pos_store_id IS NOT NULL').all(cid).map((b) => [b.pos_store_id, b.id]));
-    const map = roleMap(k), seen = new Set(), active = [];
+    const map = roleMap(k), active = [];
     for (const s of d.staff) {
-      if (seen.has(s.staffRef)) continue; // doppelte Kennung: erster Eintrag gilt
-      seen.add(s.staffRef);
       if (s.active !== true) continue;
       const branches = [...new Set(s.storeIds.map((id) => storeToBranch.get(id)).filter(Boolean))];
       const posRole = String(s.role ?? '').slice(0, 60);
@@ -189,6 +189,8 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
       if (u.active) plan.linked_active++;
       if (a && a.branches.length) {
         // Leitungsrechte in einer Filiale, in der die Person sie noch nicht hat (auch wenn sie anderswo schon Leitung ist)
+        // Rückkehr aus der POS-Sperre mit unbekannter POS-Rolle: alte Leitungsrechte leben nicht wieder auf, die Person kommt als Mitarbeiter zurück
+        if (posLocked && !a.role && db.prepare("SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ? AND b.company_id = ? AND m.role = 'manager'").get(u.id, cid)) a.role = 'employee';
         const changes = roleDiff(cid, u.id, a).map((d) => ({ ...d, new_lead: d.to_roles.includes('manager') && !d.from_roles.includes('manager') }));
         plan.update.push({ ...a, user_id: u.id, reactivate: posLocked, manual_locked: manualLocked, changes, new_lead: changes.some((d) => d.new_lead), old_name: u.display_name });
       } else if (u.active && u.pos_lock_exempt) plan.exempt++; // Zentrale hat ausdrücklich freigegeben: gilt, bis die Person wieder im POS steht
@@ -301,7 +303,7 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
         out.locked++;
       }
       db.prepare('UPDATE pos_connections SET last_sync_at = ? WHERE company_id = ?').run(now(), c.id);
-      if (actorId || out.locked || out.reactivated || roleChanges.length) audit(db, { actor: actorId, action: 'pos_staff_sync', entity: 'company', id: c.id, payload: { auto: !actorId, created: out.created, linked: out.linked, updated: out.updated, locked: out.locked, reactivated: out.reactivated, no_branch: p.no_branch, locked_ids: p.lock, role_loss: lost, held_role_ids: [...keepRoles], held_lead_ids: [...held], role_changes: roleChanges, conflict_ids: p.conflicts, locked_match_ids: matches, created_despite_locked_ids: forced.map((m) => m.user_id), protected: p.protected.length } });
+      if (actorId || out.locked || out.reactivated || roleChanges.length) audit(db, { actor: actorId, action: 'pos_staff_sync', entity: 'company', id: c.id, payload: { auto: !actorId, created: out.created, linked: out.linked, updated: out.updated, locked: out.locked, reactivated: out.reactivated, no_branch: p.no_branch, locked_ids: p.lock, role_loss: keepRoles.size ? 0 : keepable.length, held_role_ids: [...keepRoles], held_lead_ids: [...held], role_changes: roleChanges, conflict_ids: p.conflicts, locked_match_ids: matches, created_despite_locked_ids: forced.map((m) => m.user_id), protected: p.protected.length } });
     });
     return { ...out, fresh: freshByRef.size - (out.created - forced.length), role_loss: lost, held_roles: keepRoles.size, no_branch: p.no_branch, conflicts: p.conflicts, locked_matches: matches, protected: p.protected.length, exempt: p.exempt, held_leads: held.size };
   }
