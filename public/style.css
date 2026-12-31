@@ -783,3 +783,9 @@ details.card > summary { cursor: pointer; }
 .stat b { font-size: clamp(1.3rem, 6.5vw, 1.9rem); overflow-wrap: anywhere; min-width: 0; } .stats > * { min-width: 0; }
 /* Hinweise als eigener Absatz (z. B. KI-Vorprüfung) nie abschneiden */
 p.badge { white-space: normal; overflow-wrap: anywhere; }
+
+/* Schichtübergabe */
+.ho-sec h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
+.ho-sec li { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.ho-sec li:first-child { border-top: 0; }
+.ho-note { white-space: pre-wrap; overflow-wrap: anywhere; border-inline-start: 4px solid var(--gold); padding-inline-start: 10px; }
