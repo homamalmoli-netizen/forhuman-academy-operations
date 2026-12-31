@@ -270,11 +270,18 @@ try {
     await shot(m, '21-vorlagen');
   });
 
-  await step('Leitung: unbekannten Code zuordnen, Nachbestellliste', async () => {
+  await step('Leitung sieht unbekannte Codes, nur die Zentrale ordnet zu; Nachbestellliste', async () => {
     await mgo(m, 'stock');
-    await m.selectOption('form[data-submit=assign-code] select', { index: 2 });
-    await m.click('form[data-submit=assign-code] button');
-    await m.locator('.flash.ok', { hasText: 'zugeordnet' }).waitFor();
+    await m.locator('h2', { hasText: 'Unbekannte Codes' }).waitFor();
+    assert.equal(await m.locator('form[data-submit=assign-code]').count(), 0, 'Filialleitung darf nicht zuordnen');
+    const ad = await newPage();
+    await ad.goto(D + '/');
+    await ad.click('[data-persona=admin]');
+    await mgo(ad, 'stock');
+    await ad.selectOption('form[data-submit=assign-code] select', { index: 2 });
+    await ad.click('form[data-submit=assign-code] button');
+    await ad.locator('.flash.ok', { hasText: 'zugeordnet' }).waitFor();
+    assert.deepEqual(ad.errors, []);
     await shotFull(m, '22-bestand-codes');
   });
 

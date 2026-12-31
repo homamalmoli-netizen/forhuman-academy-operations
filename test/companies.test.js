@@ -254,5 +254,10 @@ test('Artikel-Stammdaten pflegt nur die Zentrale (Betreiberentscheidung 23.12.20
     assert.equal((await admin.post('/api/items', { branch: HALLE, name: 'Zentralartikel (fiktiv)', unit: 'kg' })).status, 200);
     const item = srv.db.prepare('SELECT id FROM items WHERE active = 1 LIMIT 1').get().id;
     assert.equal((await fr.c.req('PUT', `/api/items/${item}/rhythm`, { branch: HALLE, rhythm: 'daily' })).status, 403);
+    // Code-Zuordnung wirkt für alle Gesellschaften → auch der Gesellschafts-Admin darf sie nur sehen
+    const unk = (await fr.c.post('/api/goods/scan', { branch: HALLE, code: '4006381333931' })).data.unknown_id;
+    assert.equal((await fr.c.get(`/api/goods/unknown?branch=${HALLE}`)).status, 200);
+    assert.equal((await fr.c.post(`/api/goods/unknown/${unk}/assign`, { item_id: item })).status, 403);
+    assert.equal(srv.db.prepare("SELECT COUNT(*) AS n FROM item_codes WHERE code LIKE '%4006381333931'").get().n, 0);
   } finally { await srv.close(); }
 });

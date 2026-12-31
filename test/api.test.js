@@ -236,10 +236,13 @@ describe('Demo-Instanz (fiktive Daten)', () => {
     assert.equal(bad.open_allowed, false);
     const good = (await emp.post('/api/goods/scan', { branch: HALLE, code: 'https://www.metro.de/marktplatz/product/abc' })).data;
     assert.equal(good.open_allowed, true);
-    // Mitarbeiter darf nicht zuordnen, Manager schon
+    // Codes gelten für alle Gesellschaften: Mitarbeiter und Filialleitung dürfen nicht zuordnen, nur die Zentrale
     assert.equal((await emp.post(`/api/goods/unknown/${unk.unknown_id}/assign`, { item_id: 2 })).status, 403);
     const mgr = await srv.client().as('manager_halle');
-    assert.equal((await mgr.post(`/api/goods/unknown/${unk.unknown_id}/assign`, { item_id: 2 })).status, 200);
+    assert.equal((await mgr.post(`/api/goods/unknown/${unk.unknown_id}/assign`, { item_id: 2 })).status, 403);
+    assert.equal((await emp.post('/api/goods/scan', { branch: HALLE, code: '4006381333931' })).data.item, null);
+    const admin = await srv.client().as('admin');
+    assert.equal((await admin.post(`/api/goods/unknown/${unk.unknown_id}/assign`, { item_id: 2 })).status, 200);
     const now = (await emp.post('/api/goods/scan', { branch: HALLE, code: '4006381333931' })).data;
     assert.equal(now.item.id, 2);
   });

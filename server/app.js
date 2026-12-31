@@ -983,10 +983,11 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     return db.prepare("SELECT * FROM unknown_codes WHERE branch_id = ? AND status = 'open' ORDER BY id DESC").all(branchId);
   });
   route('POST', '/api/goods/unknown/:id/assign', (ctx) => {
-    const u = needUser(ctx);
+    // Codes gelten wie Artikel für alle Gesellschaften → Zuordnung nur durch die Zentrale
+    const u = needAdmin(ctx);
     const row = db.prepare('SELECT * FROM unknown_codes WHERE id = ?').get(Number(ctx.params.id));
     if (!row) throw notFound();
-    const branchId = needBranch(ctx, row.branch_id, 'manager', 'admin');
+    const branchId = needBranch(ctx, row.branch_id, 'admin');
     const itemId = Number(ctx.body.item_id);
     if (!db.prepare('SELECT 1 FROM items WHERE id = ?').get(itemId)) throw bad('item');
     const existing = db.prepare('SELECT item_id FROM item_codes WHERE code = ?').get(row.code);

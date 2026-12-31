@@ -2312,11 +2312,11 @@ async function mStock() {
     <table class="tbl"><thead><tr><th>Artikel</th><th>Gruppe</th><th>Zählen</th></tr></thead><tbody>${rhythm.map(rRow).join('')}</tbody></table>
     ${stockTable(stock, true)}
     <h2>Nachbestellliste</h2><ul class="plain">${stock.filter((s) => s.below_min).map((s) => `<li>${esc(s.name)}: ${s.qty} / min. ${s.min_qty} ${esc(s.unit)}${s.metro_article_no ? ' · METRO ' + esc(s.metro_article_no) : ''}</li>`).join('') || '<li>Nichts nachzubestellen.</li>'}</ul>
-    <h2>Unbekannte Codes zuordnen</h2>${unknown.map((u) => `<form data-submit="assign-code" data-id="${u.id}" class="inline card"><code>${esc(u.code)}</code> <small>${esc(u.kind)}</small>
+    <h2>${S.me.is_admin ? 'Unbekannte Codes zuordnen' : 'Unbekannte Codes'}</h2>${unknown.map((u) => !S.me.is_admin ? `<p class="card"><code>${esc(u.code)}</code> <small>${esc(u.kind)}</small></p>` : `<form data-submit="assign-code" data-id="${u.id}" class="inline card"><code>${esc(u.code)}</code> <small>${esc(u.kind)}</small>
       <select name="item_id" required><option value="">Artikel wählen</option>${items.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</select><button class="small primary">Zuordnen</button></form>`).join('') || '<p>Keine offenen Codes.</p>'}
     ${S.me.is_admin ? `<h2>Neuer Artikel</h2><form data-submit="item-new" class="form"><div class="grid2"><label>Name<input name="name" required></label><label>Einheit<input name="unit" required placeholder="kg, L, Stück"></label>
       <label>METRO-Artikelnummer (vom Beleg/Etikett)<input name="metro_article_no"></label><label>Mindestbestand<input name="min_qty" type="number" step="0.01" min="0"></label>
-      <label class="check"><input type="checkbox" name="needs_temperature"> Temperatur bei Annahme Pflicht</label></div><button class="primary">${icon('add')} Anlegen</button></form>` : '<p class="note">Neue Artikel und den Zählrhythmus pflegt nur die Zentrale.</p>'}
+      <label class="check"><input type="checkbox" name="needs_temperature"> Temperatur bei Annahme Pflicht</label></div><button class="primary">${icon('add')} Anlegen</button></form>` : '<p class="note">Neue Artikel, Code-Zuordnungen und den Zählrhythmus pflegt nur die Zentrale.</p>'}
     <h2>METRO-Beleg erfassen</h2><p class="note">Beleg wird als Foto/PDF gespeichert, Belegnummer verhindert Doppelerfassung. Automatische Texterkennung und METRO-Schnittstelle sind nicht eingebaut (keine verifizierte Schnittstelle).</p>
     <form data-submit="receipt-doc" class="form"><label>Belegnummer<input name="receipt_no" required></label>${photoField('receipt', 'Beleg fotografieren / PDF')}<button class="primary">Speichern</button></form>`;
 }
