@@ -127,8 +127,19 @@ describe('Anleitung SERVER-ZUGANG.md', { skip: !hasTools && 'bash/git fehlt' }, 
     }
   });
 
+  test('Frage des Servers steht nicht als Befehl da; Weg für den Windows-Laptop: je Kasten ein Befehl', () => {
+    for (const b of boxes(doc)) assert.doesNotMatch(b, /Are you sure/);
+    assert.match(doc, /Are you sure you want to continue connecting/);
+    const a = doc.indexOf('## Schritt 1'), win = doc.slice(a, doc.indexOf('## Schritt 2', a));
+    assert.match(win, /PowerShell/);
+    const b = boxes(win); assert.ok(b.some((x) => /^ssh \S+@\S+$/.test(x)));
+    for (const x of b) assert.equal(x.split('\n').length, 1, x);
+  });
+
   // „ab“: So oft wird der Rückweg begonnen und nach so vielen Schritten abgebrochen, bevor er bei R1 neu startet.
-  for (const [lage, ab] of [['in einem Zug', []], ['zweimal hintereinander', [6]], ['nach R3 abgebrochen, neu ab R1', [3]], ['nach R4 abgebrochen, neu ab R1', [4]]])
+  // „fetch“: Zustand von FETCH_HEAD beim Rückweg (weg, leer, zeigt auf den alten Stand); „nurHead“: auch origin/main fehlt.
+  for (const [lage, ab, fetch, nurHead] of [['in einem Zug', []], ['zweimal hintereinander', [6]], ['nach R3 abgebrochen, neu ab R1', [3]], ['nach R4 abgebrochen, neu ab R1', [4]],
+    ['FETCH_HEAD fehlt', [], 'weg'], ['FETCH_HEAD leer', [], 'leer'], ['FETCH_HEAD zeigt auf den alten Stand', [], 'alt'], ['FETCH_HEAD und origin/main fehlen, nach R4 abgebrochen', [4], 'weg', true]])
   test(`Fall A: Sicherung (A2, A3), Update (A5) und Rückweg (R1–R6) laufen genau so, wie sie dastehen – ${lage}`, () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'fh-rueckweg-')));
     try {
@@ -159,14 +170,26 @@ describe('Anleitung SERVER-ZUGANG.md', { skip: !hasTools && 'bash/git fehlt' }, 
 
       // Update: neuer Code mit neuem restore.js, umgebaute Datenbank, neues Foto
       writeFileSync(join(app, 'code.txt'), 'neu'); neu('restore.js'); git('commit', '-qam', 'neu'); git('push', '-q', 'origin', 'HEAD:main'); git('reset', '-q', '--hard', alt);
+      const back = section('### Zurück zum alten Stand (Fall A)', '## Fall B'); assert.equal(back.length, 6);
+      const daten = back.findIndex((x) => x.includes('restore.js')), code = back.findIndex((x) => x.includes('reset --hard'));
+      const fetchHead = (z) => { const f = join(app, '.git/FETCH_HEAD'); if (z === 'weg') rmSync(f, { force: true }); else writeFileSync(f, z === 'leer' ? '' : `${alt}\t\tbranch 'main' of ${origin}\n`); };
+      // Nirgends die neue Fassung von restore.js: klare Meldung, Fehlercode, Daten bleiben, wie sie sind
+      git('update-ref', '-d', 'refs/remotes/origin/main'); rmSync(join(app, '.git/ORIG_HEAD'), { force: true });
+      const inhalt = () => readdirSync(data, { recursive: true }).sort().map((f) => [f, statSync(join(data, f)).isFile() ? readFileSync(join(data, f), 'base64') : '']);
+      const vorher = inhalt();
+      for (const z of ['weg', 'leer', 'alt']) {
+        fetchHead(z); const o = go(`${back[daten]}; echo "Exit $?"`);
+        assert.match(o, /ABBRUCH[^\n]*nichts geändert/, z); assert.match(o, /^Exit 1$/m, z); assert.doesNotMatch(o, /fatal|Wiederhergestellt/, z);
+        assert.deepEqual(inhalt(), vorher, z);
+      }
       const a5 = section('**A5.', '### Später aktualisieren (Fall A)'); assert.match(go(a5[0]), /Neu gestartet/); assert.equal(readFileSync(join(app, 'code.txt'), 'utf8'), 'neu');
       sql('ALTER TABLE users ADD COLUMN neu TEXT'); writeFileSync(join(data, 'uploads', 'a.jpg'), 'neu');
       // Der Server schließt die Datenbank beim Stoppen nicht: letzte Einträge stehen nur in der -wal
       spawnSync(process.execPath, ['--no-warnings', '-e', "const { DatabaseSync } = require('node:sqlite'); const d = new DatabaseSync(process.argv[1]); d.exec(\"PRAGMA journal_mode=WAL; INSERT INTO users (n) VALUES ('DEMO letzter Eintrag')\"); process.kill(process.pid, 'SIGKILL');", join(data, 'app.db')]);
       assert.ok(statSync(join(data, 'app.db-wal')).size > 0, 'offene, gefüllte -wal');
 
-      const back = section('### Zurück zum alten Stand (Fall A)', '## Fall B'); assert.equal(back.length, 6);
-      const daten = back.findIndex((x) => x.includes('restore.js')), code = back.findIndex((x) => x.includes('reset --hard'));
+      if (fetch) fetchHead(fetch);
+      if (nurHead) git('update-ref', '-d', 'refs/remotes/origin/main');
       assert.ok(daten > 0 && daten < code, 'erst die Daten, dann der Code');
       for (const n of ab) back.slice(0, n).forEach(go);
       writeFileSync(log, '');
@@ -383,6 +406,27 @@ exit 0`);
     assert.equal(r.status, 1); assert.match(r.stderr, /Noch kein Zugang/); assert.match(r.stderr, /letzten geprüften Stand/); assert.doesNotMatch(r.stderr, /unverändert/);
     assert.equal(readlinkSync(join(demo(), 'current')), cur); assert.equal(existsSync(join(demo(), '.rueckfall')), false);
     assert.match(calls().slice(before.length), /systemctl restart/);
+    assert.equal((await fetch(`http://127.0.0.1:${appPort}/`)).status, 200);
+  });
+
+  test('auch der geprüfte Stand antwortet nicht: ehrliche Meldung, Merker bleibt, bis er wieder läuft', { timeout: 90000 }, async () => {
+    const cur = readlinkSync(join(demo(), 'current')), file = join(cur, 'server/index.js'), good = readFileSync(file, 'utf8');
+    const marker = () => readFileSync(join(demo(), '.rueckfall'), 'utf8').trim();
+    const honest = (r, l) => {
+      assert.equal(r.status, 1, l); assert.match(r.stderr, /ACHTUNG[^\n]*geprüfte Stand[^\n]*antwortet nicht/, l);
+      assert.doesNotMatch(r.stdout + r.stderr, /steht wieder auf|läuft wieder|unverändert/, l);
+      assert.equal(marker(), cur, l); assert.equal(readlinkSync(join(demo(), 'current')), cur, l);
+    };
+    commit('4c2', 'process.exit(4);\n'); writeFileSync(join(base, 'abbruch'), ''); assert.equal(run().status, 143);
+    writeFileSync(file, 'process.exit(5);\n');
+    sh('sleep', 'PATH=/usr/bin:/bin exec sleep 0.05'); // hier antwortet nichts, Warten bringt nichts
+    deny(); honest(run(), 'früher Abbruch'); honest(run(), 'noch ein früher Abbruch');
+    const before = calls(); const c = run(['--check-access']);
+    assert.equal(c.status, 1); assert.match(c.stderr, /ACHTUNG/); assert.doesNotMatch(c.stderr, /unverändert/); assert.equal(calls(), before); assert.equal(marker(), cur);
+    allow(); const r = run(); honest(r, 'neuer Stand auch defekt'); assert.match(r.stderr, /Schnelltest fehlgeschlagen/);
+    rmSync(join(bin, 'sleep')); writeFileSync(file, good);
+    deny(); const ok = run(); allow();
+    assert.equal(ok.status, 1); assert.match(ok.stderr, /steht wieder auf dem letzten geprüften Stand/); assert.equal(existsSync(join(demo(), '.rueckfall')), false);
     assert.equal((await fetch(`http://127.0.0.1:${appPort}/`)).status, 200);
   });
 

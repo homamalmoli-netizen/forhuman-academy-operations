@@ -27,6 +27,7 @@ const like = (target) => { const s = statSync(existsSync(target) ? target : dirn
 const own = (p, o) => lchownSync(p, o.uid, o.gid);
 const up = process.env.UPLOAD_DIR && existsSync(join(src, 'uploads')) ? resolve(process.env.UPLOAD_DIR) : null;
 const neu = `${file}.neu-${stamp}`, newUp = up && `${up}.neu-${stamp}`;
+// An „restore-laeuft“ erkennt docs/SERVER-ZUGANG.md (R3) diese sichere Fassung: Namen nicht ändern.
 // Merker mit dem Zeitstempel der fertigen Sicherheitskopie. Gibt es ihn beim Start, wurde ein früherer Lauf beim Austauschen abgebrochen.
 const marker = `${file}.restore-laeuft`;
 const open = existsSync(marker) ? readFileSync(marker, 'utf8').trim() : null;

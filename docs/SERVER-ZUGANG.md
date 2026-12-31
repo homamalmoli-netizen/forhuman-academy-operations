@@ -1,4 +1,4 @@
-# Server mit dem privaten GitHub-Projekt verbinden (Handy, Termius)
+# Server mit dem privaten GitHub-Projekt verbinden (Handy mit Termius oder Windows-Laptop)
 
 Das Projekt ist privat. Der Server braucht deshalb einen **eigenen Schlüssel**, mit dem er den Code **nur lesen** darf.
 Dauer: etwa 10 Minuten, einmal je Server. Die App läuft dabei weiter.
@@ -7,16 +7,40 @@ Dauer: etwa 10 Minuten, einmal je Server. Die App läuft dabei weiter.
 
 - Kein Passwort und keinen Token in Termius, GitHub oder einen Chat schreiben.
 - Nur die Zeile zeigen, die mit `ssh-ed25519` beginnt. Den geheimen Teil (`deploy_key` ohne `.pub`) nie anzeigen oder verschicken.
-- Befehle immer ganz kopieren (Kasten antippen und halten → Kopieren) und in Termius einfügen (lange drücken → Paste), dann Enter.
+- Befehle immer ganz kopieren (Kasten antippen und halten → Kopieren) und in Termius einfügen (lange drücken → Paste), dann Enter. Am Laptop: siehe Schritt 1.
 - Immer nur **einen** Kasten einfügen. Erst weitermachen, wenn wieder eine Zeile mit `$` oder `#` am Ende da ist.
 - Fragt der Server nach einem Passwort, ist das Server-Passwort gemeint. Beim Tippen sieht man nichts, das ist normal.
 - Steht am Ende etwas anderes als unter „Das musst du sehen“: anhalten, Bildschirmfoto machen, nachfragen.
 
 ## Schritt 1 – Mit dem Server verbinden
 
+### Mit dem Handy
+
 Termius öffnen → **Hosts** → deinen Server antippen.
 
 **Das musst du sehen:** eine Zeile, die mit `$` oder `#` endet.
+
+### Mit dem Windows-Laptop
+
+1. **Start** antippen → `PowerShell` tippen → **Windows PowerShell** öffnen.
+2. Diesen Kasten einfügen (Rechtsklick ins Fenster). `BENUTZER` und `SERVER-ADRESSE` vorher ersetzen; beides steht in Termius beim Host:
+
+```
+ssh BENUTZER@SERVER-ADRESSE
+```
+
+Beim ersten Mal fragt der Laptop, ob es wirklich dein Server ist, und zeigt einen Wert, der mit `SHA256:` beginnt. Zum Vergleichen in Termius auf dem Handy diesen Kasten einfügen:
+
+```
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+Sind beide Werte gleich, am Laptop `yes` tippen, Enter, dann das Server-Passwort. Sind sie verschieden: `no` tippen und nachfragen.
+
+**Das musst du sehen:** eine Zeile, die mit `$` oder `#` endet. Vorne steht nicht mehr `PS C:\`.
+
+Ab jetzt alle Kästen in dieses Fenster einfügen. Steht vorne wieder `PS C:\`, ist die Verbindung weg: zuerst neu verbinden.
+Kennt Windows `ssh` nicht: **Einstellungen** → nach `Optionale Features` suchen → **OpenSSH-Client** hinzufügen, PowerShell neu öffnen.
 
 ## Schritt 2 – Programme prüfen
 
@@ -117,18 +141,16 @@ sudo sh -c 'cd /opt/forhuman-academy && S=$(DATABASE_FILE=/var/lib/forhuman/app.
 sudo sh -c 'cd /opt/forhuman-academy && git remote set-url origin git@github.com:homamalmoli-netizen/forhuman-academy-operations.git && git config core.sshCommand "ssh -F /dev/null -i /etc/forhuman-academy/deploy_key -o IdentitiesOnly=yes -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile=/etc/forhuman-academy/known_hosts" && git fetch origin main'
 ```
 
-Beim ersten Mal fragt der Server, ob er wirklich mit GitHub spricht:
+Beim ersten Mal **fragt der Server**, ob er wirklich mit GitHub spricht. Das ist eine Frage, kein Befehl – nicht kopieren:
 
-```
-Are you sure you want to continue connecting (yes/no/[fingerprint])?
-```
+> Are you sure you want to continue connecting (yes/no/[fingerprint])?
 
-**Nicht `yes` tippen.** Stattdessen:
+Hier **nicht `yes` tippen.** Stattdessen:
 
 1. Im Browser GitHubs offizielle Seite öffnen:
    <https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints>
 2. Den Wert kopieren, hinter dem **(Ed25519)** steht. Er beginnt mit `SHA256:`.
-3. In Termius einfügen, Enter. Der Server vergleicht selbst.
+3. Den Wert als Antwort in dasselbe Fenster einfügen, Enter. Der Server vergleicht selbst.
 
 **Das musst du sehen:** eine Zeile mit `main -> FETCH_HEAD`.
 Kommt stattdessen `Please type 'yes', 'no' or the fingerprint:`, passte der Wert nicht: noch einmal genau kopieren. Klappt es wieder nicht, mit `Strg`+`C` abbrechen und nachfragen.
@@ -201,10 +223,11 @@ sudo systemctl stop forhuman-academy; systemctl is-active forhuman-academy
 **R3. Daten aus der Sicherung zurückholen**
 
 ```
-sudo sh -c 'D=$(dirname "$(ls /var/backups/forhuman/*/stand.txt | tail -n 1)") && cd /opt/forhuman-academy && git show FETCH_HEAD:scripts/restore.js | DATABASE_FILE=/var/lib/forhuman/app.db UPLOAD_DIR=/var/lib/forhuman/uploads node --no-warnings --input-type=module - "$D" --ja'
+sudo sh -c 'D=$(dirname "$(ls /var/backups/forhuman/*/stand.txt | tail -n 1)") && cd /opt/forhuman-academy || exit 1; for Q in FETCH_HEAD origin/main HEAD ORIG_HEAD; do C=$(git show "$Q:scripts/restore.js" 2>/dev/null) || continue; case "$C" in *restore-laeuft*) printf "%s\n" "$C" | DATABASE_FILE=/var/lib/forhuman/app.db UPLOAD_DIR=/var/lib/forhuman/uploads node --no-warnings --input-type=module - "$D" --ja; exit;; esac; done; echo "ABBRUCH: Die neue Fassung von restore.js fehlt. Es wurde nichts geändert. App nicht starten, nachfragen."; exit 1'
 ```
 
 **Das musst du sehen:** `Backup geprüft: Integrität ok` und `Wiederhergestellt.` Sonst anhalten, die App **nicht** starten und nachfragen.
+Bei `ABBRUCH` fehlt auf dem Server die sichere Fassung des Rückwegs. An den Daten wurde dann nichts geändert.
 
 **R4. Alten Code zurückholen**
 
@@ -296,6 +319,7 @@ sudo bash /opt/forhuman-academy/scripts/demo-update.sh --tests
 | „Fingerabdruck noch nicht hinterlegt“ | Im Skript fehlt noch GitHubs Prüfwert. Das muss im Projekt ergänzt werden, nicht auf dem Server. |
 | „passt NICHT zum hinterlegten Fingerabdruck“ oder `REMOTE HOST IDENTIFICATION HAS CHANGED` | Nicht weitermachen, nichts bestätigen, nachfragen. |
 | „ist nicht erreichbar“ oder `Connection timed out` | Internet oder Firewall des Servers (ausgehend Port 22). |
+| „Auch der letzte geprüfte Stand … antwortet nicht richtig“ | Die Demo läuft vermutlich nicht. Denselben Kasten noch einmal starten. Kommt es wieder: Bildschirmfoto, nachfragen. |
 | `ssh-keygen: not found` | Schritt 2 wiederholen. |
 
 Bei allen Meldungen in dieser Tabelle läuft die App mit dem bisherigen Stand weiter. Ausnahme: Steht in der Meldung `ACHTUNG` oder „abgeschaltet“, gilt, was dort steht.

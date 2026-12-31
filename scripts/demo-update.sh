@@ -209,8 +209,8 @@ ensure_access() {
 }
 
 # --- Rückfall ---------------------------------------------------------------------------
-# .rueckfall gibt es nur zwischen Umschalten und bestandenem Schnelltest. Liegt sie beim Start noch da, wurde der letzte
-# Lauf abgebrochen: „current“ ist dann ungeprüft. In der Datei steht der letzte geprüfte Stand (leer = es gab noch keinen).
+# .rueckfall gibt es nur zwischen Umschalten und bestandenem Schnelltest (auch dem nach dem Zurückschalten). Liegt sie beim
+# Start noch da, wurde der letzte Lauf abgebrochen oder auch der geprüfte Stand antwortete nicht. In der Datei steht der letzte geprüfte Stand (leer = es gab noch keinen).
 FALLBACK="$DIR/.rueckfall"
 APP_NOTE="Die laufende App ist unverändert."
 
@@ -238,15 +238,20 @@ LIST
   [ "$fails" -eq 0 ]
 }
 
-go_back() { # $1 = geprüftes Release; leer = keins: Dienst aus, auch nach einem Neustart des Servers
+go_back() { # $1 = geprüftes Release; leer = keins: Dienst aus, auch nach einem Neustart des Servers. Setzt APP_NOTE.
   if [ -n "$1" ]; then
     ln -sfn "$1" "$DIR/.current-new"; mv -T -- "$DIR/.current-new" "$DIR/current"
     systemctl restart "$SERVICE" || true
-    if smoke; then echo "  vorheriger Stand läuft wieder"; else echo "  ACHTUNG: auch der vorherige Stand antwortet nicht"; fi
+    if ! smoke; then # Merker bleibt: Der nächste Lauf versucht es wieder und meldet nicht „unverändert“
+      APP_NOTE="ACHTUNG: Auch der letzte geprüfte Stand (${1##*/}) antwortet nicht richtig. Die App läuft vermutlich nicht. Diesen Befehl noch einmal starten; kommt es wieder, Hilfe holen."
+      return 0
+    fi
+    echo "  vorheriger Stand läuft wieder"
+    APP_NOTE="Die App steht wieder auf dem letzten geprüften Stand (${1##*/})."
   else
     if [ -f "$UNIT_TARGET/$SERVICE.service" ]; then systemctl disable --now "$SERVICE" || fail "Der Dienst $SERVICE ließ sich nicht abschalten. Bitte Hilfe holen: Es läuft vielleicht ein ungeprüfter Stand."; fi
     rm -f -- "$DIR/current"
-    echo "  Die Demo ist abgeschaltet: Es gibt noch keinen geprüften Stand."
+    APP_NOTE="Die Demo ist abgeschaltet, es gibt noch keinen geprüften Stand."
   fi
   rm -f -- "$FALLBACK"   # zuletzt: Bricht das Zurückschalten ab, holt der nächste Lauf es nach
 }
@@ -258,13 +263,12 @@ repair() {
     APP_NOTE="ACHTUNG: Der letzte Lauf wurde abgebrochen und sein Rückfall fehlt. Es läuft vielleicht der neue, ungeprüfte Stand."
     echo "  $APP_NOTE"
   elif [ "$ACCESS_ONLY" -eq 1 ]; then
-    APP_NOTE="ACHTUNG: Der letzte Lauf wurde abgebrochen. Es läuft vielleicht der neue, ungeprüfte Stand. Bitte das Skript ohne --check-access starten."
+    APP_NOTE="ACHTUNG: Der letzte Lauf wurde abgebrochen oder endete ohne laufende App. Es läuft vielleicht der neue, ungeprüfte Stand oder gar keiner. Bitte das Skript ohne --check-access starten."
     echo "  $APP_NOTE"
   else
-    say "Der letzte Lauf wurde abgebrochen – zuerst zurück auf den geprüften Stand"
+    say "Der letzte Lauf wurde abgebrochen oder endete ohne laufende App – zuerst zurück auf den geprüften Stand"
     go_back "$good"
-    if [ -n "$good" ]; then APP_NOTE="Die App steht wieder auf dem letzten geprüften Stand (${good##*/})."
-    else APP_NOTE="Die Demo ist abgeschaltet, es gibt noch keinen geprüften Stand."; fi
+    echo "  $APP_NOTE"
   fi
 }
 
@@ -355,8 +359,8 @@ if [ "$RUN_TESTS" -eq 1 ]; then
 fi
 
 PREV=$(readlink "$DIR/current" 2>/dev/null || true)
-# Nur wenn der notierte Rückfall fehlte (siehe repair): „current“ ist ungeprüft und taugt nicht als Rückfall
-[ ! -e "$FALLBACK" ] || PREV=""
+# Merker noch da (siehe repair): „current“ taugt nur als Rückfall, wenn es genau der notierte geprüfte Stand ist
+if [ -e "$FALLBACK" ] && { [ ! -d "$PREV" ] || [ "$PREV" != "$(head -n1 "$FALLBACK")" ]; }; then PREV=""; fi
 printf '%s\n' "$PREV" > "$FALLBACK.neu"
 mv -T -- "$FALLBACK.neu" "$FALLBACK"
 say "Umschalten auf ${SHA:0:7}${PREV:+ (vorher ${PREV##*/})}"
@@ -397,7 +401,7 @@ if ! smoke; then
   journalctl -u "$SERVICE" -n 30 --no-pager || true
   if [ -d "$PREV" ]; then say "Zurückschalten auf ${PREV##*/}"; else PREV=""; fi
   go_back "$PREV"
-  fail "Schnelltest fehlgeschlagen – neuer Stand ${SHA:0:7} ist NICHT aktiv"
+  fail "Schnelltest fehlgeschlagen – neuer Stand ${SHA:0:7} ist NICHT aktiv. $APP_NOTE"
 fi
 rm -f -- "$FALLBACK"
 
