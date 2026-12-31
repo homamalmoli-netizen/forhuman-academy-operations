@@ -9,6 +9,7 @@ import { can } from './auth.js';
 import { stationAccess } from './stations.js';
 import { isoWeek, isoWeekday } from './inventory.js';
 import { dailyStatus } from './daily.js';
+import { handOverPhotoRun, pendingPhotoOwner } from './photo-controls.js';
 
 const SHIFTS = ['open', 'run', 'close'];
 
@@ -61,7 +62,8 @@ export function autoAssign(db, branchId, date, shift, notify, { rebalance = fals
   const res = { assigned: 0, unassignable: 0, active: true };
   tx(db, () => {
     // Zuweisungen an Personen, die nicht (mehr) eingeteilt sind, lösen (auch manuelle bei Abwesenheit)
-    const occs = db.prepare(OPEN_OCC).all(branchId, shift, date, date);
+    // Eingereichte Fotokontrollen bleiben unverändert, bis die Leitung entschieden hat (auch am Folgetag und bei Abwesenheit)
+    const occs = db.prepare(OPEN_OCC).all(branchId, shift, date, date).filter((o) => pendingPhotoOwner(db, o.id) === null);
     // Bei Änderung der Besetzung: automatisch vergebene, noch nicht begonnene Aufgaben neu und fair verteilen
     if (rebalance) {
       for (const o of occs) {
@@ -95,11 +97,13 @@ export function autoAssign(db, branchId, date, shift, notify, { rebalance = fals
       }
       // Stationsaufgaben bevorzugt an Personen, die laut Plan an dieser Station sind; sonst geringste Last
       const pref = o.station_id ? ok.filter((c) => planStation.has(`${c}:${o.station_id}`)) : [];
-      const pool = pref.length ? pref : ok;
+      // Begonnene Fotokontrolle bleibt bei derselben Person, solange sie kann (sonst wären ihre Fotos umsonst)
+      const photoOwner = db.prepare('SELECT owner_id FROM photo_control_runs WHERE occurrence_id = ?').get(o.id)?.owner_id;
+      const pool = ok.includes(photoOwner) ? [photoOwner] : pref.length ? pref : ok;
       pool.sort((a, b) => load.get(a) - load.get(b) || a - b);
       const pick = pool[0];
       const r = db.prepare("UPDATE task_occurrences SET assigned_to = ?, assignment_mode = 'auto' WHERE id = ? AND assigned_to IS NULL").run(pick, o.id);
-      if (r.changes) { load.set(pick, load.get(pick) + 1); res.assigned++; }
+      if (r.changes) { handOverPhotoRun(db, o.id, pick); load.set(pick, load.get(pick) + 1); res.assigned++; }
     }
   });
   void notify;
@@ -160,8 +164,13 @@ export function registerAssign({ route, db, needUser, needBranch, HttpError, bad
     if (!['open', 'rework'].includes(o.status)) throw new HttpError(409, 'not_open', 'Aufgabe ist nicht offen');
     const target = ctx.body.user_id == null ? null : Number(ctx.body.user_id);
     if (target != null && !eligible(db, target, o)) throw new HttpError(409, 'not_eligible', 'Person hat nicht die nötige Rolle, Schulung oder Stationsfreigabe');
-    db.prepare('UPDATE task_occurrences SET assigned_to = ?, assignment_mode = ? WHERE id = ?').run(target, target ? 'manual' : null, o.id);
-    audit(db, { actor: u.id, branch: branchId, action: 'assign', entity: 'task', id: o.id, payload: { to: target } });
+    tx(db, () => {
+      const waiting = pendingPhotoOwner(db, o.id);
+      if (waiting !== null && waiting !== target) throw new HttpError(409, 'photo_pending', 'Fotokontrolle wartet auf Prüfung. Erst Fotos freigeben oder zurückgeben, dann neu zuweisen.');
+      db.prepare('UPDATE task_occurrences SET assigned_to = ?, assignment_mode = ? WHERE id = ?').run(target, target ? 'manual' : null, o.id);
+      if (target) handOverPhotoRun(db, o.id, target, u.id);
+      audit(db, { actor: u.id, branch: branchId, action: 'assign', entity: 'task', id: o.id, payload: { to: target } });
+    });
     return { ok: true };
   });
 

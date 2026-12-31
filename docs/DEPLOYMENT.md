@@ -135,3 +135,4 @@ Datenbank-Migrationen laufen beim Start automatisch (Tabelle `schema_version`).
 - Vertrag und gemeinsame Beispiele: `test/fixtures/pos-vertrag-academy-v1.json` (byte-gleich im POS-Repository; beide Seiten prüfen die SHA-256). Abweichende Antworten des POS werden nicht übernommen (`pos_response`), eine andere Fassung als `version: 1` auch nicht (`pos_version`).
 - Nicht gespeichert werden Ist-Arbeitszeiten, Pausen, Personalnummer, Preise, Lieferanten – der Vertrag enthält sie nicht.
 - Der Mitarbeiter-Abgleich läuft bisher nur auf Knopfdruck.
+- Bei eingeschalteter Anbindung werden Mitarbeiter dieser Gesellschaft nur noch im POS angelegt. Ausnahme: Notfallkonto durch den Betreiber (Leitung › Benutzer & Filialen, Häkchen „Notfallkonto“). Betreiberkonten weiter über `npm run create-admin`.
