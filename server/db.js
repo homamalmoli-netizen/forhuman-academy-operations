@@ -2,7 +2,7 @@
 // Alle Tabellen sind relational, mit Fremdschlüsseln und eindeutigen Schlüsseln.
 import { DatabaseSync } from 'node:sqlite';
 
-const MIGRATIONS = [
+export const MIGRATIONS = [
   // 1: Grundschema
   `
   CREATE TABLE branches (
@@ -1392,7 +1392,20 @@ const MIGRATIONS = [
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
   );
   INSERT INTO companies (id, name) VALUES (1, 'Gesellschaft 1');
-  ALTER TABLE branches ADD COLUMN company_id INTEGER NOT NULL DEFAULT 1 REFERENCES companies(id);
+  -- Ohne REFERENCES: SQLite lehnt ADD COLUMN mit REFERENCES und Vorgabewert ab, sobald Filialen existieren. Die Trigger ersetzen den Fremdschlüssel.
+  ALTER TABLE branches ADD COLUMN company_id INTEGER NOT NULL DEFAULT 1;
+  CREATE TRIGGER branches_company_exists BEFORE INSERT ON branches
+  WHEN NOT EXISTS (SELECT 1 FROM companies WHERE id = NEW.company_id)
+  BEGIN SELECT RAISE(ABORT, 'company_unknown'); END;
+  CREATE TRIGGER branches_company_exists_upd BEFORE UPDATE OF company_id ON branches
+  WHEN NOT EXISTS (SELECT 1 FROM companies WHERE id = NEW.company_id)
+  BEGIN SELECT RAISE(ABORT, 'company_unknown'); END;
+  CREATE TRIGGER companies_in_use BEFORE DELETE ON companies
+  WHEN EXISTS (SELECT 1 FROM branches WHERE company_id = OLD.id)
+  BEGIN SELECT RAISE(ABORT, 'company_in_use'); END;
+  CREATE TRIGGER companies_in_use_upd BEFORE UPDATE OF id ON companies
+  WHEN NEW.id <> OLD.id AND EXISTS (SELECT 1 FROM branches WHERE company_id = OLD.id)
+  BEGIN SELECT RAISE(ABORT, 'company_in_use'); END;
   CREATE TABLE company_admins (
     company_id INTEGER NOT NULL REFERENCES companies(id),
     user_id INTEGER NOT NULL REFERENCES users(id),
