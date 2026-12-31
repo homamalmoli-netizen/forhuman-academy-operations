@@ -298,3 +298,19 @@ Gesellschafts-Admins in `server/auth.js`), `test/trennung.test.js`, `test/trennu
 - Fehlt ein von Hand gesperrtes Konto im POS, gilt zusätzlich die POS-Sperre. Kommt die Person zurück, bleibt die Handsperre (neue Spalte `manual_locked_at`, letzte Migration). `test/pos-sync.test.js`
 - Auch eine Handsperre auf ein schon vom POS gesperrtes Konto wird gemerkt. Wer mit nicht zugeordneter POS-Rolle aus der POS-Sperre zurückkommt, hat nur Mitarbeiter-Rechte; Vorschau, Hinweis und Protokoll nennen es. `test/pos-sync.test.js`
 - Offen (Entscheidung Betreiber): Darf die Filialleitung Aufgaben mit Pflichtfotokontrolle ändern oder ausschalten? Bis dahin nein.
+
+## Schichtübergabe (31.12.2026, Branch claude/schichtuebergabe-57-3112, noch nicht freigegeben)
+- Baut auf #57 und #64 auf; Menü Aufgaben bzw. Mehr → „Schichtübergabe“ (Schichtleitung, Filialleitung, Betreiber)
+- Zeigt automatisch nur vorhandene Daten mit den dort hinterlegten Fristen und Grenzwerten: offene Störungen, auffällige Kontrollen (auch gesperrte Ware, abgelaufene Fristen, gesperrtes Öl, offene Kontrollen der Vortage), nicht erledigte Aufgaben, Inventurabweichungen und knappen Bestand
+- Notiz ist Pflicht, sobald etwas offen ist. Eine andere Person mit Leitungsrolle bestätigt; Selbstbestätigung ist im Server und in der Datenbank gesperrt. Die anderen Schichtleitungen der Filiale bekommen eine Meldung
+- Übergebener Stand ist fest (Datenbank-Trigger). Fehler vor der Bestätigung: neue Fassung, die alte bleibt im Verlauf
+- Datenschutz: Im festen Stand steht von Störungen nur Verweis, Art und Schwere. Den Text lädt die Anzeige frisch nach heutiger Kategorie; Verletzung/Allergie nie. Schichtleitungen sehen nur Art und Schwere, außer die Störung ist ihnen zugewiesen
+- Hinweis an beiden Notizfeldern: keine Namen, keine Gesundheitsangaben. Schwärzen kann nur der Betreiber; das Protokoll nennt nur, welche Notiz. Ältere Datensicherungen enthalten den Text noch bis zu ihrem Ablauf
+- Aufbewahrungsfrist je Filiale stellt nur der Betreiber ein; Standard leer = nichts wird gelöscht. Offen: Frist fachlich festlegen
+- Nach einem Gesellschaftswechsel sieht der Betreiber alte Übergaben weiter im Verlauf (mit Name der früheren Gesellschaft) und kann dort schwärzen; die neue Leitung sieht sie nicht
+- Tagesinventur zählt zum Betriebstag: Abgabe vor 06:00 gehört zum Vortag. Fristen von 00:01 bis 05:59 liegen am Ende des Betriebstags; 00:00 gilt wie bisher als Tagesanfang. Aufgabenliste und Schädlingskontrolle rechnen weiter mit dem Kalendertag
+- Inventur-Aufgaben zählen für ihren eigenen Tag: Nach Mitternacht hakt die Zählung des Vortags nicht die Aufgabe des neuen Tages ab, die Zählung von heute nicht die von gestern. `test/betriebstag.test.js`
+- Offen: Geschwärzter Text kann in freien Seiten der Datenbankdatei stehen bleiben (`secure_delete` ist nicht gesetzt)
+- Arbeitstag endet wie im Tagesbericht um 06:00. Keine Arbeitszeiterfassung. Die Schichtfreigabe durch die Leitung bleibt getrennt
+- Migration 41 (additiv); Tests: `test/handover.test.js`, `test/handover-schutz.test.js`, `test/betriebstag.test.js`, `e2e/handover.mjs`
+- Offen: AR/EN/TR muttersprachlich prüfen

@@ -1,13 +1,23 @@
+import { mock } from 'node:test';
 import { createServer } from 'node:http';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from '../server/db.js';
-import { createApp } from '../server/app.js';
+import { createApp, berlinDate } from '../server/app.js';
+import { berlinTime } from '../server/daily.js';
+import { berlinToUtc } from '../server/controls.js';
 import { seedBase, seedDemo } from '../server/seed.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Testhilfe: Von 00:00 bis 06:00 zählt die Tagesinventur noch zum Vortag. Tests, die den laufenden Tag abschließen, stellen die Uhr dann auf 12:00 desselben Tages. Gibt das Zurückstellen zurück. */
+export function tagsueber() {
+  if (berlinTime() >= '06:00') return () => {};
+  mock.timers.enable({ apis: ['Date'], now: berlinToUtc(berlinDate(), '12:00').getTime() });
+  return () => mock.timers.reset();
+}
 
 export async function startServer({ demo = true, registrationMail = null, photoVision = null, pos = {}, control = {}, trustLocalProxy = false } = {}) {
   const db = openDb(':memory:');

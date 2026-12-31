@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdtempSync } from 'node:fs';
 import { openDb } from './db.js';
 import { createApp, purgeExpiredMedia } from './app.js';
+import { purgeHandovers } from './handover.js';
 import { runReminders } from './inventory.js';
 import { runControlReminders } from './controls.js';
 import { runDailyReports } from './reports.js';
@@ -59,6 +60,10 @@ if (!demo) {
   pruneRegistrations(db);
   setInterval(() => pruneRegistrations(db), 24 * 3600e3).unref();
   setInterval(() => purgeExpiredMedia(db, uploadDir), 24 * 3600e3).unref();
+  // Schichtübergaben: nur wenn der Betreiber eine Frist eingestellt hat
+  const handoverRun = () => { try { purgeHandovers(db); } catch (e) { console.error('handover', e?.name); } };
+  handoverRun();
+  setInterval(handoverRun, 24 * 3600e3).unref();
   // Gesperrte Konten nach 90 Tagen löschen
   const accountRun = () => { try { deleteExpiredAccounts(db, uploadDir); } catch (e) { console.error('accounts', e?.name); } };
   accountRun();

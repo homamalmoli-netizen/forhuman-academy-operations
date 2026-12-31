@@ -1563,6 +1563,56 @@ const MIGRATIONS = [
   BEGIN SELECT RAISE(ABORT, 'account_deleted'); END;`,
   // Sperre von Hand getrennt von der POS-Sperre (pos_deactivated_at): beide können zugleich gelten
   'ALTER TABLE users ADD COLUMN manual_locked_at TEXT;',
+  // Schichtübergabe: festgehaltener offener Stand je Filiale (und Gesellschaft), Tag und Schicht. Nur anfügen: eine Berichtigung ist eine neue
+  // Fassung (nur bis zur Bestätigung), bestätigt wird genau einmal und nie durch die übergebende Person. Störungstexte stehen nie im Stand.
+  // Ausnahmen, sonst lehnt die Datenbank alles ab: eine Notiz schwärzen (nur leeren, mit Zeitpunkt) und Löschen nach einer eingestellten Frist.
+  `CREATE TABLE shift_handovers (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    work_date TEXT NOT NULL,
+    shift TEXT NOT NULL CHECK (shift IN ('open','run','close')),
+    version INTEGER NOT NULL CHECK (version >= 1),
+    snapshot TEXT NOT NULL,
+    open_count INTEGER NOT NULL,
+    note TEXT,
+    note_redacted_at TEXT,
+    handed_by INTEGER NOT NULL REFERENCES users(id),
+    handed_at TEXT NOT NULL,
+    accepted_by INTEGER REFERENCES users(id),
+    accepted_at TEXT,
+    accept_note TEXT,
+    accept_note_redacted_at TEXT,
+    CHECK ((accepted_by IS NULL) = (accepted_at IS NULL)),
+    CHECK (accepted_by IS NULL OR accepted_by <> handed_by),
+    CHECK (note IS NULL OR note_redacted_at IS NULL),
+    CHECK (accept_note IS NULL OR accept_note_redacted_at IS NULL),
+    UNIQUE (branch_id, company_id, work_date, shift, version)
+  );
+  CREATE TRIGGER shift_handovers_insert BEFORE INSERT ON shift_handovers
+  WHEN NEW.accepted_by IS NOT NULL OR NEW.accept_note IS NOT NULL OR NEW.note_redacted_at IS NOT NULL OR NEW.accept_note_redacted_at IS NOT NULL
+    OR EXISTS (SELECT 1 FROM shift_handovers WHERE id = NEW.id)
+    OR NEW.company_id IS NOT (SELECT company_id FROM branches WHERE id = NEW.branch_id)
+    OR NEW.version <> 1 + (SELECT COALESCE(MAX(version), 0) FROM shift_handovers WHERE branch_id = NEW.branch_id AND company_id = NEW.company_id AND work_date = NEW.work_date AND shift = NEW.shift)
+    OR EXISTS (SELECT 1 FROM shift_handovers WHERE branch_id = NEW.branch_id AND company_id = NEW.company_id AND work_date = NEW.work_date AND shift = NEW.shift AND accepted_by IS NOT NULL)
+  BEGIN SELECT RAISE(ABORT, 'handover_locked'); END;
+  CREATE TRIGGER shift_handovers_update BEFORE UPDATE ON shift_handovers
+  WHEN NEW.id IS NOT OLD.id OR NEW.branch_id IS NOT OLD.branch_id OR NEW.company_id IS NOT OLD.company_id OR NEW.work_date IS NOT OLD.work_date OR NEW.shift IS NOT OLD.shift OR NEW.version IS NOT OLD.version OR NEW.snapshot IS NOT OLD.snapshot OR NEW.open_count IS NOT OLD.open_count OR NEW.handed_by IS NOT OLD.handed_by OR NEW.handed_at IS NOT OLD.handed_at
+    OR NOT (
+      -- bestätigen: einmal, nur die neueste Fassung
+      (OLD.accepted_by IS NULL AND NEW.accepted_by IS NOT NULL AND NEW.note IS OLD.note AND NEW.note_redacted_at IS OLD.note_redacted_at AND NEW.accept_note_redacted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM shift_handovers WHERE branch_id = OLD.branch_id AND company_id = OLD.company_id AND work_date = OLD.work_date AND shift = OLD.shift AND version > OLD.version))
+      -- Notiz schwärzen
+      OR (NEW.accepted_by IS OLD.accepted_by AND NEW.accepted_at IS OLD.accepted_at AND OLD.note IS NOT NULL AND NEW.note IS NULL AND NEW.note_redacted_at IS NOT NULL
+        AND NEW.accept_note IS OLD.accept_note AND NEW.accept_note_redacted_at IS OLD.accept_note_redacted_at)
+      -- Notiz der Bestätigung schwärzen
+      OR (NEW.accepted_by IS OLD.accepted_by AND NEW.accepted_at IS OLD.accepted_at AND OLD.accept_note IS NOT NULL AND NEW.accept_note IS NULL AND NEW.accept_note_redacted_at IS NOT NULL
+        AND NEW.note IS OLD.note AND NEW.note_redacted_at IS OLD.note_redacted_at))
+  BEGIN SELECT RAISE(ABORT, 'handover_locked'); END;
+  CREATE TRIGGER shift_handovers_delete BEFORE DELETE ON shift_handovers
+  WHEN NOT EXISTS (SELECT 1 FROM branch_settings WHERE branch_id = OLD.branch_id AND key = 'handover_retention_days'
+    AND CAST(value AS INTEGER) >= 30 AND OLD.work_date < date('now', '-' || CAST(value AS INTEGER) || ' days'))
+  BEGIN SELECT RAISE(ABORT, 'handover_locked'); END;`,
 ];
 
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */

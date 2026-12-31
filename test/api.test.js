@@ -2,13 +2,13 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { startServer, HALLE, LEUNA, passStationExam } from './helpers.js';
+import { startServer, HALLE, LEUNA, passStationExam, tagsueber } from './helpers.js';
 import { generateTasks, berlinDate, purgeExpiredMedia } from '../server/app.js';
 
 describe('Demo-Instanz (fiktive Daten)', () => {
-  let srv;
-  before(async () => { srv = await startServer({ demo: true }); });
-  after(() => srv.close());
+  let srv, uhrZurueck;
+  before(async () => { uhrZurueck = tagsueber(); srv = await startServer({ demo: true }); });
+  after(() => { uhrZurueck(); return srv.close(); });
 
   const completeAll = async (c, branch, shift, skipTitles = []) => {
     for (let i = 0; i < 30; i++) {

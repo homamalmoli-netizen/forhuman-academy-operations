@@ -18,13 +18,17 @@ try {
     try { if (db.prepare(`UPDATE "${t}" SET "${c.name}" = "${c.name}" || ? WHERE "${c.name}" IS NOT NULL AND substr("${c.name}", 1, 1) NOT IN ('{', '[')`).run(FALLE).changes) voll.push(`${t}.${c.name}`); } catch { /* feste Werte oder unveränderlich */ }
   }
   for (const t of ['users.display_name', 'branches.name', 'items.name', 'problems.description', 'notifications.message']) assert.ok(voll.includes(t), `${t} nicht präpariert`);
+  // Schichtübergabe mit präparierter Notiz und präpariertem Namen: Seite und Verlauf
+  const mgr = await srv.client().as('manager_halle'), h = (await mgr.get(`/api/handover?branch=${HALLE}&shift=open`)).data;
+  assert.equal((await mgr.post('/api/handover', { branch: HALLE, date: h.date, shift: 'open', state: h.state, version: 0, note: `Test ${FALLE}` })).status, 200);
+  const hid = db.prepare('SELECT MAX(id) AS id FROM shift_handovers').get().id;
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
   const funde = []; let n = 0, gesehen = 0;
-  for (const [persona, pages] of [['employee_halle', seiten('EMPLOYEE')], ['admin', [...seiten('MANAGE'), 'manage/users', '']]]) {
+  for (const [persona, pages] of [['employee_halle', seiten('EMPLOYEE')], ['admin', [...seiten('MANAGE'), 'manage/users', 'handover', `handover/${hid}`, '']]]) {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' }), page = await ctx.newPage(); await page.goto(srv.base); await page.locator(`[data-persona=${persona}]`).click(); await page.locator('header.top').waitFor();
     for (const p of pages) {
       await page.goto(`${srv.base}/?n=${++n}#/${p}`, { waitUntil: 'networkidle' }); await page.locator('main').waitFor();
-      const [html, text] = await page.evaluate(() => [document.querySelectorAll('[data-falle]').length, document.body.innerText.includes('data-falle')]); if (html) funde.push(`${persona} ${p}: ${html}`); if (text) gesehen++;
+      const [html, text] = await page.evaluate(() => [document.querySelectorAll('[data-falle]').length, document.body.innerText.includes('data-falle')]); if (html) funde.push(`${persona} ${p}: ${html}`); if (text) gesehen++; if (p.startsWith('handover')) assert.ok(text, `${p}: präparierter Text nicht sichtbar`);
     }
     await ctx.close();
   }

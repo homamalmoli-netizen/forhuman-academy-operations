@@ -29,6 +29,7 @@ import { registerMaterials, materialsFor, setTemplateMaterials } from './materia
 import { registerPurchasing } from './purchasing.js';
 import { registerDrivers } from './drivers.js';
 import { registerReports } from './reports.js';
+import { registerHandover } from './handover.js';
 import { registerWaste } from './waste.js';
 import { registerOfficeSign } from './office-sign.js';
 import { registerMaintenance } from './maintenance.js';
@@ -508,7 +509,8 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     }
     if (action === 'inventory' && inventoryStatus(db, branchId).state !== 'done') throw new HttpError(409, 'inventory_missing', 'Erst die Inventur dieser Woche abschließen');
     if (action === 'daily_early' || action === 'daily_late') {
-      const st = dailyStatus(db, branchId)[action === 'daily_early' ? 'early' : 'late'];
+      // Es zählt der Tag der Aufgabe: Nach Mitternacht hakt die Zählung des Vortags nicht die Aufgabe des neuen Tages ab
+      const st = dailyStatus(db, branchId, row.work_date)[action === 'daily_early' ? 'early' : 'late'];
       if (!['on_time', 'late_done'].includes(st.state)) throw new HttpError(409, 'daily_missing', 'Erst die Tagesinventur abschließen');
     }
     if (action === 'marinade') {
@@ -758,7 +760,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
         notifications: db.prepare("SELECT * FROM notifications WHERE branch_id = ? AND (audience = 'manager' OR (audience = 'admin' AND user_id = ?)) ORDER BY CASE kind WHEN 'critical' THEN 0 ELSE 1 END, id DESC LIMIT 12").all(branchId, u.id),
         ...stationDashboard(db, branchId),
         inventory: inventoryStatus(db, branchId, date),
-        daily: dailyStatus(db, branchId, date),
+        daily: dailyStatus(db, branchId), // Betriebstag
         marinade_batches: db.prepare("SELECT COUNT(*) n, SUM(CASE WHEN use_by IS NOT NULL AND use_by <= ? THEN 1 ELSE 0 END) expired FROM marinade_batches WHERE branch_id = ? AND status = 'active'").get(new Date().toISOString(), branchId),
         last_pest_check: db.prepare('SELECT created_at, infestation FROM pest_checks WHERE branch_id = ? ORDER BY id DESC LIMIT 1').get(branchId) || null,
         open_trainings: openTrainings(db, branchId),
@@ -1314,6 +1316,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });
   registerOfficeSign({ route, db, needUser, HttpError, bad, forbidden, officeSign });
   registerReports({ route, db, needUser, needBranch, bad, notFound, forbidden, can, branchIdsFor, SEC_HEADERS });
+  registerHandover({ route, db, needBranch, needAdmin, can, lang, HttpError, bad, notFound, notify: ctlNotify });
   registerIncidents({ route, db, needUser, needBranch, HttpError, bad, notFound, forbidden, can, branchIdsFor, notify: ctlNotify, mediaInBranch, j });
   registerDrivers({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, mediaInBranch, can });
   route('PATCH', '/api/courses/:id', (ctx) => {

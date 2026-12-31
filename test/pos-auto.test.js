@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { startServer, HALLE, LEUNA } from './helpers.js';
 import { autoAssign, plannedByPos, shiftCandidates } from '../server/assign.js';
 import { berlinDate } from '../server/app.js';
-import { dailyStatus } from '../server/daily.js';
+import { dailyStatus, workDay, berlinTime } from '../server/daily.js';
 
 const KEY = `fha_${'k'.repeat(43)}`, SECRET = 'test-geheimnis-nur-fuer-automatische-tests-0123456789', REF = (c) => `st_${c.repeat(22)}`;
 const person = (c, first, last, storeIds = [11], extra = {}) => ({ staffRef: REF(c), firstName: first, lastName: last, role: 'kitchen', storeIds, active: true, ...extra });
@@ -87,7 +87,7 @@ test('Tagesinventur mit Artikeln der Kasse: Auswahl der Zentrale, Vorschlag ans 
     assert.equal((await send([{ item_id: 501, counted: 1.5 }, { item_id: 502, counted: 1 }])).status, 400); assert.equal((await send([{ item_id: 501, counted: 1 }])).data.error, 'daily_incomplete');
     st.stock[0].items[0].stockVersion = 4; await srv.posAuto(); // Bestand ändert sich, nachdem die Person die Seite geöffnet hat
     const r = await send([{ item_id: 501, counted: 0, stock_version: 3 }, { item_id: 502, counted: 250, unusable: 10, stock_version: 3 }]); assert.deepEqual([r.status, r.data.pos], [200, 'sent']);
-    assert.deepEqual(st.counts[0].lines, [{ itemId: 501, quantity: 0, stockVersion: 3 }, { itemId: 502, quantity: 250, stockVersion: 3 }], 'gesendet wird der gesehene Stand, das POS entscheidet'); assert.equal(st.counts[0].countedBy, REF('A')); assert.match(st.counts[0].externalId, new RegExp(`^ac-${HALLE}-daily-${berlinDate()}-early-[a-z0-9]+$`), 'eindeutig auch nach einer eingespielten Sicherung');
+    assert.deepEqual(st.counts[0].lines, [{ itemId: 501, quantity: 0, stockVersion: 3 }, { itemId: 502, quantity: 250, stockVersion: 3 }], 'gesendet wird der gesehene Stand, das POS entscheidet'); assert.equal(st.counts[0].countedBy, REF('A')); assert.match(st.counts[0].externalId, new RegExp(`^ac-${HALLE}-daily-${workDay()}-early-[a-z0-9]+$`), 'eindeutig auch nach einer eingespielten Sicherung');
     assert.equal((await send([])).data.error, 'daily_done'); assert.equal(srv.db.prepare('SELECT COUNT(*) n FROM daily_count_lines l JOIN daily_counts c ON c.id = l.count_id WHERE c.id = ?').get(r.data.count_id).n, 0);
     // POS nicht erreichbar: Abgabe gilt, Vorschlag geht später mit demselben Schlüssel hinaus
     st.countStatus = 500; const s2 = await send([{ item_id: 501, counted: 5 }, { item_id: 502, counted: 6 }], { shift: 'late' }); assert.deepEqual([s2.status, s2.data.pos], [200, 'pending']); st.countStatus = 201; await srv.posAuto(); assert.equal(st.counts.at(-1).externalId, st.counts.at(-2).externalId);
@@ -192,6 +192,8 @@ test('neu geöffnete Zählung: frischer Bestand, pünktlich bleibt pünktlich, a
     const { st, srv, admin, link } = t, { db } = srv, e = await srv.client().as('employee_halle'), m = await srv.client().as('manager_halle'), b = { branch: HALLE, shift: 'early' };
     link('demo.mitarbeiter.halle', 'A'); st.staff = [person('A', 'Demo', 'Koch')]; await srv.posAuto(); await admin.req('PUT', '/api/pos/connections/1/daily-items', { items: [501] });
     const ab = (n) => e.post('/api/daily', { ...b, source: 'pos', submit: true, lines: [{ item_id: 501, counted: n }] }), stand = async () => (await m.get(`/api/daily/report?branch=${HALLE}`)).data.pos[0]?.result;
+    // Frist = letzte Minute des Betriebstags, damit die erste Abgabe zu jeder Uhrzeit pünktlich ist
+    await m.req('PUT', '/api/daily/settings', { branch: HALLE, early: berlinTime() < '06:00' ? '05:59' : '23:59' });
     await ab(5); db.prepare('UPDATE daily_counts SET on_time = 1').run(); await m.req('PUT', '/api/daily/settings', { branch: HALLE, early: '00:00' });
     st.stock[0].items[0].stockVersion = 8; assert.equal((await m.post('/api/daily/reopen', b)).data.fresh_stock, true); const d = (await e.get(`/api/daily?branch=${HALLE}&shift=early`)).data; assert.deepEqual([d.state, d.items[0].counted, d.items[0].recount, d.items[0].stock_version], ['open', null, 5, 8]);
     st.countStatus = 500; const r = (await ab(6)).data; assert.deepEqual([r.on_time, r.pos, await stand()], [true, 'pending', 'pending']); assert.ok(!(db.prepare("SELECT group_concat(message) t FROM notifications WHERE kind = 'daily_inventory'").get().t || '').includes('verspätet'));
