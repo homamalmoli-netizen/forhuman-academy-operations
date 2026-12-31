@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from '../server/db.js';
 import { createApp } from '../server/app.js';
 import { seedBase, seedDemo } from '../server/seed.js';
+import { branchRecords } from '../server/companies.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -61,4 +62,15 @@ export function passStationExam(db, userId, branchId, stationCode) {
     const att = Number(db.prepare("INSERT INTO train_attempts (user_id, module_id, module_version, branch_id, lang, plan, submitted_at, score, total, safety_ok, passed) VALUES (?,?,?,?,'de','[]',strftime('%Y-%m-%dT%H:%M:%fZ','now'),20,20,1,1)").run(userId, m.id, m.version, branchId).lastInsertRowid);
     db.prepare('INSERT OR IGNORE INTO train_certificates (user_id, module_id, module_version, branch_id, attempt_id, code) VALUES (?,?,?,?,?,?)').run(userId, m.id, m.version, branchId, att, `T-${userId}-${m.id}-${branchId}`);
   }
+}
+
+/** Demo-Filiale ohne Unterlagen (nur Einrichtung und Mitglieder): Nur so eine darf die Gesellschaft wechseln. */
+export function emptyBranch(db, branchId) {
+  db.exec('PRAGMA foreign_keys = OFF');
+  for (const t of branchRecords(db, branchId)) {
+    const cols = db.prepare('SELECT name FROM pragma_table_info(?)').all(t).map((c) => c.name);
+    if (cols.includes('branch_id')) db.prepare(`DELETE FROM "${t}" WHERE branch_id = ?`).run(branchId);
+    if (cols.includes('user_id')) db.prepare(`DELETE FROM "${t}" WHERE user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?)`).run(branchId);
+  }
+  db.exec('PRAGMA foreign_keys = ON');
 }

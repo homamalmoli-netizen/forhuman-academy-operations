@@ -76,7 +76,7 @@ describe('Digitale Unterschrift über das Digital Office', () => {
   });
 
   test('Senden, Stand, Zurückziehen, PDF: Office entscheidet; Schlüssel und fremde Felder kommen nie im Browser an', async () => {
-    assert.deepEqual((await adm.get('/api/office-sign')).data, { configured: true, ok: true, company: 'DEMO GmbH' });
+    assert.deepEqual((await adm.get('/api/office-sign')).data, { configured: true, ok: true, company: 'DEMO GmbH', locked: false });
     const tpl = (await adm.get('/api/office-sign/templates')).data.templates;
     assert.deepEqual(tpl.map((t) => t.id), ['muster-kooperation']); // „nur Papier“ wird nicht angeboten
     assert.equal((await adm.post('/api/office-sign/send', { ...send, signers: [{ name: 'D', email: 'keine' }] })).data.error, 'signers');
@@ -131,5 +131,15 @@ describe('Digitale Unterschrift über das Digital Office', () => {
     const h = (await a.get('/api/office-sign')).data;
     assert.equal(h.ok, false); assert.ok(!JSON.stringify(h).includes('10.0.0.5'));
     await down.close();
+  });
+
+  test('Mehrere Gesellschaften: nichts Neues senden, Gesendetes bleibt erreichbar; mit einer geht es wieder', async () => {
+    const cid = Number(srv.db.prepare("INSERT INTO companies (name) VALUES ('Zweite GmbH (fiktiv)')").run().lastInsertRowid);
+    try {
+      const calls = office.calls.length, r = await adm.post('/api/office-sign/send', send);
+      assert.deepEqual([r.status, r.data.error, office.calls.length], [409, 'office_several_companies', calls], 'nichts geht an das Office');
+      assert.equal((await adm.get('/api/office-sign')).data.locked, true); assert.equal((await adm.get('/api/office-sign/envelopes')).status, 200);
+    } finally { srv.db.prepare('UPDATE companies SET active = 0 WHERE id = ?').run(cid); }
+    assert.equal((await adm.get('/api/office-sign')).data.locked, false); office.state.next = null; assert.equal((await adm.post('/api/office-sign/send', send)).status, 200);
   });
 });

@@ -2,7 +2,7 @@
 // Gesellschaft auf. Nichts von dort darf in einer Antwort stehen, und an deren Daten darf sich nichts ändern. Neue Wege sind automatisch dabei.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, HALLE, LEUNA } from './helpers.js';
+import { startServer, emptyBranch, HALLE, LEUNA } from './helpers.js';
 
 const SPUR = 'KANARIE';
 /** Eigene Gesellschaft für Leuna; alles in Halle trägt eine Markierung, die nirgends auftauchen darf. */
@@ -15,7 +15,7 @@ async function aufbau(s) {
   const uid = (n) => db.prepare('SELECT id FROM users WHERE username = ?').get(n).id;
   const cid = (await admin.post('/api/companies', { name: 'Zweite GmbH (fiktiv)', kind: 'franchise' })).data.id;
   // Wer in beiden Filialen arbeitet, bleibt nur in Halle (ein Konto – eine Gesellschaft)
-  db.prepare('DELETE FROM memberships WHERE branch_id = ? AND user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?)').run(LEUNA, HALLE);
+  db.prepare('DELETE FROM memberships WHERE branch_id = ? AND user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?)').run(LEUNA, HALLE); emptyBranch(db, LEUNA);
   assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 200);
   const halle = db.prepare('SELECT DISTINCT user_id AS id FROM memberships WHERE branch_id = ?').all(HALLE).map((r) => r.id);
   const e = await s.client().as('employee_halle'), m = await s.client().as('manager_halle');

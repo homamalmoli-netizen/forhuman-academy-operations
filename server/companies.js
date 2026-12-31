@@ -3,8 +3,26 @@
 // ein Gesellschafts-Admin hat Leitungsrechte nur in den Filialen seiner Gesellschaft.
 // Trennung zusätzlich in der Datenbank erzwungen (Trigger in db.js): ein Konto – eine Gesellschaft.
 import { tx, audit } from './db.js';
+import { berlinDate } from './app.js';
 
 const KINDS = ['own', 'franchise'];
+
+// Wechsel einer Filiale zu einer anderen Gesellschaft: nur ohne Unterlagen, sonst sähe die neue Gesellschaft die der alten.
+// Aufgezählt ist, was NICHT als Unterlage zählt (Einrichtung, POS-Kopien, Zugänge). Jede andere Tabelle sperrt, auch künftige.
+const BRANCH_SETUP = new Set(['memberships', 'audit_log', 'branch_settings', 'control_lists', 'stations', 'task_templates', 'products', 'fryers', 'devices', 'stock_settings', 'pos_shifts', 'pos_stock']);
+const PERSON_SETUP = new Set(['memberships', 'sessions', 'invites', 'company_admins', 'pos_shifts']);
+/** Tabellen mit Unterlagen dieser Filiale oder ihrer Mitglieder (auch aus anderen Filialen oder ohne Filialbezug). Leer = Wechsel möglich. */
+export function branchRecords(db, branchId) {
+  const out = [];
+  for (const { name: t } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()) {
+    const cols = new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all(t).map((c) => c.name));
+    // Nur angelegte, noch nicht fällige Aufgaben ohne jede Bearbeitung sind keine Unterlage
+    const untouched = t === 'task_occurrences' ? ` AND NOT (status = 'open' AND completed_by IS NULL AND started_by IS NULL AND work_date >= '${berlinDate()}')` : '';
+    if ((cols.has('branch_id') && !BRANCH_SETUP.has(t) && db.prepare(`SELECT 1 FROM "${t}" WHERE branch_id = ?${untouched} LIMIT 1`).get(branchId))
+      || (cols.has('user_id') && !PERSON_SETUP.has(t) && db.prepare(`SELECT 1 FROM "${t}" WHERE user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?) LIMIT 1`).get(branchId))) out.push(t);
+  }
+  return out;
+}
 const mismatch = (e, HttpError) => (String(e.message).includes('company_mismatch')
   ? new HttpError(409, 'company_mismatch', 'Dieses Konto oder diese Filiale gehört bereits zu einer anderen Gesellschaft. Für eine zweite Gesellschaft ein eigenes Konto anlegen.')
   : String(e.message).includes('UNIQUE') ? new HttpError(409, 'duplicate', 'Diesen Namen gibt es schon') : e);
@@ -65,6 +83,8 @@ export function registerCompanies({ route, db, needUser, needAdmin, HttpError, b
     }
     try {
       tx(db, () => {
+        // Prüfung in derselben Transaktion wie der Wechsel: dazwischen kann keine Unterlage entstehen
+        if (c.id !== br.company_id && branchRecords(db, br.id).length) throw new HttpError(409, 'branch_in_use', 'Wechsel nicht möglich: Zu dieser Filiale oder ihren Mitarbeitern gibt es schon Unterlagen (z. B. Nachweise, Fotos, Störungen). Sie bleiben bei der bisherigen Gesellschaft. Bitte für die neue Gesellschaft eine neue Filiale anlegen.');
         db.prepare('UPDATE branches SET company_id = ?, pos_store_id = CASE WHEN company_id = ? THEN pos_store_id ELSE NULL END WHERE id = ?').run(c.id, c.id, br.id);
         // POS-Verknüpfung der mitwechselnden Konten lösen: sonst führt sie der Abgleich der alten Gesellschaft als Konflikt und der neue legt sie doppelt an.
         // Eine POS-Sperre (pos_deactivated_at) bleibt bestehen; aufheben kann sie nur die Zentrale.

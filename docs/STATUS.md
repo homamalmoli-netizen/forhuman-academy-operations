@@ -259,6 +259,7 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Neu: Leitung → Einstellungen → „Digitale Unterschrift“ (nur Betreiber/Admin): Vorlage aus dem Digital Office wählen, Felder füllen, an eine Person senden, Stand sehen, zurückziehen, unterschriebenes PDF laden
 - Die Akademie unterschreibt und speichert nichts selbst: Formvorschriften, Sperren, Prüfprotokoll, Archiv und E-Mails liegen allein im Digital Office (Schnittstelle `/api/integrations/sign/v1`, Office-PR #94)
 - Aus, solange `OFFICE_SIGN_URL` (nur https) und `OFFICE_SIGN_KEY` nicht gesetzt sind; Schlüssel nur in der Server-Umgebung, nie in Datenbank, Protokoll oder Browser
+- Bei mehr als einer aktiven Gesellschaft ist das Senden gesperrt (`office_several_companies`), weil der Schlüssel nur zu einer gehört; Gesendetes bleibt sichtbar. Offen: Schlüssel je Gesellschaft
 - Protokoll (audit_log) ohne Namen/E-Mail der Unterzeichner; keine Migration
 - Tests: test/office-sign.test.js (gegen nachgebaute Office-Schnittstelle, fiktive Daten)
 - Offen: braucht Office-PR #94 im Betrieb und einen dort erzeugten Schlüssel (System „academy“)

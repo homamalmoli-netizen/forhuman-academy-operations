@@ -2,7 +2,7 @@
 // Nachbarfiliale derselben Gesellschaft. Verglichen wird die ganze Datenbank vor und nach jedem Aufruf (auch Tabellen ohne Filiale).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, HALLE, LEUNA } from './helpers.js';
+import { startServer, emptyBranch, HALLE, LEUNA } from './helpers.js';
 import { createSession } from '../server/auth.js';
 import { berlinDate } from '../server/app.js';
 const today = berlinDate();
@@ -13,7 +13,7 @@ async function welt(s, andere) {
  const ins = (t, o) => { const k = Object.keys(o); return Number(db.prepare(`insert into ${t} (${k}) values (${k.map(() => '?')})`).run(...Object.values(o)).lastInsertRowid); };
  db.prepare('delete from memberships where branch_id=? and user_id in (select user_id from memberships where branch_id=?)').run(LEUNA,HALLE);
  let cid=1;
- if(andere){cid=(await admin.post('/api/companies',{name:'Zweite GmbH (fiktiv)',kind:'franchise'})).data.id;const r=await admin.req('PUT',`/api/branches/${LEUNA}/company`,{company_id:cid});if(r.status!==200)throw new Error('Aufbau')}
+ if(andere){emptyBranch(db,LEUNA);cid=(await admin.post('/api/companies',{name:'Zweite GmbH (fiktiv)',kind:'franchise'})).data.id;const r=await admin.req('PUT',`/api/branches/${LEUNA}/company`,{company_id:cid});if(r.status!==200)throw new Error('Aufbau')}
  const M=await s.client().as('manager_halle'),E=await s.client().as('employee_halle');
  const opfer=uid('demo.mitarbeiter.halle'),lead=uid('demo.schichtfuehrer.halle');
  await M.get("/api/shift/tasks?branch=1&shift=open");

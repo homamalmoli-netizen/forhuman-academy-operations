@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { startServer, HALLE, LEUNA } from './helpers.js';
+import { startServer, emptyBranch, HALLE, LEUNA } from './helpers.js';
 import { createSession } from '../server/auth.js';
 import { normalizeBaseUrl, sealKey, openKey } from '../server/pos-sync.js';
 
@@ -156,7 +156,7 @@ test('Filiale ↔ POS-Filiale: nur Filialen des Schlüssels, jede nur einmal; Ge
     assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/pos-store`, { pos_store_id: null })).status, 200);
     assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/pos-store`, { pos_store_id: 22 })).status, 200);
     const cid = (await admin.post('/api/companies', { name: 'Franchise Test GmbH (fiktiv)', kind: 'franchise' })).data.id;
-    srv.db.prepare("DELETE FROM memberships WHERE branch_id = ? AND user_id = (SELECT id FROM users WHERE username = 'demo.trainer')").run(LEUNA);
+    srv.db.prepare("DELETE FROM memberships WHERE branch_id = ? AND user_id = (SELECT id FROM users WHERE username = 'demo.trainer')").run(LEUNA); emptyBranch(srv.db, LEUNA);
     assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 200);
     assert.equal(srv.db.prepare('SELECT pos_store_id FROM branches WHERE id = ?').get(LEUNA).pos_store_id, null);
     assert.equal(srv.db.prepare('SELECT pos_store_id FROM branches WHERE id = ?').get(HALLE).pos_store_id, 11);
@@ -268,7 +268,7 @@ test('Gesellschaften bleiben getrennt: gleiche Kennung in zwei Gesellschaften er
   try {
     const { admin, pos, srv } = t;
     const cid = (await admin.post('/api/companies', { name: 'Franchise Test GmbH (fiktiv)', kind: 'franchise' })).data.id;
-    srv.db.prepare("DELETE FROM memberships WHERE branch_id = ? AND user_id = (SELECT id FROM users WHERE username = 'demo.trainer')").run(LEUNA);
+    srv.db.prepare("DELETE FROM memberships WHERE branch_id = ? AND user_id = (SELECT id FROM users WHERE username = 'demo.trainer')").run(LEUNA); emptyBranch(srv.db, LEUNA);
     await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid });
     await admin.req('PUT', `/api/pos/connections/${cid}`, { base_url: pos.url, key: KEY, enabled: true });
     assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/pos-store`, { pos_store_id: 22 })).status, 200);
@@ -496,7 +496,7 @@ test('Filiale wechselt die Gesellschaft: Verknüpfung gelöst, POS-Sperre bleibt
     pos.state.staff.splice(1, 1); await sync(admin); // Bea fehlt → vom POS gesperrt
     const [ada, bea, cem] = ['ada.beispiel', 'bea.beispiel', 'cem.beispiel'].map((u) => uid(srv.db, u));
     const cid = (await admin.post('/api/companies', { name: 'Franchise Test GmbH (fiktiv)', kind: 'franchise' })).data.id;
-    srv.db.prepare("DELETE FROM memberships WHERE branch_id = ? AND user_id = (SELECT id FROM users WHERE username = 'demo.trainer')").run(LEUNA);
+    srv.db.prepare("DELETE FROM memberships WHERE branch_id = ? AND user_id = (SELECT id FROM users WHERE username = 'demo.trainer')").run(LEUNA); emptyBranch(srv.db, LEUNA);
     // Zuordnung zur gleichen Gesellschaft löst nichts
     assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: 1 })).status, 200);
     const link = (id) => Object.values(srv.db.prepare('SELECT pos_company_id, pos_staff_ref, active FROM users WHERE id = ?').get(id));
@@ -598,7 +598,7 @@ test('Gelöstes, gesperrtes Konto: neue Gesellschaft meldet Konflikt statt ein D
     pos.state.staff = pos.state.staff.slice(1); await sync(admin); // Ada vom POS gesperrt
     const id = uid(srv.db, 'ada.beispiel');
     const cid = (await admin.post('/api/companies', { name: 'Franchise Test GmbH (fiktiv)', kind: 'franchise' })).data.id;
-    srv.db.prepare("DELETE FROM memberships WHERE branch_id = ? AND user_id = (SELECT id FROM users WHERE username = 'demo.trainer')").run(LEUNA);
+    srv.db.prepare("DELETE FROM memberships WHERE branch_id = ? AND user_id = (SELECT id FROM users WHERE username = 'demo.trainer')").run(LEUNA); emptyBranch(srv.db, LEUNA);
     assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 200);
     await admin.req('PUT', `/api/pos/connections/${cid}`, { base_url: pos.url, key: KEY, enabled: true });
     await admin.req('PUT', `/api/branches/${LEUNA}/pos-store`, { pos_store_id: 22 });

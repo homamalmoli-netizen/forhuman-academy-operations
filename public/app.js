@@ -2450,7 +2450,7 @@ async function mSign() {
   const tpl = templates.find((t) => t.id === (d.templateId || S.signTpl)) || templates[0];
   const ST = { entwurf: ['Entwurf', 'change'], versendet: ['wartet auf Unterschrift', 'warn'], unterschrieben: ['unterschrieben', 'ok'], abgelehnt: ['abgelehnt', 'change'], zurueckgezogen: ['zurückgezogen', 'change'] };
   return `${head}<p class="note">Verbunden mit dem Digital Office${st.company ? ` (${esc(st.company)})` : ''}. Ob ein Vertrag elektronisch unterschrieben werden darf, prüft das Digital Office – unzulässige Fälle werden dort gesperrt.</p>
-    ${tpl ? `<form data-submit="office-sign-send" class="form card"><h2>Vertrag zur Unterschrift senden</h2>
+    ${st.locked ? '<p class="banner">Senden gesperrt: Es gibt mehrere Gesellschaften, die Verbindung zum Digital Office gilt aber nur für eine. Bitte neue Verträge direkt im Digital Office senden.</p>' : tpl ? `<form data-submit="office-sign-send" class="form card"><h2>Vertrag zur Unterschrift senden</h2>
       <label>Vorlage<select name="templateId" data-change="office-sign-tpl">${templates.map((t) => `<option value="${esc(t.id)}" ${t.id === tpl.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
       ${(tpl.fields || []).map((f) => `<label>${esc(f.label || f.key)}<input name="v_${esc(f.key)}" maxlength="4000" value="${esc(d['v_' + f.key] || '')}"></label>`).join('')}
       <label>Name der Person, die unterschreibt<input name="name" required minlength="2" maxlength="200" autocomplete="off" value="${esc(d.name || '')}"></label>

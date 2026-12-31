@@ -282,7 +282,7 @@ test('Gesellschaftswechsel, abgeschaltete Anbindung, gesperrte Person: Lesekopie
   } finally { await t.close(); }
 });
 
-test('Gesellschaftswechsel über die echte Route PUT /api/branches/:id/company: Kopien weg, neue Gesellschaft sieht nichts von der alten', async () => {
+test('Gesellschaftswechsel: Route lehnt mit Unterlagen ab, Datenbank räumt auf – Kopien weg, neue Gesellschaft sieht nichts von der alten', async () => {
   const t = await setup();
   try {
     const db = t.srv.db, n = (table, where = '1=1', ...a) => db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get(...a).n;
@@ -299,7 +299,10 @@ test('Gesellschaftswechsel über die echte Route PUT /api/branches/:id/company: 
     db.prepare('DELETE FROM company_admins WHERE user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?)').run(HALLE);
     assert.equal(n('pos_shifts', 'branch_id = ?', HALLE) + n('pos_stock', 'branch_id = ?', HALLE) > 0, true, 'vor dem Wechsel liegen Kopien');
     const moved = await t.admin.req('PUT', `/api/branches/${HALLE}/company`, { company_id: other });
-    assert.equal(moved.status, 200, JSON.stringify(moved.data));
+    assert.deepEqual([moved.status, moved.data.error], [409, 'branch_in_use'], 'Filiale mit Unterlagen wechselt nicht');
+    assert.deepEqual([n('pos_shifts', 'branch_id = ?', HALLE), n('pos_stock', 'branch_id = ?', HALLE)], [1, 2], 'abgelehnt heißt: alles bleibt');
+    // Zweite Sicherung in der Datenbank: Selbst ein Wechsel an der Route vorbei lässt keine POS-Kopien zurück
+    db.prepare('UPDATE branches SET company_id = ?, pos_store_id = NULL WHERE id = ?').run(other, HALLE);
     assert.deepEqual([db.prepare('SELECT company_id, pos_store_id FROM branches WHERE id = ?').get(HALLE).company_id, db.prepare('SELECT pos_store_id FROM branches WHERE id = ?').get(HALLE).pos_store_id], [other, null]);
     assert.deepEqual([n('pos_shifts', 'branch_id = ?', HALLE), n('pos_stock', 'branch_id = ?', HALLE)], [0, 0], 'Kopien der alten Gesellschaft sind weg');
     // Betreiber und Leitung der Filiale (jetzt neue Gesellschaft) bekommen nichts von der alten

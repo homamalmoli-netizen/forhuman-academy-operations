@@ -1,7 +1,8 @@
 // Gesellschaften / Franchise-Trennung (Hauptauftrag #20, Abschnitt 2). Nur fiktive Daten.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, HALLE, LEUNA } from './helpers.js';
+import { startServer, emptyBranch, HALLE, LEUNA } from './helpers.js';
+import { branchRecords } from '../server/companies.js';
 import { createSession } from '../server/auth.js';
 
 // Fiktives Konto direkt anlegen und anmelden (ohne Passwortwechsel-Schritt)
@@ -11,7 +12,8 @@ function loginAs(srv, username, display = 'Fiktiv') {
   c.cookie = 'fh_session=' + createSession(srv.db, id);
   return { id, c };
 }
-const trainerOutOfLeuna = (db) => db.prepare("DELETE FROM memberships WHERE branch_id = ? AND user_id = (SELECT id FROM users WHERE username = 'demo.trainer')").run(LEUNA);
+// Danach darf Leuna wechseln: niemand arbeitet in beiden Filialen, und es gibt keine Unterlagen
+const trainerOutOfLeuna = (db) => { db.prepare("DELETE FROM memberships WHERE branch_id = ? AND user_id = (SELECT id FROM users WHERE username = 'demo.trainer')").run(LEUNA); emptyBranch(db, LEUNA); };
 
 test('Ausgangslage: eine Gesellschaft mit allen Filialen; nur Betreiber sieht und verwaltet Gesellschaften', async () => {
   const srv = await startServer();
@@ -254,5 +256,37 @@ test('Artikel-Stammdaten pflegt nur die Zentrale (Betreiberentscheidung 23.12.20
     assert.equal((await admin.post('/api/items', { branch: HALLE, name: 'Zentralartikel (fiktiv)', unit: 'kg' })).status, 200);
     const item = srv.db.prepare('SELECT id FROM items WHERE active = 1 LIMIT 1').get().id;
     assert.equal((await fr.c.req('PUT', `/api/items/${item}/rhythm`, { branch: HALLE, rhythm: 'daily' })).status, 403);
+  } finally { await srv.close(); }
+});
+
+test('Filiale mit Unterlagen wechselt die Gesellschaft nicht: Nachweise, Fotos und Störungen bleiben bei der alten', async () => {
+  const srv = await startServer(), { db } = srv;
+  try {
+    const admin = await srv.client().as('admin');
+    const cid = (await admin.post('/api/companies', { name: 'Neue Firma GmbH (fiktiv)', kind: 'franchise' })).data.id;
+    trainerOutOfLeuna(db);
+    const move = (company_id = cid) => admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id }), owner = () => db.prepare('SELECT company_id FROM branches WHERE id = ?').get(LEUNA).company_id;
+    const emp = db.prepare("SELECT id FROM users WHERE username = 'demo.mitarbeiter.leuna'").get().id;
+    const blocked = async (why) => { const r = await move(); assert.equal(r.status, 409, why); assert.equal(r.data.error, 'branch_in_use', why); assert.match(r.data.message, /neue Filiale anlegen/); assert.equal(owner(), 1, why); };
+    // je Art eine einzelne Unterlage sperrt; ohne sie ginge es
+    const one = async (why, table, row) => {
+      const k = Object.keys(row), id = db.prepare(`INSERT INTO ${table} (${k}) VALUES (${k.map(() => '?')})`).run(...Object.values(row)).lastInsertRowid;
+      await blocked(why); db.prepare(`DELETE FROM ${table} WHERE rowid = ?`).run(id); assert.deepEqual(branchRecords(db, LEUNA), [], why);
+    };
+    const leuna = await srv.client().as('employee_leuna');
+    await leuna.photo(LEUNA, 'problem'); await blocked('Foto über die App'); emptyBranch(db, LEUNA);
+    await one('Störung', 'problems', { branch_id: LEUNA, description: 'Test (fiktiv)', reported_by: emp });
+    await one('Nachweis in einer anderen Filiale der alten Gesellschaft', 'certificates', { user_id: emp, branch_id: HALLE, type: 'ifsg_followup', issued_on: '2026-01-01', uploaded_by: emp });
+    // Aufgaben: geplante, unberührte sperren nicht, versäumte schon
+    const tpl = db.prepare('SELECT id FROM task_templates WHERE branch_id = ?').get(LEUNA).id, task = (d) => ({ template_id: tpl, branch_id: LEUNA, shift: 'open', work_date: d, position: 1 });
+    await one('versäumte Aufgabe', 'task_occurrences', task('2026-01-01'));
+    const k = task('2999-01-01'); db.prepare(`INSERT INTO task_occurrences (${Object.keys(k)}) VALUES (?,?,?,?,?)`).run(...Object.values(k));
+    // jede neue Tabelle mit Filialbezug sperrt von selbst
+    db.exec('CREATE TABLE kuenftig (id INTEGER PRIMARY KEY, branch_id INTEGER)'); await one('künftige Tabelle', 'kuenftig', { branch_id: LEUNA });
+    assert.equal((await move(1)).status, 200, 'gleiche Gesellschaft ist kein Wechsel');
+    assert.equal((await move()).status, 200, 'ohne Unterlagen geht der Wechsel'); assert.equal(owner(), cid);
+    // der vorgesehene Weg: neue Filiale direkt in der neuen Gesellschaft
+    const made = await admin.post('/api/admin/branches', { code: 'leuna-neu', name: 'Leuna neu (fiktiv)', company_id: cid }); assert.equal(made.status, 200);
+    assert.deepEqual(branchRecords(db, made.data.id), [], 'frisch angelegt heißt ohne Unterlagen');
   } finally { await srv.close(); }
 });
