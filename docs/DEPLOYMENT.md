@@ -111,6 +111,9 @@ rsync -a /var/lib/forhuman/uploads/ /var/backups/forhuman/uploads/
 
 Wiederherstellung testen: Backup-Datei als `DATABASE_FILE` in einer Testinstanz starten.
 
+**Nach einer echten Wiederherstellung:** Eine ältere Sicherung bringt inzwischen gelöschte Daten zurück. Vorzeitig gelöschte Nachweise und
+andere Löschanträge seit dem Tag der Sicherung bitte erneut ausführen (Liste außerhalb der App führen, nur Datum und Kontonummer).
+
 ## Aktualisieren
 
 ```bash
