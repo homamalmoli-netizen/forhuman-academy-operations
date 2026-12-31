@@ -49,7 +49,7 @@ try {
   assert.deepEqual(counts[0].lines, [{ itemId: 501, quantity: 4200, stockVersion: 2 }, { itemId: 502, quantity: 0, stockVersion: 2 }]);
 
   await admin.goto(srv.base + '/#/manage/daily'); await admin.getByText('an die Kasse übergeben – übernommen wird dort').waitFor(); assert.ok(await breit(admin) <= 0);
-  await admin.locator('form[data-submit=daily-reopen] button').click(); await admin.getByText('Zählung ist wieder offen').waitFor(); await emp.goto(srv.base + '/#/daily/late'); await emp.goto(srv.base + '/#/daily/early'); await form.locator('[name=c501]:enabled').waitFor(); assert.equal(await form.locator('[name=c501]').inputValue(), '4200');
+  await admin.locator('form[data-submit=daily-reopen] button').click(); await admin.getByText('Zählung ist wieder offen').waitFor(); await emp.goto(srv.base + '/#/daily/late'); await emp.goto(srv.base + '/#/daily/early'); await emp.waitForFunction(() => { const i = document.querySelector('form[data-submit=daily] [name=c501]'); return i && !i.disabled && i.value === '4200'; }); // die Spätschicht hat dasselbe Feld, dort leer
   await admin.goto(srv.base + '/#/manage/lager'); await admin.getByText('Bestand aus der Kasse').waitFor(); assert.ok(await breit(admin) <= 0);
   await admin.goto(srv.base + '/#/manage/staff'); const step = admin.locator('form[data-submit=registration-pos]'); await step.locator('[name=branch]').selectOption(String(HALLE)); await step.locator('button').click();
   const ok = admin.locator('form[data-submit=registration-approve]'); await ok.locator('[name=staff_ref]').selectOption({ label: 'Ada Beispiel' }); assert.ok(await breit(admin) <= 0); await admin.screenshot({ path: 'docs/screenshots/100-konto-beantragt-mobile.png' });

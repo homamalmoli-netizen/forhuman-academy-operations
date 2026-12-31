@@ -56,6 +56,16 @@ try {
   assert.equal(srv.db.prepare("SELECT username FROM users WHERE pos_staff_ref = 'ref-e2e-0001'").get().username, 'ada.beispiel');
   assert.equal(srv.db.prepare("SELECT pos_staff_ref FROM users WHERE username = 'demo.mitarbeiter.halle'").get().pos_staff_ref, 'ref-e2e-0002');
   await page.screenshot({ path: 'docs/screenshots/96-pos-einladungscodes-mobile.png', fullPage: true });
+  // Verknüpfung lösen: Abbrechen ändert nichts, Bestätigen löst
+  const row = page.locator('table.tbl tr', { hasText: 'demo.mitarbeiter.halle' }), ref = () => srv.db.prepare("SELECT pos_staff_ref FROM users WHERE username = 'demo.mitarbeiter.halle'").get().pos_staff_ref;
+  page.once('dialog', (d) => d.dismiss());
+  await row.locator('[data-action=pos-unlink]').click();
+  assert.equal(ref(), 'ref-e2e-0002');
+  page.once('dialog', (d) => d.accept());
+  await row.locator('[data-action=pos-unlink]').click();
+  await page.locator('.flash.ok', { hasText: 'POS-Verknüpfung gelöst' }).waitFor();
+  assert.equal(ref(), null);
+  assert.equal(await row.locator('[data-action=pos-unlink]').count(), 0);
   assert.deepEqual(errors, []);
   console.log('✅ POS-Anbindung: Verbindung, Filialzuordnung und Mitarbeiter-Abgleich am Handy');
 } finally { if (browser) await browser.close(); await srv.close(); await new Promise((r) => pos.close(r)); }

@@ -3,7 +3,7 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { tx, audit } from './db.js';
-import { issueInvite } from './accounts.js';
+import { issueInvite, assertStaffNotInPos } from './accounts.js';
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const now = () => new Date().toISOString();
@@ -160,6 +160,7 @@ export function registerSelfRegistration({ route, db, needAdmin, HttpError, bad,
       const r = getRow(id);
       if (!r || r.status !== 'pending' || !r.verified_at) throw new HttpError(409, 'not_pending', 'Antrag nicht offen oder E-Mail nicht bestätigt');
       if (!db.prepare('SELECT 1 FROM branches WHERE id = ? AND active = 1').get(branch)) throw bad('branch');
+      assertStaffNotInPos(db, branch, HttpError);
       if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(no)) throw new HttpError(409, 'duplicate', 'Mitarbeiternummer bereits vergeben');
       const user = Number(db.prepare('INSERT INTO users (username, display_name, lang, created_by, must_change_password) VALUES (?,?,?,?,1)').run(no, r.display_name, r.lang, admin.id).lastInsertRowid);
       db.prepare('INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(user, branch, role);
