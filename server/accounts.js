@@ -66,6 +66,13 @@ export function issueInvite(db, userId, purpose, by) {
   return { invite_code: code, expires_at: expires };
 }
 
+/** Betreiberentscheidung 23.12.2026: Ist die POS-Anbindung der Gesellschaft aktiv, werden Mitarbeiter nur noch im POS angelegt. */
+export function assertStaffNotInPos(db, branchId, HttpError) {
+  if (db.prepare('SELECT 1 FROM branches b JOIN pos_connections p ON p.company_id = b.company_id WHERE b.id = ? AND p.enabled = 1').get(branchId)) {
+    throw new HttpError(409, 'pos_staff_only', 'Für diese Gesellschaft ist die POS-Anbindung aktiv. Bitte den Mitarbeiter im POS anlegen; danach übernimmt ihn der Mitarbeiter-Abgleich. Notfallkonten legt nur der Betreiber unter Benutzer & Filialen an.');
+  }
+}
+
 export function registerAccounts({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound, notify, setCookie }) {
   const manageable = (actor, targetId) => {
     if (actor.is_admin) return true;
@@ -101,6 +108,7 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     if (!String(b.display_name || '').trim()) throw bad('display_name', 'Name fehlt');
     if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) throw new HttpError(409, 'duplicate', 'Benutzername ist vergeben');
     return tx(db, () => {
+      assertStaffNotInPos(db, branchId, HttpError);
       const id = Number(db.prepare('INSERT INTO users (username, display_name, password_hash, must_change_password, created_by) VALUES (?,?,NULL,1,?)')
         .run(username, String(b.display_name).trim().slice(0, 80), u.id).lastInsertRowid);
       db.prepare('INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(id, branchId, role);
@@ -129,10 +137,10 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     const id = Number(ctx.params.id);
     if (!manageable(u, id) || id === u.id) throw new HttpError(403, 'forbidden', 'Keine Berechtigung');
     const active = ctx.body.active ? 1 : 0;
-    // Vom POS gesperrt (fehlt dort): nur der Betreiber darf wieder freigeben. Manuelle Sperre hat Vorrang vor dem Abgleich.
-    if (active && !u.is_admin && db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_deactivated_at IS NOT NULL').get(id)) throw new HttpError(403, 'pos_locked', 'Dieses Konto wurde durch den POS-Abgleich gesperrt. Freigabe nur durch die Zentrale.');
+    // Vom POS gesperrt (fehlt dort): nur der Betreiber darf den Zustand ändern. Die POS-Sperre endet erst mit der Freigabe, nicht durch erneutes Deaktivieren.
+    if (!u.is_admin && db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_deactivated_at IS NOT NULL').get(id)) throw new HttpError(403, 'pos_locked', 'Dieses Konto wurde durch den POS-Abgleich gesperrt. Freigabe nur durch die Zentrale.');
     tx(db, () => {
-      db.prepare('UPDATE users SET active = ?, pos_deactivated_at = NULL WHERE id = ?').run(active, id);
+      db.prepare('UPDATE users SET active = ?, pos_deactivated_at = CASE WHEN ? THEN NULL ELSE pos_deactivated_at END WHERE id = ?').run(active, active, id);
       if (!active) {
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
         db.prepare('UPDATE invites SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(new Date().toISOString(), id);

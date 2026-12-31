@@ -113,3 +113,4 @@ Datenbank-Migrationen laufen beim Start automatisch (Tabelle `schema_version`).
 - Das Geheimnis getrennt von der Datenbank sichern. Geht es verloren, muss im POS ein neuer Schlüssel erzeugt und in der Academy neu eingetragen werden.
 - Einrichten: Leitung › Benutzer & Filialen › POS-Anbindung (nur Betreiber). Nur `https`-Adressen. In der Demo (`DEMO_MODE=1`) ist die Anbindung abgeschaltet.
 - Der Mitarbeiter-Abgleich läuft bisher nur auf Knopfdruck.
+- Bei eingeschalteter Anbindung werden Mitarbeiter dieser Gesellschaft nur noch im POS angelegt. Ausnahme: Notfallkonto durch den Betreiber (Leitung › Benutzer & Filialen, Häkchen „Notfallkonto“). Betreiberkonten weiter über `npm run create-admin`.

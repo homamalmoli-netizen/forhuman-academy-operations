@@ -66,7 +66,11 @@ export function registerCompanies({ route, db, needUser, needAdmin, HttpError, b
     try {
       tx(db, () => {
         db.prepare('UPDATE branches SET company_id = ?, pos_store_id = CASE WHEN company_id = ? THEN pos_store_id ELSE NULL END WHERE id = ?').run(c.id, c.id, br.id);
-        audit(db, { actor: u.id, branch: br.id, action: 'branch_company', entity: 'branch', id: br.id, payload: { from: br.company_id, to: c.id } });
+        // POS-Verknüpfung der mitwechselnden Konten lösen: sonst führt sie der Abgleich der alten Gesellschaft als Konflikt und der neue legt sie doppelt an.
+        // Eine POS-Sperre (pos_deactivated_at) bleibt bestehen; aufheben kann sie nur die Zentrale.
+        const unlinked = db.prepare('SELECT id FROM users WHERE pos_company_id <> ? AND id IN (SELECT user_id FROM memberships WHERE branch_id = ?) ORDER BY id').all(c.id, br.id).map((r) => r.id);
+        for (const id of unlinked) db.prepare('UPDATE users SET pos_company_id = NULL, pos_staff_ref = NULL WHERE id = ?').run(id);
+        audit(db, { actor: u.id, branch: br.id, action: 'branch_company', entity: 'branch', id: br.id, payload: { from: br.company_id, to: c.id, pos_unlinked_ids: unlinked } });
       });
     } catch (e) { throw mismatch(e, HttpError); }
     return { ok: true, branch_id: br.id, company_id: c.id };
