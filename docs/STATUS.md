@@ -254,3 +254,11 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Stationsprüfung immer an, nicht abschaltbar (Einstellung entfernt); Demo: Mitarbeiter A hat die Stationsprüfung „Burger & Wraps“ (Demo-Zertifikat), damit der Stationscheck vorführbar bleibt
 - Modul „Inventur → Bestellliste“ je Filiale ein-/ausschaltbar (nur Betreiber, unter Lagerbestand); aus = Lagerübersicht, Bestelllisten, Lieferanten und Artikel-Import gesperrt (403 module_off), Kontrolllisten und Wareneingang laufen weiter
 - Migration 30; Tests: final-exam, purchasing, stations, api angepasst
+
+## Digitale Unterschrift über das Digital Office (Branch claude/office-sign)
+- Neu: Leitung → Einstellungen → „Digitale Unterschrift“ (nur Betreiber/Admin): Vorlage aus dem Digital Office wählen, Felder füllen, an eine Person senden, Stand sehen, zurückziehen, unterschriebenes PDF laden
+- Die Akademie unterschreibt und speichert nichts selbst: Formvorschriften, Sperren, Prüfprotokoll, Archiv und E-Mails liegen allein im Digital Office (Schnittstelle `/api/integrations/sign/v1`, Office-PR #94)
+- Aus, solange `OFFICE_SIGN_URL` (nur https) und `OFFICE_SIGN_KEY` nicht gesetzt sind; Schlüssel nur in der Server-Umgebung, nie in Datenbank, Protokoll oder Browser
+- Protokoll (audit_log) ohne Namen/E-Mail der Unterzeichner; keine Migration
+- Tests: test/office-sign.test.js (gegen nachgebaute Office-Schnittstelle, fiktive Daten)
+- Offen: braucht Office-PR #94 im Betrieb und einen dort erzeugten Schlüssel (System „academy“)
