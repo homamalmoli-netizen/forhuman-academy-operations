@@ -134,7 +134,7 @@ test('Freigabe durch die Zentrale hält; Hochstufung zur Leitung nur von Hand; R
     await admin.req('PUT', '/api/pos/connections/1', { role_map: { store_manager: 'manager', trainerin: 'trainer' } });
     st.staff = [person('B', 'B', 'B', [11], { role: 'store_manager' })]; const vor = rollen(B), [r] = await srv.posAuto(); assert.equal(r.held, 1); assert.deepEqual(rollen(B), vor); assert.match((await t.conn()).auto_note, /Hochstufungen/);
     assert.equal((await admin.post('/api/pos/connections/1/staff/sync', {})).status, 200); assert.deepEqual(rollen(B), ['manager']);
-    st.staff = [person('B', 'B', 'B', [11], { role: 'trainerin' })]; await srv.posAuto(); assert.ok(rollen(B).includes('trainer')); assert.match(srv.db.prepare("SELECT payload p FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC").get().p, /"from":"manager","to":"trainer"/);
+    st.staff = [person('B', 'B', 'B', [11], { role: 'trainerin' })]; await admin.post('/api/pos/connections/1/staff/sync', {}); assert.ok(rollen(B).includes('trainer')); assert.match(srv.db.prepare("SELECT payload p FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC").get().p, /"from":"manager","to":"trainer"/);
     // ohne Rolle anlegen und danach eine Rolle geben ist kein Umweg um „nur im POS anlegen“
     const neu = (await admin.post('/api/admin/users', { username: 'ohne.rolle', display_name: 'Ohne', password: 'fiktiv-passwort-1' })).data.id; assert.equal((await admin.req('PUT', `/api/staff/${neu}/roles`, { branch: HALLE, roles: ['employee'] })).data.error, 'pos_staff_only');
     // während des Abrufs abgeschaltet: Antwort wird verworfen
@@ -235,5 +235,19 @@ test('automatischer Lauf fasst Rollen in Filialen ohne POS-Zuordnung nie an', as
     const { st, srv, link, uid } = t, { db } = srv, A = uid('demo.mitarbeiter.halle'); link('demo.mitarbeiter.halle', 'A');
     const own = Number(db.prepare("INSERT INTO branches (code, name, company_id) VALUES ('ohne-pos', 'Ohne POS (fiktiv)', 1)").run().lastInsertRowid); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,'shift_lead')").run(A, own);
     st.staff = [person('A', 'A', 'A')]; assert.deepEqual((await srv.posAuto())[0].errors, []); assert.equal(db.prepare('SELECT role r FROM memberships WHERE user_id = ? AND branch_id = ?').get(A, own)?.r, 'shift_lead');
+  } finally { await t.close(); }
+});
+test('Rollenverlust durch das POS: einzeln mit Meldung, viele auf einmal nie automatisch; Zuordnen steht mit Rollen im Protokoll', async () => {
+  const t = await setup();
+  try {
+    const { st, srv, admin, link, uid } = t, { db } = srv, A = uid('demo.schichtfuehrer.halle'), L = 'KLMNOP'.split(''); link('demo.schichtfuehrer.halle', 'A');
+    for (const c of L) { const id = Number(db.prepare("INSERT INTO users (username, display_name, pos_company_id, pos_staff_ref) VALUES (?,?,1,?)").run(`q.${c.toLowerCase()}`, c, REF(c)).lastInsertRowid); for (const b of [HALLE, LEUNA]) db.prepare("INSERT INTO memberships VALUES (?,?,'employee')").run(id, b); }
+    const inLeuna = () => db.prepare("SELECT COUNT(*) n FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.branch_id = ? AND u.username LIKE 'q.%'").get(LEUNA).n, rest = person('A', 'A', 'A'), leute = (ohne) => [rest, ...L.map((c, i) => person(c, c, 'X', i < ohne ? [11] : [11, 22]))];
+    st.staff = leute(6); assert.deepEqual((await srv.posAuto())[0].errors, ['staff:mass_lock']); assert.equal(inLeuna(), 6, 'Filiale fehlt im POS: niemand verliert etwas');
+    st.staff = leute(1); assert.equal((await srv.posAuto())[0].roles, 1); assert.equal(inLeuna(), 5); assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE kind = 'pos' AND message LIKE '%Rollen verloren%'").get().n, 1);
+    st.staff = leute(3); assert.deepEqual((await srv.posAuto())[0].errors, ['staff:mass_lock'], 'zählt über 24 Stunden'); assert.equal(inLeuna(), 5);
+    await admin.req('PUT', '/api/pos/connections/1', { role_map: { store_manager: 'manager' } }); db.prepare('UPDATE users SET pos_company_id = NULL, pos_staff_ref = NULL WHERE id = ?').run(A);
+    st.staff = [person('A', 'A', 'A', [11], { role: 'store_manager' }), ...leute(1).slice(1)]; const r = await admin.post('/api/pos/connections/1/staff/sync', { links: [{ staff_ref: REF('A'), user_id: A }], confirm_link_loss: true }); assert.equal(r.data.linked, 1);
+    const log = JSON.parse(db.prepare("SELECT payload p FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC").get().p).role_changes.find((x) => x.id === A); assert.deepEqual([log.branch, log.to_roles, log.from_roles.includes('shift_lead')], [HALLE, ['manager'], true]);
   } finally { await t.close(); }
 });
