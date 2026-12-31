@@ -297,6 +297,7 @@ const handoverRow = (h) => `<a class="ctl-row" href="#/handover/${h.id}"><b>${es
 const handoverHistory = (r) => `${r.items.map(handoverRow).join('')}${r.more ? `<button class="secondary block" data-action="ho-more" data-before="${r.items.at(-1).id}">${esc(tr('ho_more'))}</button>` : ''}`;
 async function moreHandovers(btn) {
   const r = await get(`/api/handover/history?${qs({ branch: S.branch, before: btn.dataset.before })}`);
+  // nosemgrep – fremde Texte laufen durch esc(); geprüft von e2e/einschleusen.mjs
   btn.outerHTML = handoverHistory(r);
 }
 async function viewHandover() {

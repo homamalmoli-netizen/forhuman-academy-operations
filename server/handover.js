@@ -203,12 +203,16 @@ export function registerHandover({ route, db, needBranch, needAdmin, can, lang, 
     });
   });
 
+  const REDACT = {
+    note: 'UPDATE shift_handovers SET note = NULL, note_redacted_at = ? WHERE id = ? AND note IS NOT NULL',
+    accept_note: 'UPDATE shift_handovers SET accept_note = NULL, accept_note_redacted_at = ? WHERE id = ? AND accept_note IS NOT NULL',
+  };
   // Schwärzen (z. B. Name oder Gesundheitsangabe in der Notiz): nur der Betreiber. Der Text ist danach weg; das Protokoll nennt nur, welche Notiz.
   route('POST', '/api/handover/:id/redact', (ctx) => {
     const u = needAdmin(ctx), h = load(ctx, true), field = ctx.body.field;
-    if (!['note', 'accept_note'].includes(field)) throw bad('field');
+    if (typeof field !== 'string' || !Object.hasOwn(REDACT, field)) throw bad('field');
     return tx(db, () => {
-      if (!db.prepare(`UPDATE shift_handovers SET ${field} = NULL, ${field}_redacted_at = ? WHERE id = ? AND ${field} IS NOT NULL`).run(new Date().toISOString(), h.id).changes) throw new HttpError(409, 'nothing_to_redact', 'Hier steht keine Notiz (mehr)');
+      if (!db.prepare(REDACT[field]).run(new Date().toISOString(), h.id).changes) throw new HttpError(409, 'nothing_to_redact', 'Hier steht keine Notiz (mehr)');
       audit(db, { actor: u.id, branch: h.branch_id, action: 'handover_redact', entity: 'shift_handover', id: h.id, payload: { field } });
       return { ok: true };
     });
