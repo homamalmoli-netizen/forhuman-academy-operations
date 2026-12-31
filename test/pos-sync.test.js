@@ -600,7 +600,7 @@ test('Gelöstes, gesperrtes Konto: neue Gesellschaft meldet Konflikt statt ein D
     await admin.req('PUT', `/api/branches/${LEUNA}/pos-store`, { pos_store_id: 22 });
     pos.state.staff = [ada, person('ref-pppp-0003', 'Cem', 'Beispiel', 'kitchen', [22])];
     const pre = (await admin.get(`/api/pos/connections/${cid}/staff`)).data;
-    assert.deepEqual(pre.locked_matches, [{ user_id: id, name: 'Ada Beispiel' }]);
+    assert.deepEqual(pre.locked_matches, [{ staff_ref: 'ref-pppp-0001', user_id: id, name: 'Ada Beispiel' }]);
     assert.deepEqual(pre.fresh.map((f) => f.name), ['Cem Beispiel']);
     const r = await sync(admin, { create: 'all' }, cid);
     assert.deepEqual([r.data.created, r.data.locked_matches], [1, [id]]);
@@ -608,5 +608,27 @@ test('Gelöstes, gesperrtes Konto: neue Gesellschaft meldet Konflikt statt ein D
     // Zentrale gibt frei → dann zuordenbar
     await admin.post(`/api/staff/${id}/active`, { active: true });
     assert.equal((await sync(admin, { links: [{ staff_ref: 'ref-pppp-0001', user_id: id }] }, cid)).data.linked, 1);
+  } finally { await t.close(); }
+});
+
+test('Namensgleiche: Handsperre blockiert nicht; bei POS-Sperre legt die Zentrale je Person ausdrücklich neu an', async () => {
+  const t = await setup();
+  try {
+    const { admin, pos, srv } = t;
+    pos.state.staff = [person('ref-qqqq-0001', 'Ada', 'Beispiel', 'kitchen', [11]), person('ref-qqqq-0002', 'Bea', 'Beispiel', 'kitchen', [11]), person('ref-qqqq-0003', 'Cem', 'Beispiel', 'kitchen', [11])];
+    await sync(admin, { create: 'all' });
+    const [ada, bea] = ['ada.beispiel', 'bea.beispiel'].map((u) => uid(srv.db, u));
+    await admin.post(`/api/staff/${ada}/active`, { active: false }); // von Hand
+    pos.state.staff = pos.state.staff.slice(2); await sync(admin); // Bea vom POS gesperrt
+    for (const id of [ada, bea]) assert.equal((await admin.post(`/api/pos/staff/${id}/unlink`)).status, 200);
+    pos.state.staff.push(person('ref-qqqq-0011', 'Ada', 'Beispiel', 'kitchen', [11]), person('ref-qqqq-0012', 'Bea', 'Beispiel', 'kitchen', [11]));
+    const pre = (await admin.get('/api/pos/connections/1/staff')).data;
+    assert.deepEqual([pre.fresh.map((f) => f.staff_ref), pre.locked_matches], [['ref-qqqq-0011'], [{ staff_ref: 'ref-qqqq-0012', user_id: bea, name: 'Bea Beispiel' }]]);
+    assert.deepEqual((({ created, locked_matches }) => [created, locked_matches])((await sync(admin, { create: 'all' })).data), [1, [bea]], 'create: all reicht nicht');
+    const r = await sync(admin, { create_anyway: ['ref-qqqq-0012'] });
+    assert.deepEqual([r.data.created, r.data.locked_matches, r.data.invites[0].username], [1, [], 'bea.beispiel2']);
+    assert.equal(srv.db.prepare('SELECT active FROM users WHERE id = ?').get(bea).active, 0, 'altes Konto bleibt gesperrt');
+    assert.deepEqual(JSON.parse(srv.db.prepare("SELECT payload FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC LIMIT 1").get().payload).created_despite_locked_ids, [bea]);
+    assert.equal((await sync(admin, { create_anyway: ['ref-qqqq-0012'] })).data.created, 0, 'Wiederholung legt nicht doppelt an');
   } finally { await t.close(); }
 });
