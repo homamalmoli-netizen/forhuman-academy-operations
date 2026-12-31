@@ -118,5 +118,8 @@ function stripWebp(buf) {
   return Buffer.concat([head, body]);
 }
 export function stripMetadata(buf, mime) {
-  return { 'image/jpeg': stripJpeg, 'image/png': stripPng, 'image/webp': stripWebp }[mime](buf);
+  if (mime === 'image/jpeg') return stripJpeg(buf);
+  if (mime === 'image/png') return stripPng(buf);
+  if (mime === 'image/webp') return stripWebp(buf);
+  throw broken();
 }
