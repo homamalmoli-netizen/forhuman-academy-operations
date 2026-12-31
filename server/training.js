@@ -179,8 +179,9 @@ export function registerTraining({ route, db, needUser, needBranch, needAdmin, H
     if (!st.learned) throw new HttpError(409, 'learn_first', 'Erst alle Lernschritte durcharbeiten (100 %), dann die Prüfung');
     const L = langOf(ctx, ctx.body.lang);
     const pool = shuffle(db.prepare("SELECT * FROM train_questions WHERE module_id = ? AND status = 'active'").all(m.id));
-    const mandatory = pool.filter(isHaccp);
-    const qs = shuffle([...mandatory, ...pool.filter(q=>!isHaccp(q))].slice(0, POOL_TARGET));
+    // Alle Sicherheitsfragen (inkl. HACCP) sind immer dabei; nur der Rest wird auf POOL_TARGET aufgefüllt.
+    const mandatory = pool.filter(safetyQuestion);
+    const qs = shuffle([...mandatory, ...pool.filter((q) => !safetyQuestion(q))].slice(0, Math.max(POOL_TARGET, mandatory.length)));
     const plan = qs.map((q) => ({ q: q.id, order: shuffle(j(q.content).de.options.map((_, i) => i)) }));
     const id = Number(db.prepare('INSERT INTO train_attempts (user_id, module_id, module_version, branch_id, lang, plan) VALUES (?,?,?,?,?,?)')
       .run(u.id, m.id, m.version, branchId, L, JSON.stringify(plan)).lastInsertRowid);
