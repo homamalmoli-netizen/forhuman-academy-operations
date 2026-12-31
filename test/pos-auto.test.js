@@ -279,14 +279,15 @@ test('Rückkehr aus der POS-Sperre: alte Leitungsrechte kommen nie zurück, auch
     const p = JSON.parse(db.prepare("SELECT payload p FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC").get().p); assert.equal(p.held_role_ids.length, 4); assert.deepEqual(p.role_changes.map((x) => x.id), [M]);
   } finally { await t.close(); }
 });
-test('Rückkehr aus der POS-Sperre mit unbekannter POS-Rolle: Leitung kommt als Mitarbeiter zurück, Schichtleitung bleibt; Rückkehrer verbrauchen die Rollengrenze nicht', async () => {
+test('Rückkehr aus der POS-Sperre mit unbekannter POS-Rolle: Filial- und Schichtleitung kommen als Mitarbeiter zurück; Rückkehrer verbrauchen die Rollengrenze nicht', async () => {
   const t = await setup();
   try {
     const { st, srv, admin, link, uid } = t, { db } = srv, M = uid('demo.leitung.halle'), S = uid('demo.schichtfuehrer.halle'), E = uid('demo.mitarbeiter.halle'); link('demo.leitung.halle', 'A'); link('demo.schichtfuehrer.halle', 'B'); link('demo.mitarbeiter.halle', 'C');
-    const rollen = (id) => db.prepare('SELECT role FROM memberships WHERE user_id = ? AND branch_id = ? ORDER BY role').all(id, HALLE).map((x) => x.role), vorher = rollen(S), alle = [person('A', 'M', 'M', [11], { role: 'neue_rolle' }), person('B', 'S', 'S', [11], { role: 'neue_rolle' }), person('C', 'E', 'E', [11])];
+    const rollen = (id) => db.prepare('SELECT role FROM memberships WHERE user_id = ? AND branch_id = ? ORDER BY role').all(id, HALLE).map((x) => x.role), alle = [person('A', 'M', 'M', [11], { role: 'neue_rolle' }), person('B', 'S', 'S', [11], { role: 'neue_rolle' }), person('C', 'E', 'E', [11])];
     st.staff = alle.slice(2); assert.equal((await srv.posAuto())[0].locked, 2); st.staff = alle;
-    assert.deepEqual((await admin.get('/api/pos/connections/1/staff')).data.role_changes.map((x) => [x.user_id, x.to_roles]), [[M, ['employee']]], 'Vorschau zeigt es');
-    assert.equal((await srv.posAuto())[0].roles, 1); assert.deepEqual([rollen(M), rollen(S)], [['employee'], vorher]); assert.deepEqual(db.prepare('SELECT id FROM users WHERE active = 1 AND id IN (?,?)').all(M, S).length, 2);
+    assert.deepEqual((await admin.get('/api/pos/connections/1/staff')).data.role_changes.map((x) => [x.user_id, x.to_roles]), [M, S].sort((x, y) => x - y).map((id) => [id, ['employee']]), 'Vorschau zeigt es');
+    assert.ok(rollen(S).includes('shift_lead'));
+    assert.equal((await srv.posAuto())[0].roles, 2); assert.deepEqual([rollen(M), rollen(S)], [['employee'], ['employee']]); assert.deepEqual(db.prepare('SELECT id FROM users WHERE active = 1 AND id IN (?,?)').all(M, S).length, 2);
     assert.equal(JSON.parse(db.prepare("SELECT payload p FROM audit_log WHERE action = 'pos_staff_sync' ORDER BY id DESC").get().p).role_loss, 0); assert.ok(E);
   } finally { await t.close(); }
 });

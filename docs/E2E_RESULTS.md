@@ -1,6 +1,6 @@
 # End-to-End-Ergebnis
 
-Ausgeführt: 2026-12-10T21:20:31.861Z · Chrome · Handy-Ansicht 390×844
+Ausgeführt: 2026-12-31T03:02:58.165Z · Chrome · Handy-Ansicht 390×844
 
 - ✅ Startseite: Sprache wählen und Demo ohne Login
 - ✅ Öffnung: eine Aufgabe pro Bildschirm, Erledigt
@@ -74,7 +74,8 @@ Ausgeführt: 2026-12-10T21:20:31.861Z · Chrome · Handy-Ansicht 390×844
 - ✅ Mitarbeiter: Melden & Prüfen – Warenverlust erfassen, Ware sperren, Gerät defekt
 - ✅ Leitung: Störung zuweisen, Tagesbericht, HACCP-Sperre entscheiden, Inspektion, Wartung, Warenverlust
 - ✅ Betreiber: Übersicht aller Filialen im Vergleich
+- ✅ Betreiber: Gesellschaft anlegen; Filialwechsel wird abgelehnt, solange ein Konto in beiden Gesellschaften wäre
 - ✅ Produktion: nur Anmeldung, keine Demo-Buttons, keine Standardkonten
 - ✅ Offline: keine falsche Erfolgsmeldung
 
-**74 von 74 bestanden.** Screenshots: `docs/screenshots/`
+**75 von 75 bestanden.** Screenshots: `docs/screenshots/`

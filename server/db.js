@@ -1561,6 +1561,8 @@ const MIGRATIONS = [
   -- Ein gelöschtes Konto kommt nie zurück
   CREATE TRIGGER users_deleted_stays BEFORE UPDATE OF active ON users WHEN OLD.deleted_at IS NOT NULL AND NEW.active <> 0
   BEGIN SELECT RAISE(ABORT, 'account_deleted'); END;`,
+  // Sperre von Hand getrennt von der POS-Sperre (pos_deactivated_at): beide können zugleich gelten
+  'ALTER TABLE users ADD COLUMN manual_locked_at TEXT;',
 ];
 
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */

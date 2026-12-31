@@ -2,6 +2,7 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync, statSync } from 'node:fs';
 import { join, normalize, extname, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
 import { tx, audit } from './db.js';
 import {
   verifyPassword, hashPassword, createSession, destroySession, userFromToken, rolesIn, can, branchIdsFor,
@@ -37,9 +38,10 @@ import { registerRetained, evidenceDue, RETAIN_KEY } from './account-expiry.js';
 import { registerPosSync } from './pos-sync.js';
 import { registerPosData } from './pos-data.js';
 import { runPosAuto } from './pos-auto.js';
+import { stripMetadata } from './photo-quality.js';
 import { CONTROL_PATH, controlHandler, controlSetup, registerControl } from './control.js';
 import { createAi } from './ai-gateway.js';
-import { registerPhotoControls, photoPolicy, photoConfig, approvedPhotos } from './photo-controls.js';
+import { registerPhotoControls, photoPolicy, photoConfig, approvedPhotos,photoLocked,photoLockBroken,photoTwins,reportPhotoTwin} from './photo-controls.js';
 import { registerQuality } from './quality.js';
 import { registerAcademyMedia, checklistFor, checkChecklist, resolveSop, unapprovedMedia } from './academy-media.js';
 import { registerIncidents, event as problemEvent, checkRetraining, CATEGORIES as PROBLEM_CATEGORIES, PRIORITIES, TEMPLATE_CAT_TO_INCIDENT } from './incidents.js';
@@ -202,13 +204,35 @@ const SEC_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
-export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, photoVision = null, pos = {}, control = {}, log = () => {}, officeSign = null }) {
+// Adresse für die Sperren gegen Durchprobieren. X-Real-IP zählt nur, wenn der Betreiber den lokalen Proxy ausdrücklich
+// freigibt UND die Verbindung vom eigenen Rechner kommt; von außen ist der Header fälschbar.
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+export function clientIp(req, trustLocalProxy) {
+  const remote = req.socket?.remoteAddress || '';
+  const real = req.headers['x-real-ip'];
+  return trustLocalProxy && LOOPBACK.has(remote) && isIP(real || '') ? real : remote;
+}
+
+// Schlüssel für die Sperren: IPv6 je /64 (ein Anschluss hat beliebig viele Einzeladressen), IPv4-mapped als IPv4.
+export function limitIp(ip) {
+  const addr = ip.split('%')[0];
+  if (isIP(addr) !== 6) return ip;
+  const [head, tail] = new URL(`http://[${addr}]`).hostname.slice(1, -1).split('::');
+  const h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
+  const g = [...h, ...Array(8 - h.length - t.length).fill('0'), ...t];
+  if (g.slice(0, 5).every((x) => x === '0') && g[5] === 'ffff') {
+    return g.slice(6).flatMap((x) => { const n = parseInt(x, 16); return [n >> 8, n & 255]; }).join('.');
+  }
+  return g.slice(0, 4).join(':') + '::/64';
+}
+
+export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, trustedHosts = ['metro.de'], cookieSecure = false, registrationMail = null, photoVision = null, pos = {}, control = {}, log = () => {}, officeSign = null, trustLocalProxy = false }) {
   mkdirSync(uploadDir, { recursive: true });
   // ForHuman Zentrale und KI: ohne vollständige Einstellung aus, die Academy läuft unverändert
   const setup = controlSetup(control.env || {});
   if (setup.error) log('error', `ForHuman Zentrale: Schnittstelle bleibt aus – ${setup.error}`);
   const ai = createAi({ db, installationId: setup.config?.installationId, url: control.env?.AI_GATEWAY_URL, secret: control.secret, fetchImpl: control.fetch, log });
-  const handleControl = controlHandler({ db, config: setup.config, readBody, aiKey: ai.publicKey, log });
+  const handleControl = controlHandler({ db, limitKey: (req) => limitIp(clientIp(req, trustLocalProxy)), config: setup.config, readBody, aiKey: ai.publicKey, log });
   photoVision ||= ai.photoVision;
   const routes = [];
   const route = (method, path, handler, opts = {}) => {
@@ -301,11 +325,13 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (!['evidence', 'problem', 'goods', 'oil', 'receipt', 'certificate', 'product', 'sop'].includes(purpose)) throw bad('purpose');
     if (purpose === 'sop' && !u.is_admin) throw forbidden(); // Anleitungsfotos pflegt nur der Betreiber
     // Anleitungs-Videos (nur Betreiber) bis 80 MB, sonst Fotos/PDF bis 8 MB
-    const buf = await readBody(ctx.req, purpose === 'sop' ? 80 * 1024 * 1024 : 8 * 1024 * 1024);
+    let buf = await readBody(ctx.req, purpose === 'sop' ? 80 * 1024 * 1024 : 8 * 1024 * 1024);
     const mime = sniffMime(buf);
     if (!mime || (mime === 'application/pdf' && !['receipt', 'certificate'].includes(purpose))) throw bad('file_type', 'Nur JPG, PNG oder WEBP (Beleg/Nachweis auch PDF, Anleitungen auch MP4/WEBM-Video)');
     if (mime.startsWith('video/') && purpose !== 'sop') throw bad('file_type', 'Videos nur für Anleitungen');
     if (!mime.startsWith('video/') && buf.length > 8 * 1024 * 1024) throw new HttpError(413, 'too_large', 'Datei zu groß');
+    // Standort, Gerät und andere Zusatzdaten nie speichern – auch wenn die App das Foto nicht verkleinert hat
+    if (mime.startsWith('image/')) { try { buf = stripMetadata(buf, mime); } catch { throw bad('file_type', 'Das Foto ist beschädigt oder nicht lesbar. Bitte neu aufnehmen.'); } }
     const key = randomBytes(18).toString('hex');
     writeFileSync(join(uploadDir, key), buf, { mode: 0o600 });
     const id = db.prepare('INSERT INTO media (branch_id, storage_key, mime, size, purpose, uploaded_by, title, source, lib_status) VALUES (?,?,?,?,?,?,?,?,?)')
@@ -747,9 +773,9 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
 
   // --- Vorlagen (Manager) ------------------------------------------------------
   route('GET', '/api/templates', (ctx) => {
-    const branchId = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin');
+    const branchId = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin'), twins = photoTwins(db, branchId);
     return db.prepare('SELECT t.*, s.name AS station_name FROM task_templates t LEFT JOIN stations s ON s.id = t.station_id WHERE t.branch_id = ? ORDER BY t.shift, t.position').all(branchId)
-      .map((t) => ({ ...t, title: j(t.title), hint: j(t.hint), station_name: t.station_name ? j(t.station_name).de : null }));
+      .map((t) => ({ ...t, photo_locked: photoLocked(db, ctx.user, t, can), photo_twin: twins.has(t.id), title: j(t.title), hint: j(t.hint), station_name: t.station_name ? j(t.station_name).de : null }));
   });
   // Admin/Leitung pflegen jede Aufgabe vollständig: Texte DE/AR, Schicht, Häufigkeit, Bereich, Symbol, Station, Rolle,
   // Anleitung (SOP), Schulungslektion, Reinigung (Zone, Mittel), Foto-Pflicht, Messwert und Grenzwerte (nur mit Quelle).
@@ -830,7 +856,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const products = db.prepare('SELECT id, name, status FROM cleaning_products ORDER BY name').all();
     const materials = db.prepare('SELECT id, name, kind, active FROM materials ORDER BY kind, id').all().map((m) => ({ ...m, name: j(m.name).de }));
     const material_ids = db.prepare('SELECT material_id FROM template_materials WHERE template_id = ?').all(t.id).map((r) => r.material_id);
-    return { template: { ...t, title: j(t.title), hint: j(t.hint), material_ids }, sops, modules, stations, products, materials, zones: ZONES };
+    return { template: { ...t, photo_locked: photoLocked(db, ctx.user, t, can), title: j(t.title), hint: j(t.hint), material_ids }, sops, modules, stations, products, materials, zones: ZONES };
   });
   route('POST', '/api/templates', (ctx) => {
     const u = needUser(ctx);
@@ -846,16 +872,23 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
       return nid;
     }));
     audit(db, { actor: u.id, branch: branchId, action: 'create', entity: 'template', id, payload: ctx.body });
-    return { id };
+    const notice = reportPhotoTwin(db, u, branchId, id, can);
+    return { id, ...(notice && { notice }) };
   });
   route('PATCH', '/api/templates/:id', (ctx) => {
     const u = needUser(ctx);
     const t = db.prepare('SELECT * FROM task_templates WHERE id = ?').get(Number(ctx.params.id));
     if (!t) throw notFound();
     const branchId = needBranch(ctx, t.branch_id, 'manager', 'admin');
-    const fields = tx(db, () => applyTemplate(t, ctx.body, branchId));
+    // Pflichtfotokontrolle: ob und wann die Aufgabe kommt, ändert nur, wer die Kontrolle verwaltet (PHOTO_LOCK_ROLES in photo-controls.js)
+    const fields = tx(db, () => {
+      const f = applyTemplate(t, ctx.body, branchId);
+      if (photoLocked(db, u, t, can) && photoLockBroken(t, f)) throw new HttpError(403, 'photo_control_locked', 'Für diese Aufgabe gilt die Pflichtfotokontrolle. Bereich, Rhythmus, Rolle und Ausschalten ändert nur der Betreiber.');
+      return f;
+    });
+    const notice = fields.title !== t.title || (fields.category ?? t.category) !== t.category ? reportPhotoTwin(db, u, branchId, t.id, can) : undefined;
     audit(db, { actor: u.id, branch: branchId, action: 'update', entity: 'template', id: t.id, payload: fields });
-    return { ok: true };
+    return { ok: true, ...(notice && { notice }) };
   });
   route('POST', '/api/templates/:id/move', (ctx) => {
     const u = needUser(ctx);
@@ -1329,7 +1362,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const token = cookies.fh_session;
     const ctx = {
       req, res, query: url.searchParams, params: {}, body: {}, token,
-      ip: req.socket?.remoteAddress || '',
+      ip: limitIp(clientIp(req, trustLocalProxy)),
       tokenHash: () => tokenHash(token),
       user: null,
       setCookie(value, clear = false) {

@@ -2218,11 +2218,12 @@ async function mTemplates() {
         <button class="small" data-action="tpl-move" data-id="${tp.id}" data-dir="up" aria-label="nach oben">${icon('up')}</button>
         <button class="small" data-action="tpl-move" data-id="${tp.id}" data-dir="down" aria-label="nach unten">${icon('down')}</button>
         <button class="small ${tp.requires_photo ? 'on' : ''}" data-action="tpl-photo" data-id="${tp.id}" data-val="${tp.requires_photo ? 0 : 1}">${icon('camera')} ${tp.requires_photo ? 'Pflicht' : 'optional'}</button>
-        <button class="small" data-action="tpl-active" data-id="${tp.id}" data-val="${tp.active ? 0 : 1}">${tp.active ? 'aktiv' : 'aus'}</button>
-        <button class="small ${tp.role === 'shift_lead' ? 'on' : ''}" data-action="tpl-role" data-id="${tp.id}" data-val="${tp.role === 'shift_lead' ? 'all' : 'shift_lead'}">${tp.role === 'shift_lead' ? 'Schichtführer' : 'alle'}</button>
+        <button class="small" data-action="tpl-active" data-id="${tp.id}" data-val="${tp.active ? 0 : 1}" ${tp.photo_locked && tp.active ? 'disabled title="Pflichtfotokontrolle: ändert nur der Betreiber"' : ''}>${tp.active ? 'aktiv' : 'aus'}</button>
+        <button class="small ${tp.role === 'shift_lead' ? 'on' : ''}" data-action="tpl-role" data-id="${tp.id}" data-val="${tp.role === 'shift_lead' ? 'all' : 'shift_lead'}" ${tp.photo_locked ? 'disabled title="Pflichtfotokontrolle: ändert nur der Betreiber"' : ''}>${tp.role === 'shift_lead' ? 'Schichtführer' : 'alle'}</button>
         ${stationSel(tp)}
         ${tp.category === 'cleaning' ? `${zoneSel(tp)}${prodSel(tp)}` : ''}
         ${tp.interval_days ? `<small class="badge">alle ${tp.interval_days} Tage</small>` : ''}
+        ${tp.photo_locked ? `<small class="badge ok">${icon('lock')} Pflichtfotokontrolle</small>` : ''}${tp.photo_twin ? `<small class="badge warn">${icon('warn')} heißt wie eine Aufgabe mit Pflichtfotos</small>` : ''}
       </span></li>`).join('')}</ul>`).join('')}
     <h2>Neue Aufgabe</h2><form data-submit="tpl-new" class="form"><div class="grid2">
       <label>Schicht<select name="shift"><option value="open">Öffnung</option><option value="run">Betrieb</option><option value="close">Schließung</option></select></label>
@@ -2243,7 +2244,7 @@ async function mTpl(id) {
   const days = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
   const icons = Object.keys(ICONS).filter((k) => !['light', 'lightOff', 'back', 'next', 'up', 'down', 'chev', 'logout', 'lang', 'history'].includes(k));
   return `<a class="back-link" href="#/manage/templates">${icon('back')} Aufgaben-Vorlagen</a>
-    <h1>${icon(t.icon)} Aufgabe bearbeiten</h1>
+    <h1>${icon(t.icon)} Aufgabe bearbeiten</h1>${t.photo_locked ? '<p class="banner">Für diese Aufgabe gilt die Pflichtfotokontrolle. Bereich, Rhythmus, Rolle und Ausschalten ändert nur der Betreiber.</p>' : ''}
     <form data-submit="tpl-edit" data-id="${t.id}" class="form">
       <section class="card form"><h2>${icon('lang')} Texte</h2><div class="grid2">
         <label>Titel Deutsch<input name="title_de" required maxlength="120" value="${esc(t.title.de || '')}"></label>
@@ -2545,6 +2546,7 @@ async function mUsers() {
         ${pre.protected ? `<p class="note">Nicht angefasst: ${pre.protected} Betreiber-/Admin-Konto(en).</p>` : ''}
         ${pre.conflicts.length ? `<p class="bad-text">Übersprungen, weil das Konto Rollen in einer anderen Gesellschaft hat (Konto-Nr. ${pre.conflicts.map((n) => esc(n)).join(', ')}). Bitte dort klären.</p>` : ''}
         ${pre.locked_matches.length ? `<p class="bad-text">Gesperrte Konten mit gleichem Namen gefunden. Ist es dieselbe Person: Konto erst unter Mitarbeiter & Zugänge aktivieren, dann hier zuordnen. Ist es eine andere Person: trotzdem neu anlegen.</p>${pre.locked_matches.map((m) => `<label>${esc(m.name)} (gesperrtes Konto Nr. ${esc(m.user_id)})<select name="x:${esc(m.staff_ref)}"><option value="skip">Jetzt nicht</option><option value="create">Andere Person – trotzdem neu anlegen</option>${pre.unlinked.map((u) => `<option value="${u.id}">Vorhandenes Konto: ${esc(u.display_name)} (${esc(u.username)})</option>`).join('')}</select></label>`).join('')}` : ''}
+        ${pre.unmapped_returns.length ? `<p class="bad-text">Kommt aus der POS-Sperre zurück, aber die POS-Rolle ist nicht zugeordnet – nur Mitarbeiter-Rechte: ${pre.unmapped_returns.map((p) => `${esc(p.name)} (${esc(p.pos_role || 'ohne Rolle')})`).join(', ')}. Bitte zuerst die Rollen zuordnen.</p>` : ''}
         ${pre.role_changes.length ? `<p><b>Rollen ändern sich:</b></p><ul class="plain">${pre.role_changes.map((r) => `<li>${esc(r.name)} – ${esc(r.branch)}: ${esc(r.from_roles.map((x) => roleName[x]).join(', ') || 'kein Zugang')} → ${esc(r.to_roles.map((x) => roleName[x]).join(', ') || 'kein Zugang')}${r.new_lead ? ' <b>(neue Leitungsrechte)</b>' : ''}</li>`).join('')}</ul>` : ''}
         ${pre.locks.length ? `<p><b>Werden gesperrt:</b> ${pre.locks.map((l) => esc(l.name)).join(', ')}</p>` : ''}
         ${pre.unlinked.length ? `<p class="note">Ohne POS-Verknüpfung (der Abgleich ändert und sperrt sie nicht): ${pre.unlinked.map((l) => esc(l.display_name)).join(', ')}</p>` : ''}
@@ -3003,11 +3005,11 @@ document.addEventListener('submit', async (ev) => {
       case 'approve-shift': await post('/api/shifts/approve', { branch: S.branch, shift: form.dataset.shift, date: form.dataset.date, note: fd.note }); S.flash = { type: 'ok', text: 'Schicht freigegeben' }; break;
       case 'tpl-edit': {
         const wd = [1, 2, 3, 4, 5, 6, 7].filter((i) => fd['wd' + i]).join('');
-        await api('PATCH', `/api/templates/${form.dataset.id}`, { title_de: fd.title_de, title_ar: fd.title_ar, hint_de: fd.hint_de, hint_ar: fd.hint_ar, shift: fd.shift, frequency: fd.frequency,
+        const r = await api('PATCH', `/api/templates/${form.dataset.id}`, { title_de: fd.title_de, title_ar: fd.title_ar, hint_de: fd.hint_de, hint_ar: fd.hint_ar, shift: fd.shift, frequency: fd.frequency,
           month_day: fd.month_day, interval_days: fd.interval_days, weekdays: wd, station_id: fd.station_id || null, role: fd.role, category: fd.category, icon: fd.icon,
           sop_id: fd.sop_id || null, train_module_id: fd.train_module_id || null, material_ids: Object.keys(fd).filter((k) => /^mat\d+$/.test(k)).map((k) => Number(k.slice(3))), zone: fd.zone, cleaning_product_id: fd.cleaning_product_id, requires_photo: !!fd.requires_photo, active: !!fd.active,
           measure_unit: fd.measure_unit, limit_source: fd.limit_source, limit_min: fd.limit_min, limit_max: fd.limit_max });
-        S.flash = { type: 'ok', text: tr('saved') }; break;
+        S.flash = { type: 'ok', text: [tr('saved'), r.notice].filter(Boolean).join(' ') }; break;
       }
       case 'material-save': {
         const key = form.dataset.id || 'new';
@@ -3017,7 +3019,7 @@ document.addEventListener('submit', async (ev) => {
         delete S.photos['sopmat-' + key];
         S.flash = { type: 'ok', text: tr('saved') }; break;
       }
-      case 'tpl-new': { const r = await post('/api/templates', { branch: S.branch, shift: fd.shift, title_de: fd.title_de, hint_de: fd.hint_de, requires_photo: !!fd.requires_photo, station_id: fd.station_id || null, category: fd.category, interval_days: fd.interval_days }); S.flash = { type: 'ok', text: tr('saved') }; location.hash = `#/manage/tpl/${r.id}`; break; }
+      case 'tpl-new': { const r = await post('/api/templates', { branch: S.branch, shift: fd.shift, title_de: fd.title_de, hint_de: fd.hint_de, requires_photo: !!fd.requires_photo, station_id: fd.station_id || null, category: fd.category, interval_days: fd.interval_days }); S.flash = { type: 'ok', text: [tr('saved'), r.notice].filter(Boolean).join(' ') }; location.hash = `#/manage/tpl/${r.id}`; break; }
       case 'assign-code': await post(`/api/goods/unknown/${form.dataset.id}/assign`, { item_id: Number(fd.item_id) }); S.flash = { type: 'ok', text: 'Code zugeordnet' }; break;
       case 'item-new': await post('/api/items', { ...fd, branch: S.branch, needs_temperature: !!fd.needs_temperature }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'receipt-doc': await post('/api/goods/documents', { branch: S.branch, receipt_no: fd.receipt_no, media_id: S.photo?.purpose === 'receipt' ? S.photo.id : undefined }); S.photo = null; S.flash = { type: 'ok', text: tr('saved') }; break;
@@ -3134,7 +3136,7 @@ document.addEventListener('submit', async (ev) => {
         let r;
         try { r = await run(); } catch (e) { if (e.body?.error !== 'link_role_loss') throw e; if (!confirm(`${e.message}\n\nTrotzdem abgleichen?`)) return; r = await run({ confirm_link_loss: true }); }
         delete S.pos.preview[form.dataset.id]; if (r.invites.length) S.pos.invites = [...(S.pos.invites || []), ...r.invites]; // noch nicht notierte Codes bleiben stehen
-        S.flash = { type: 'ok', text: `Abgleich fertig: ${r.created} neu, ${r.linked} zugeordnet, ${r.updated} aktualisiert, ${r.locked} gesperrt, ${r.reactivated} wieder freigegeben` }; break; }
+        S.flash = { type: 'ok', text: `Abgleich fertig: ${r.created} neu, ${r.linked} zugeordnet, ${r.updated} aktualisiert, ${r.locked} gesperrt, ${r.reactivated} wieder freigegeben${r.unmapped_returns ? `, ${r.unmapped_returns} ohne zugeordnete POS-Rolle zurück (nur Mitarbeiter-Rechte)` : ''}` }; break; }
       case 'pos-roles': await api('PUT', `/api/pos/connections/${form.dataset.id}`, { role_map: Object.fromEntries(Object.entries(fd).filter(([k, v]) => k.startsWith('r:') && v).map(([k, v]) => [k.slice(2), v])) }); S.pos.preview[form.dataset.id] = await get(`/api/pos/connections/${form.dataset.id}/staff`); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'pos-count-retry': { const r = await post(`/api/pos/counts/${form.dataset.id}/retry`); S.flash = { type: r.status === 'sent' ? 'ok' : 'error', text: r.status === 'sent' ? 'An die Kasse gesendet.' : 'Noch nicht angenommen. Bitte später erneut versuchen.' }; break; }
       case 'pos-daily-load': S.pos.daily = { ...S.pos.daily, [form.dataset.id]: await get(`/api/pos/connections/${form.dataset.id}/daily-items`) }; break;

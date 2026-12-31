@@ -51,7 +51,7 @@ export const pairingHash = (code) => createHash('sha256').update(code.toUpperCas
 export const newPairingCode = () => Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('')).join('-');
 
 /** Weg für die Zentrale: läuft VOR Sitzung und CSRF-Prüfung und reicht nie an die angemeldeten Wege weiter. */
-export function controlHandler({ db, config, readBody, aiKey = () => null, log = () => {}, now = Date.now }) {
+export function controlHandler({ db, config, readBody, aiKey = () => null, limitKey = (req) => req.socket?.remoteAddress || '', log = () => {}, now = Date.now }) {
   const failures = new Map(), valid = new Map();
   const count = (map, key, t) => { if (map.size > 5000) map.clear(); let e = map.get(key); if (!e || t - e.at > 60_000) map.set(key, e = { n: 0, at: t }); return ++e.n; };
   return async function control(req, res, path) {
@@ -62,7 +62,7 @@ export function controlHandler({ db, config, readBody, aiKey = () => null, log =
       if (!config || !scope) return send(404, { error: 'Nicht gefunden' });
       // Erst das Token prüfen, dann bremsen: Abgelehnte Aufrufe können die Zentrale nicht aussperren
       const t = now(), m = /^Bearer ([A-Za-z0-9_.-]+)$/.exec(req.headers.authorization || ''), claims = m && verifyControlToken(m[1], config, scope, t);
-      if (!claims) return count(failures, req.socket?.remoteAddress || '', t) > FAILS_PER_MINUTE ? tooMany() : send(401, { error: 'Nicht berechtigt' });
+      if (!claims) return count(failures, limitKey(req), t) > FAILS_PER_MINUTE ? tooMany() : send(401, { error: 'Nicht berechtigt' });
       if (count(valid, scope, t) > PER_MINUTE) return tooMany();
       if (scope === 'health') {
         db.prepare('SELECT 1').get();

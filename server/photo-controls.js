@@ -39,6 +39,33 @@ function templateGroup(row){
  if(/Müll/i.test(t))return 'waste';
  return 'general';
 }
+// Wer darf an einer Aufgabe mit Pflichtfotokontrolle ändern, ob und wann sie kommt? EINZIGE Stelle dafür.
+// Vorläufig nur der Betreiber (Entscheidung des Inhabers steht aus). Soll die Filialleitung es dürfen: 'manager' ergänzen.
+const PHOTO_LOCK_ROLES=['admin'];
+const PHOTO_LOCK_FIELDS=['category','active','frequency','weekdays','month_day','interval_days','role'];
+const photoControlled=(db,t)=>!!photoConfig(db,t.branch_id).enabled&&!!templateGroup(t);
+export const photoLocked=(db,u,t,can)=>photoControlled(db,t)&&!can(u,t.branch_id,...PHOTO_LOCK_ROLES);
+/** next = geprüfte neue Werte. Einschalten ist immer erlaubt. */
+export function photoLockBroken(t,next){
+ const v=(k,x)=>x==null?null:k==='weekdays'?[...String(x)].sort().join(''):x;
+ return PHOTO_LOCK_FIELDS.some(k=>next[k]!==undefined&&v(k,next[k])!==v(k,t[k])&&!(k==='active'&&next[k]));
+}
+const titleKey=t=>{try{return String(JSON.parse(t.title).de||'').trim().toLowerCase().replace(/\s+/g,' ');}catch{return '';}};
+/** Vorlagen ohne Pflichtfotos, die heißen wie eine mit Pflichtfotos (möglicher Ersatz): Nummern */
+export function photoTwins(db,branchId){
+ if(!photoConfig(db,branchId).enabled)return new Set();
+ const all=db.prepare('SELECT * FROM task_templates WHERE branch_id=?').all(branchId),names=new Set(all.filter(templateGroup).map(titleKey));
+ return new Set(all.filter(t=>!templateGroup(t)&&titleKey(t)&&names.has(titleKey(t))).map(t=>t.id));
+}
+/** Betreiber benachrichtigen (je Vorlage und Name einmal). Gibt den Hinweis für die Anzeige zurück. */
+export function reportPhotoTwin(db,u,branchId,id,can){
+ if(can(u,branchId,...PHOTO_LOCK_ROLES)||!photoTwins(db,branchId).has(id))return undefined;
+ const t=db.prepare('SELECT * FROM task_templates WHERE id=?').get(id),name=JSON.parse(t.title).de;
+ for(const a of db.prepare('SELECT id FROM users WHERE is_admin=1 AND active=1').all())
+  db.prepare("INSERT OR IGNORE INTO notifications(branch_id,kind,message,ref,user_id,audience) VALUES(?,'photo_control',?,?,?,'admin')")
+   .run(branchId,`Aufgabe „${name}“ ohne Pflichtfotos heißt wie eine Aufgabe mit Pflichtfotokontrolle. Bitte prüfen.`,`photo:twin:${id}:${titleKey(t)}:${a.id}`,a.id);
+ return 'Eine Aufgabe mit Pflichtfotokontrolle heißt genauso. Der Betreiber wurde informiert.';
+}
 export function photoPolicy(db,row){
  const existing=db.prepare('SELECT * FROM photo_control_runs WHERE occurrence_id=?').get(row.id);
  const c=photoConfig(db,row.branch_id),g=templateGroup(row);
