@@ -43,10 +43,10 @@ grundsätzlich keine echten E-Mails. Vor Produktivfreigabe:
   (Standard /usr/sbin/sendmail). Keine Benutzereingaben als Mailprogramm-Argumente.
 - `COOKIE_SECURE=1` am HTTPS-Produktionssystem aktivieren.
 - SPF/DKIM/DMARC, Zustellbarkeit, Absender und Datenschutzinformation vom Betreiber prüfen.
-- Der öffentliche Endpunkt begrenzt Anträge je Socket-IP auf 12/Stunde und
+- Der öffentliche Endpunkt begrenzt Anträge je IP auf 12/Stunde und
   Bestätigungsversuche auf 30/Stunde, die bestehende Code-Einlösung begrenzt
-  Fehlversuche je IP. Bei einem Reverse-Proxy teilen sich Nutzer ggf. dessen IP;
-  vor Pilotbetrieb mit den tatsächlichen Zugangswegen testen.
+  Fehlversuche je IP. Hinter nginx `TRUST_LOCAL_PROXY=1` und `X-Real-IP` setzen
+  (siehe DEPLOYMENT.md), sonst teilen sich alle Nutzer dessen IP; vor Pilotbetrieb mit den tatsächlichen Zugangswegen testen.
 - Datensicherung und Migration 31 auf isoliertem Testsystem prüfen.
 - Browser-/Mobilgeräte-Abnahme sowie echte Mail-Zustellung und Aktivierung mit
   einem genehmigten Testpostfach prüfen. Übersetzungen vor Freigabe prüfen.
