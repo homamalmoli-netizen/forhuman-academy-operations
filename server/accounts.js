@@ -255,7 +255,7 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     const people = db.prepare(`SELECT DISTINCT u.id, u.display_name FROM memberships m JOIN users u ON u.id = m.user_id
       WHERE m.branch_id = ? AND m.role IN ('employee','shift_lead','trainer') AND u.active = 1 ORDER BY u.display_name`).all(branchId);
     return {
-      pending: db.prepare("SELECT * FROM certificates WHERE branch_id = ? AND status = 'pending' ORDER BY id").all(branchId).map(certView),
+      pending: db.prepare("SELECT * FROM certificates WHERE branch_id = ? AND status = 'pending' AND user_id NOT IN (SELECT user_id FROM retained_records) ORDER BY id").all(branchId).map(certView),
       people: people.map((p) => ({ ...p, ifsg43: certStatus(db, p.id, branchId, 'ifsg43'), metro_hygiene: certStatus(db, p.id, branchId, 'metro_hygiene'),
         last_followup: db.prepare("SELECT issued_on FROM certificates WHERE user_id = ? AND branch_id = ? AND type = 'ifsg_followup' AND status = 'approved' ORDER BY issued_on DESC LIMIT 1").get(p.id, branchId)?.issued_on ?? null })),
       links: certLinks(db, branchId),
@@ -265,7 +265,7 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
   route('POST', '/api/certificates/:id/review', (ctx) => {
     const u = needUser(ctx);
     const c = db.prepare('SELECT * FROM certificates WHERE id = ?').get(Number(ctx.params.id));
-    if (!c) throw notFound();
+    if (!c || db.prepare('SELECT 1 FROM retained_records WHERE user_id = ?').get(c.user_id)) throw notFound();
     const branchId = needBranch(ctx, c.branch_id, 'manager', 'admin');
     if (c.user_id === u.id) throw new HttpError(403, 'self_review', 'Eigene Nachweise prüft eine andere Person');
     if (c.status !== 'pending') throw new HttpError(409, 'reviewed', 'Bereits geprüft');

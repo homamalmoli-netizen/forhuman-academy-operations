@@ -1,0 +1,25 @@
+// Dateien verlässlich löschen: Der Auftrag steht in der Datenbank, bis die Datei wirklich weg ist.
+// Schlägt das Löschen fehl (Rechte, Datenträger), wird es bei jedem Lauf wiederholt, einmal protokolliert und dem Betreiber angezeigt.
+import { unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { audit } from './db.js';
+
+/** In derselben Transaktion aufrufen, in der die Datei als gelöscht vermerkt wird. */
+export const queueFile = (db, mediaId, storageKey) => db.prepare('INSERT OR IGNORE INTO file_deletions (storage_key, media_id) VALUES (?,?)').run(storageKey, mediaId);
+
+/** Offene Aufträge ausführen. Rückgabe: Anzahl der noch nicht gelöschten Dateien. */
+export function runFileDeletions(db, uploadDir, unlink = unlinkSync) {
+  // Sicherheitsnetz: nie eine Datei löschen, die noch als vorhanden geführt wird
+  for (const f of db.prepare('SELECT f.* FROM file_deletions f WHERE NOT EXISTS (SELECT 1 FROM media m WHERE m.storage_key = f.storage_key AND m.purged_at IS NULL)').all()) {
+    try { unlink(join(uploadDir, f.storage_key)); } catch (e) {
+      if (e?.code !== 'ENOENT') {
+        db.prepare("UPDATE file_deletions SET tries = tries + 1, last_error = ?, last_try_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE storage_key = ?").run(String(e?.code || 'Fehler').slice(0, 40), f.storage_key);
+        if (!f.tries) { audit(db, { action: 'file_delete_failed', entity: 'media', id: f.media_id, payload: { error: String(e?.code || 'Fehler') } }); console.error(`Datei zu Medium ${f.media_id} nicht gelöscht (${e?.code || 'Fehler'}), wird wiederholt`); }
+        continue;
+      }
+    }
+    db.prepare('DELETE FROM file_deletions WHERE storage_key = ?').run(f.storage_key);
+    if (f.tries) audit(db, { action: 'file_delete_done', entity: 'media', id: f.media_id, payload: { tries: f.tries + 1 } });
+  }
+  return db.prepare('SELECT COUNT(*) AS n FROM file_deletions').get().n;
+}

@@ -286,6 +286,9 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 Arbeitssperren, Datenschutz-Prüfung mit Hinweis an die Mitarbeiter, echte Medien und Herstellerunterlagen.
 **Nicht getestet:** echte Handys mit Kamera, POS-Testserver im Netz (dort Zugangsschutz vor der App), echte KI.
 
+**Sicherheitsnachweise (laufen bei jedem Testlauf in der CI):** `test/auth-sicherheit.test.js` (Passwörter, Sitzungen, Anmeldebremse, Rechte des
+Gesellschafts-Admins in `server/auth.js`), `test/trennung.test.js`, `test/trennung-gezielt.test.js`, `test/geheimnisse.test.js` (Suche nach Geheimnissen im Quelltext).
+**Zusätzlich vom Betreiber festzulegen:** Aufbewahrungsfrist für Nachweise gelöschter Konten.
 
 ### Nachtrag Sicherheitsprüfung (31.12.2026, Branch claude/academy-57-rest-3112)
 - Versuchs-Grenzen hinter dem Proxy zählen je Besucheradresse (Lösung aus #59): Anmeldung, Einladungscode, Registrierung, abgelehnte Aufrufe der Zentrale. **Im Betrieb nötig: `TRUST_LOCAL_PROXY=1` und die Proxy-Zeile `X-Real-IP`** (`docs/DEPLOYMENT.md`). `test/proxy.test.js`

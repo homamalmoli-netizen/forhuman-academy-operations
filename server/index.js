@@ -17,6 +17,7 @@ import { escalateLeaderControl } from './quality.js';
 import { registrationMailer, pruneRegistrations } from './registration.js';
 import { seedBase, seedDemo } from './seed.js';
 import { deleteExpiredAccounts } from './account-expiry.js';
+import { runFileDeletions } from './file-deletion.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const demo = process.env.DEMO_MODE === '1';
@@ -67,6 +68,8 @@ if (!demo) {
   const accountRun = () => { try { deleteExpiredAccounts(db, uploadDir); } catch (e) { console.error('accounts', e?.name); } };
   accountRun();
   setInterval(accountRun, 24 * 3600e3).unref();
+  // Fehlgeschlagene Dateilöschungen stündlich wiederholen
+  setInterval(() => { try { runFileDeletions(db, uploadDir); } catch (e) { console.error('files', e?.name); } }, 3600e3).unref();
   // POS-Abgleich alle 15 Minuten (nur eingeschaltete Gesellschaften)
   const posRun = () => handler.posAuto().catch((e) => console.error('pos', e?.name));
   setTimeout(posRun, 30e3).unref();
