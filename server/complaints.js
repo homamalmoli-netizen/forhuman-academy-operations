@@ -16,11 +16,12 @@ const note = (db, branch, kind, message, ref, userId, audience) => { // höchste
 };
 const homeOf = (db, c) => db.prepare('SELECT branch_id FROM memberships WHERE user_id = ? ORDER BY branch_id = ? DESC').get(c.user_id, c.branch_id)?.branch_id ?? c.branch_id;
 
-/** Wer auf einer Stufe in Frage kommt. Geht es um die Leitung, liest keine Leitung dieser Filiale mit, auch nicht als Gesellschafts-Admin. */
+/** Wer auf einer Stufe in Frage kommt. Geht es um die Leitung, liest keine Leitung dieser Filiale mit, auch nicht als Gesellschafts-Admin.
+ *  Nur Konten mit eigenem Passwort: Einen offenen Code könnte noch jemand anderes einlösen. */
 function group(db, level, branch, category, author) {
-  const leads = db.prepare("SELECT DISTINCT u.id, u.display_name AS name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.branch_id = ? AND m.role = 'manager' AND u.active = 1 AND u.is_admin = 0").all(branch);
-  const admins = db.prepare('SELECT u.id, u.display_name AS name FROM company_admins a JOIN users u ON u.id = a.user_id JOIN branches b ON b.company_id = a.company_id WHERE b.id = ? AND u.active = 1 AND u.is_admin = 0').all(branch);
-  const list = level === 'operator' ? db.prepare('SELECT id, display_name AS name FROM users WHERE is_admin = 1 AND active = 1').all()
+  const leads = db.prepare("SELECT DISTINCT u.id, u.display_name AS name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.branch_id = ? AND m.role = 'manager' AND u.active = 1 AND u.password_hash IS NOT NULL AND u.is_admin = 0").all(branch);
+  const admins = db.prepare('SELECT u.id, u.display_name AS name FROM company_admins a JOIN users u ON u.id = a.user_id JOIN branches b ON b.company_id = a.company_id WHERE b.id = ? AND u.active = 1 AND u.password_hash IS NOT NULL AND u.is_admin = 0').all(branch);
+  const list = level === 'operator' ? db.prepare('SELECT id, display_name AS name FROM users WHERE is_admin = 1 AND active = 1 AND password_hash IS NOT NULL').all()
     : level === 'company' ? admins.filter((a) => category !== 'lead' || !leads.some((l) => l.id === a.id)) : category === 'lead' ? [] : [...leads, ...admins];
   return [...new Map(list.filter((p) => p.id !== author).map((p) => [p.id, p])).values()].sort((a, b) => a.id - b.id);
 }

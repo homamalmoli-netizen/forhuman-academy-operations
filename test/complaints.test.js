@@ -99,8 +99,11 @@ test('Angaben, Grenze und Kontolöschung; fremde Gesellschaft ist ausgeschlossen
   const id = uid('demo.mitarbeiter.halle'); await m.post(`/api/staff/${id}/active`, { active: false }); assert.equal(deleteExpiredAccounts(db, s.uploadDir, new Date(Date.now() + 91 * 86_400_000)), 1); assert.equal((await m.get(`/api/complaints/${erste}`)).data.name, 'Gelöschtes Konto');
 }));
 
-test('Auch über das Konto einer lesenden Person liest niemand mit; die Person wählt neu', mit(async ({ s, db, chefin, e, g, admin, neu, hoch, liest, inListe }) => {
-  const id = (await neu(e, { level: 'company' })).data.id, code = (await admin.post(`/api/staff/${chefin}/reset`)).data.invite_code, falsch = s.client(); assert.equal((await falsch.post('/api/invite/redeem', { code, password: 'neues-passwort-1' })).status, 200);
+test('Auch über das Konto einer lesenden Person liest niemand mit; die Person wählt neu', mit(async ({ s, db, chefin, e, g, admin, neu, hoch, wer, liest, inListe }) => {
+  const id = (await neu(e, { level: 'company' })).data.id, code = (await admin.post(`/api/staff/${chefin}/reset`)).data.invite_code, falsch = s.client();
+  // Code noch offen: weder bei der Neuwahl noch bei einer neuen Beschwerde wählbar
+  assert.deepEqual((await e.get(`/api/complaints/${id}`)).data.raise_to.map((x) => x.level), ['operator']); assert.equal(await wer(e, HALLE, 'team', 'company'), undefined); assert.equal((await e.post(`/api/complaints/${id}/raise`, { level: 'company', readers: [chefin] })).data.error, 'complaint_readers');
+  assert.equal((await falsch.post('/api/invite/redeem', { code, password: 'neues-passwort-1' })).status, 200);
   assert.deepEqual([await liest(falsch, id), await inListe(falsch, id)], [false, false]); for (const p of ['message', 'unlock']) assert.equal((await falsch.post(`/api/complaints/${id}/${p}`, { text: 'x', mark: 0 })).status, 404);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE kind = 'complaint' AND user_id = ?").get(chefin).n, 0, 'auch kein Hinweis'); assert.equal(await liest(g, id), false);
   const d = (await e.get(`/api/complaints/${id}`)).data; assert.equal(d.orphan, true); assert.deepEqual(d.raise_to.map((x) => x.level), ['company', 'operator']); assert.equal((await hoch(e, id, 'company')).status, 200); assert.equal(await liest(falsch, id), true, 'neu gewählt');
