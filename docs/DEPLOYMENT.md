@@ -117,7 +117,7 @@ Datenbank-Migrationen laufen beim Start automatisch (Tabelle `schema_version`).
 
 - Fotos liegen privat in `UPLOAD_DIR`, nur angemeldete Personen derselben Filiale können sie öffnen.
 - Aufbewahrungsfrist (Standard 365 Tage, 30–3650 einstellbar unter Leitung → Benutzer & Filialen → Datenschutz): danach wird die Datei gelöscht, der Nachweis-Eintrag bleibt.
-- **Datei-Ordner einmalig bestätigen:** Gab es beim ersten Start dieses Stands schon Dateien, löscht die App nichts, bis der Betreiber den Ordner unter Leitung → Benutzer & Filialen → Datenschutz bestätigt. Dort stehen Pfad und Zahl der gefundenen Dateien. Steht dort „andere Installation“, obwohl es der richtige Ordner ist (z. B. nach dem Zurückspielen einer älteren Datenbank), am Server die Datei `.ordner-kennung` im Ordner umbenennen und neu bestätigen.
+- **Datei-Ordner einmalig bestätigen:** Gab es beim ersten Start dieses Stands schon Dateien, löscht die App nichts, bis der Betreiber den Ordner unter Leitung → Benutzer & Filialen → Datenschutz bestätigt. Dort stehen Pfad und Zahl der gefundenen Dateien. Steht dort „andere Installation“, obwohl es der richtige Ordner ist (z. B. nach dem Zurückspielen einer älteren Datenbank), am Server die Datei `.ordner-kennung` im Ordner umbenennen und neu bestätigen. Meldet das Protokoll beim Start „gehört schon zu einer anderen Datenbank“, zuerst `DATABASE_FILE` und `UPLOAD_DIR` prüfen: Meist ist einer der beiden Pfade falsch.
 - Vor Echtbetrieb: Datenschutzhinweis für Mitarbeiter, Verzeichnis der Verarbeitungstätigkeiten und ggf. Betriebsvereinbarung klären (Fotos von Arbeitsergebnissen, keine Zeiterfassung).
 
 ## POS-Anbindung (optional)

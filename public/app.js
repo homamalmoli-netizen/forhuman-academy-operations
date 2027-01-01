@@ -2729,7 +2729,7 @@ document.addEventListener('change', async (ev) => {
     if (C === 'staff-role') {
       const row = el.closest('[data-user]');
       const roles = [...row.querySelectorAll('input[data-change=staff-role]:checked')].map((x) => x.value);
-      const r = await api('PUT', `/api/staff/${row.dataset.user}/roles`, { branch: S.branch, roles }); S.flash = { type: 'ok', text: tr('saved') + (r.new_code_needed ? ' Die Person gehört jetzt zu einer anderen Gesellschaft: Bitte einen neuen Code erzeugen (Benutzer & Filialen → „Neuer Code“).' : '') }; return route();
+      const r = await api('PUT', `/api/staff/${row.dataset.user}/roles`, { branch: S.branch, roles }); S.flash = { type: 'ok', text: tr('saved') + (r.new_code_needed ? ' Die Person braucht einen neuen Code: Bitte hier „Passwort zurücksetzen“ antippen.' : '') }; return route();
     }
     if (C === 'tpl-zone') { await api('PATCH', `/api/templates/${el.dataset.id}`, { zone: el.value }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (C === 'tpl-product') { await api('PATCH', `/api/templates/${el.dataset.id}`, { cleaning_product_id: el.value }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }

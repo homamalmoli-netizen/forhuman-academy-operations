@@ -27,7 +27,7 @@ function fakeOffice() {
     const path = String(url).replace('https://office.example.invalid/api/integrations/sign/v1', '');
     calls.push({ method: init.method, path, auth: init.headers.authorization, body: init.body ? JSON.parse(init.body) : null });
     if (init.headers.authorization !== `Bearer ${KEY}`) return Response.json({ error: 'Schlüssel fehlt oder ungültig' }, { status: 401 });
-    if (path === '/health') return Response.json(state.health);
+    if (path === '/health') return Response.json(state.health, { status: state.healthStatus || 200 });
     if (state.next) { const n = state.next; state.next = null; return Response.json(n.body, { status: n.status }); }
     if (path === '/templates') return Response.json([{ id: 'muster-kooperation', kind: 'kooperation', name: 'Muster', title: 'Kooperationsvertrag', fields: [{ key: 'partner_name', label: 'Partner' }], digital: true },
       { id: 'k1', kind: 'kuendigung', name: 'Kündigung', title: 'Kündigung', fields: [], digital: false }]);
@@ -75,6 +75,14 @@ describe('Digitale Unterschrift über das Digital Office', () => {
     for (const p of ['/api/office-sign', '/api/office-sign/templates', '/api/office-sign/envelopes', `/api/office-sign/pdf?id=${ID}`]) assert.equal((await mgr.get(p)).status, 403);
     assert.equal((await mgr.post('/api/office-sign/send', send)).status, 403);
     assert.equal(office.calls.length, 0); // nichts ging an das Office
+  });
+
+  test('Fehlertexte des Office: nie mit Schlüssel oder Adresse; Liste erwartet, Objekt erhalten ist verständlich', async () => {
+    office.state.next = { status: 422, body: { error: `Abgelehnt: ${KEY} an https://office.example.invalid/x, office.example.invalid` } };
+    const r = await adm.get('/api/office-sign/envelopes'); assert.equal(r.status, 422); assert.match(JSON.stringify(r.data), /Abgelehnt/); assert.ok(!/office\.example|sgn_/.test(JSON.stringify(r.data)), JSON.stringify(r.data));
+    const gut = office.state.health; office.state.health = { error: 'fremde Angabe' }; office.state.healthStatus = 403;
+    try { assert.ok(!JSON.stringify((await adm.get('/api/office-sign')).data).includes('fremde Angabe')); } finally { office.state.health = gut; office.state.healthStatus = 200; }
+    for (const p of ['envelopes', 'templates']) { office.state.next = { status: 200, body: { kein: 'Liste' } }; const x = await adm.get(`/api/office-sign/${p}`); assert.deepEqual([x.status, x.data.error], [502, 'office_answer']); }
   });
 
   test('Senden, Stand, Zurückziehen, PDF: Office entscheidet; Schlüssel und fremde Felder kommen nie im Browser an', async () => {

@@ -284,6 +284,12 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 | 5 KI-Fotokontrolle | fertig, KI aus | `test/ai-gateway.test.js`, `e2e/zentrale.mjs`; Freigabe nur durch einen Menschen |
 | 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Update einer gefüllten Datenbank `test/migration.test.js`; Handy und Tablet `e2e/tablet.mjs` |
 
+**Korrekturen aus der internen unabhängigen Prüfung (01.01.2027, keine Migration):**
+- Filiale einer POS-Filiale zuordnen: Ändern sich während des Abrufs bei der Kasse Gesellschaft, Schlüssel, Adresse oder Zuordnung, wird nichts gespeichert (`pos_changed`).
+- Datei-Ordner: Eine neue, leere Datenbank überschreibt nie die Kennung einer laufenden Installation.
+- Digital Office: Fehlertexte zeigen nie Schlüssel oder Adresse. Registrierung „erneut senden“ verschickt ohne Rolle keinen Code.
+- Bekannt, nicht geändert: Eine als Entwurf gespeicherte Spätschicht-Inventur lässt sich nach Mitternacht nicht mehr abgeben.
+
 **Korrekturen aus der ChatGPT-Prüfung Runde 5 (01.01.2027, Migration 42):**
 - Altbestand mit Lücken im Protokoll: Jede Spur einer anderen Gesellschaft entwertet einmalig Passwort, Anmeldungen und offene Codes (Entfernung als Gesellschafts-Admin, eigene Handlungen dort, frühere Kassen-Verknüpfung, Code oder Zurücksetzen durch eine Leitung, die heute woanders ist). Dasselbe gilt für Konten, deren Anlage nicht belegt ist oder die ohne Rolle angelegt wurden. Der Betreiber erzeugt dann einen neuen Code.
 - Gesellschafts-Admin: Recht und Protokolleintrag werden nur noch zusammen gespeichert.

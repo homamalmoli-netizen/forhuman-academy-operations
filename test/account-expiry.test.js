@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openDb } from '../server/db.js';
 import { startServer, HALLE } from './helpers.js';
 import { deleteExpiredAccounts, DELETED_NAME, NAME_REMOVED } from '../server/account-expiry.js';
-import { runFileDeletions, markUploadDir } from '../server/file-deletion.js';
+import { runFileDeletions, markUploadDir, uploadDirState } from '../server/file-deletion.js';
 import { purgeExpiredMedia } from '../server/app.js';
 
 const later = (days) => new Date(Date.now() + days * 86_400_000);
@@ -174,4 +177,14 @@ test('Kennung des Datei-Ordners: falscher oder gesperrter Ordner hält den Start
       const d = openDb(file); assert.equal(readFileSync(join(dir, '.ordner-kennung'), 'utf8'), d.prepare("SELECT value v FROM settings WHERE key = 'upload_dir_id'").get().v); d.close();
     }
   } finally { await s.close(); }
+});
+
+test('Ordner-Kennung: eine neue, leere Datenbank überschreibt nie die Kennung einer laufenden Installation', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fh-fremd-')), echt = openDb(':memory:'), leer = openDb(':memory:'), kennung = () => readFileSync(join(dir, '.ordner-kennung'), 'utf8');
+  try {
+    markUploadDir(echt, dir); const vorher = kennung(); assert.equal(uploadDirState(echt, dir).state, 'ok');
+    markUploadDir(leer, dir); assert.equal(kennung(), vorher); assert.equal(uploadDirState(echt, dir).state, 'ok'); assert.equal(uploadDirState(leer, dir).state, 'unconfirmed');
+    assert.equal(leer.prepare("SELECT 1 FROM settings WHERE key = 'upload_dir_id'").get(), undefined);
+    rmSync(join(dir, '.ordner-kennung')); markUploadDir(leer, dir); assert.equal(uploadDirState(leer, dir).state, 'ok', 'nach dem Entfernen wieder möglich');
+  } finally { echt.close(); leer.close(); rmSync(dir, { recursive: true, force: true }); }
 });

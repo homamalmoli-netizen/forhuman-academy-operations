@@ -42,7 +42,7 @@ async function fakePos() {
       if (state.mode === 'off') return send(FX.status.switchOff, FX.error);
       if (state.mode === 'down') return send(500, FX.error);
       const p = url.pathname.replace('/api/academy/v1', '');
-      if (p === '/info') return send(200, FX.info);
+      if (p === '/info') return state.onInfo ? void state.onInfo(send) : send(200, FX.info);
       if (p === '/staff') return send(200, state.staff);
       if (p === '/shifts') return send(200, state.shifts);
       if (p === '/stock') return send(200, state.stock);
@@ -493,4 +493,23 @@ test('Andere POS-Adresse: Marke ändert sich auch bei gleicher Filialnummer', as
     assert.notEqual(t.mark(HALLE), alt); assert.equal((await t.lead.post('/api/pos/counts', { branch_id: HALLE, pos_mark: alt, lines: [{ pos_item_id: 501, quantity: 7, stock_version: 3 }] })).data.error, 'pos_store_changed');
     assert.equal(neu.state.calls.filter((c) => c.path.endsWith('/counts')).length, 0);
   } finally { await t.close(); await neu.close(); }
+});
+
+test('Filialzuordnung: ändert sich während des Abrufs bei der Kasse Gesellschaft, Schlüssel oder Filiale, wird nichts gespeichert', async () => {
+  const t = await setup(), { db } = t.srv, zeile = () => ({ ...db.prepare('SELECT company_id, pos_store_id FROM branches WHERE id = ?').get(LEUNA) });
+  try {
+    db.prepare('DELETE FROM memberships WHERE branch_id = ?').run(LEUNA); // sonst verhindert schon die Datenbank den Wechsel
+    const neu = Number(db.prepare("INSERT INTO companies (name, kind) VALUES ('Andere Gesellschaft', 'franchise')").run().lastInsertRowid);
+    const waehrend = async (aendern) => { t.pos.state.onInfo = (send) => { t.pos.state.onInfo = null; aendern(); send(200, FX.info); }; return t.admin.req('PUT', `/api/branches/${LEUNA}/pos-store`, { pos_store_id: 22 }); };
+    const frei = () => assert.equal(db.prepare('UPDATE branches SET company_id = 1, pos_store_id = NULL, active = 1 WHERE id = ?').run(LEUNA).changes, 1);
+    for (const [was, sql] of [['Gesellschaft', `UPDATE branches SET company_id = ${neu} WHERE id = ${LEUNA}`], ['Schlüssel', "UPDATE pos_connections SET base_url = base_url || '/neu' WHERE company_id = 1"], ['Filiale gesperrt', `UPDATE branches SET active = 0 WHERE id = ${LEUNA}`]]) {
+      frei(); const url = db.prepare('SELECT base_url u FROM pos_connections WHERE company_id = 1').get().u;
+      const r = await waehrend(() => db.exec(sql)); assert.deepEqual([r.status, r.data.error], [409, 'pos_changed'], was); assert.equal(zeile().pos_store_id, null, was);
+      db.prepare('UPDATE pos_connections SET base_url = ? WHERE company_id = 1').run(url);
+    }
+    // Zugleich bekommt eine andere Filiale dieselbe POS-Filiale
+    frei(); const r = await waehrend(() => db.exec(`UPDATE branches SET pos_store_id = 22 WHERE id = ${HALLE}`)); assert.deepEqual([r.status, r.data.error], [409, 'duplicate']); assert.equal(zeile().pos_store_id, null);
+    db.exec(`UPDATE branches SET pos_store_id = 11 WHERE id = ${HALLE}`);
+    assert.equal((await t.admin.req('PUT', `/api/branches/${LEUNA}/pos-store`, { pos_store_id: 22 })).status, 200); assert.equal(zeile().pos_store_id, 22);
+  } finally { await t.close(); }
 });

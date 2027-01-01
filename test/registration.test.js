@@ -73,6 +73,11 @@ describe('Self-service staff registration (no POS integration)', () => {
     assert.deepEqual(failed.data, { ok: true, mail_sent: false });
     assert.equal((await admin.get('/api/admin/registrations')).data[0].delivery_state, 'failed');
     failMail = false;
+    // Ohne Rolle ließe sich der Code nicht einlösen: nichts verschicken
+    const rolle = srv.db.prepare("SELECT * FROM memberships WHERE user_id = (SELECT id FROM users WHERE username = '2002')").all(), post = messages.length;
+    srv.db.prepare('DELETE FROM memberships WHERE user_id = ?').run(rolle[0].user_id);
+    assert.equal((await admin.post(`/api/admin/registrations/${id}/resend`)).data.error, 'role_first'); assert.equal(messages.length, post);
+    for (const m of rolle) srv.db.prepare('INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(m.user_id, m.branch_id, m.role);
     assert.equal((await admin.post(`/api/admin/registrations/${id}/resend`)).data.mail_sent, true);
     secondCode = code(messages[2]);
     assert.notEqual(firstCode, secondCode);

@@ -52,7 +52,8 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
     // 2xx ohne lesbare Antwort (z. B. falsche Adresse liefert eine Webseite): nie als Erfolg werten
     if (res.ok && (data === null || typeof data !== 'object')) throw new HttpError(502, 'office_answer', 'Antwort des Digital Office nicht verständlich');
     if (res.ok) return data;
-    const msg = data && typeof data.error === 'string' ? data.error.slice(0, 600) : 'Das Digital Office hat den Auftrag abgelehnt';
+    // Meldung des Office zeigen, aber nie mit Schlüssel oder Adresse; vor nachgewiesener Zuordnung (/health) gar nicht
+    const msg = path !== '/health' && data && typeof data.error === 'string' ? data.error.replaceAll(c.key, '…').replaceAll(c.url, '…').replaceAll(new URL(c.url).host, '…').slice(0, 600) : 'Das Digital Office hat den Auftrag abgelehnt';
     if (res.status === 401) throw new HttpError(502, 'office_key', 'Der Schlüssel für das Digital Office ist ungültig oder gesperrt');
     if (res.status === 403) throw new HttpError(409, 'office_disabled', msg);
     if (res.status === 404) throw new HttpError(404, 'not_found', 'Nicht gefunden');
@@ -61,6 +62,7 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
   }
   /** Vor JEDEM Zugriff auf Vorlagen, Verträge, PDF und Zurückziehen: Der Schlüssel muss nachweislich zur zugeordneten Gesellschaft gehören. */
   const assertAccess = async () => { cfg(); assertOpen(mapped()); assertOpen(accessReason(await call('GET', '/health'))); };
+  const list = (x) => { if (!Array.isArray(x)) throw new HttpError(502, 'office_answer', 'Antwort des Digital Office nicht verständlich'); return x; };
   const short = (e) => ({ id: e.id, ref: e.externalRef, title: e.title, status: e.status, level: e.levelLabel, sentAt: e.sentAt, signedAt: e.signedAt,
     signers: (e.signers || []).map((s) => ({ position: s.position, name: s.name, email: s.email, status: s.status, openedAt: s.openedAt, signedAt: s.signedAt })) });
 
@@ -72,9 +74,9 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
   });
   route('GET', '/api/office-sign/templates', async (ctx) => {
     needAdmin(ctx); await assertAccess();
-    return { templates: (await call('GET', '/templates')).filter((t) => t.digital).map((t) => ({ id: t.id, name: t.name, title: t.title, kind: t.kind, fields: t.fields })) };
+    return { templates: list(await call('GET', '/templates')).filter((t) => t.digital).map((t) => ({ id: t.id, name: t.name, title: t.title, kind: t.kind, fields: t.fields })) };
   });
-  route('GET', '/api/office-sign/envelopes', async (ctx) => { needAdmin(ctx); await assertAccess(); return { envelopes: (await call('GET', '/envelopes')).map(short) }; });
+  route('GET', '/api/office-sign/envelopes', async (ctx) => { needAdmin(ctx); await assertAccess(); return { envelopes: list(await call('GET', '/envelopes')).map(short) }; });
   route('POST', '/api/office-sign/send', async (ctx) => {
     const u = needAdmin(ctx);
     cfg(); assertOpen(localLock());

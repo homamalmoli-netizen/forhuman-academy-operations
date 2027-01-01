@@ -136,17 +136,19 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
   // Filiale ↔ POS-Filiale. Nur Filialen, die das POS für diesen Schlüssel nennt; jede POS-Filiale höchstens einmal.
   route('PUT', '/api/branches/:id/pos-store', async (ctx) => {
     const u = needAdmin(ctx);
-    const br = db.prepare('SELECT id, company_id, pos_store_id FROM branches WHERE id = ? AND active = 1').get(Number(ctx.params.id));
+    const br = db.prepare('SELECT id, company_id, pos_rev FROM branches WHERE id = ? AND active = 1').get(Number(ctx.params.id));
     if (!br) throw notFound();
     const v = ctx.body.pos_store_id;
     if (v !== null) {
       if (!Number.isInteger(v)) throw bad('pos_store_id');
       const i = await info(br.company_id);
       if (!i.stores.some((s) => s.id === v)) throw bad('pos_store_id', 'Diese POS-Filiale gehört nicht zum Schlüssel der Gesellschaft');
-      if (db.prepare('SELECT 1 FROM branches WHERE company_id = ? AND pos_store_id = ? AND id <> ?').get(br.company_id, v, br.id)) throw new HttpError(409, 'duplicate', 'POS-Filiale ist schon einer anderen Filiale zugeordnet');
     }
     tx(db, () => {
-      const from = db.prepare('SELECT pos_store_id FROM branches WHERE id = ?').get(br.id).pos_store_id; // Stand jetzt, nicht vor dem Abruf beim POS
+      // Stand jetzt, nicht vor dem Abruf beim POS: Hat die Filiale inzwischen Gesellschaft, Kasse oder Zuordnung gewechselt (pos_rev), gilt die geprüfte Nummer nicht mehr
+      const cur = db.prepare('SELECT company_id, pos_store_id, pos_rev, active FROM branches WHERE id = ?').get(br.id), from = cur?.pos_store_id;
+      if (!cur?.active || cur.company_id !== br.company_id || cur.pos_rev !== br.pos_rev) throw new HttpError(409, 'pos_changed', 'Filiale oder Kasse wurde gerade umgestellt. Es wurde nichts gespeichert. Bitte die Seite neu laden und noch einmal zuordnen.');
+      if (v !== null && db.prepare('SELECT 1 FROM branches WHERE company_id = ? AND pos_store_id = ? AND id <> ?').get(br.company_id, v, br.id)) throw new HttpError(409, 'duplicate', 'POS-Filiale ist schon einer anderen Filiale zugeordnet');
       db.prepare('UPDATE branches SET pos_store_id = ? WHERE id = ?').run(v, br.id);
       if (from !== v) detachCounts(db, br.id, u.id);
       audit(db, { actor: u.id, branch: br.id, action: 'pos_store', entity: 'branch', id: br.id, payload: { from, to: v } });

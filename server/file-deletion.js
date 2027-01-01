@@ -11,7 +11,8 @@ import { audit, tx } from './db.js';
 // Gleichnamige Dateien liegen auch in Kopien. Dann bestätigt ihn der Betreiber einmal ausdrücklich; bis dahin warten alle Löschungen.
 const MARKE = '.ordner-kennung', KEY = 'upload_dir_id', stored = (db) => db.prepare('SELECT value FROM settings WHERE key = ?').get(KEY)?.value;
 const knowsFiles = (db) => !!db.prepare('SELECT 1 FROM media WHERE purged_at IS NULL UNION ALL SELECT 1 FROM file_deletions LIMIT 1').get();
-const setMark = (db, uploadDir) => { const id = randomUUID(); writeFileSync(join(uploadDir, MARKE), id); db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run(KEY, id); };
+// Nie überschreiben (wx): Eine vorhandene Kennung gehört zu einer anderen Datenbank, deren Löschungen sonst für immer warten
+const setMark = (db, uploadDir) => { const id = randomUUID(); db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run(KEY, id); writeFileSync(join(uploadDir, MARKE), id, { flag: 'wx' }); };
 export function markUploadDir(db, uploadDir) {
   try {
     tx(db, () => { // Sperre: Starten zwei Prozesse zugleich, vergibt nur einer die Kennung
@@ -19,7 +20,7 @@ export function markUploadDir(db, uploadDir) {
       if (knowsFiles(db)) { console.error('Datei-Ordner noch nicht bestätigt – Löschungen warten. Bitte in der Verwaltung unter „Benutzer & Filialen → Datenschutz“ den Ordner prüfen und bestätigen.'); return; }
       setMark(db, uploadDir);
     });
-  } catch (e) { console.error(`Datei-Ordner nicht beschreibbar (${e?.code || 'Fehler'}) – Löschungen warten, die App läuft weiter`); }
+  } catch (e) { if (e?.code === 'EEXIST') return console.error('Datei-Ordner gehört schon zu einer anderen Datenbank – bitte DATABASE_FILE und UPLOAD_DIR prüfen. Löschungen warten, die App läuft weiter'); console.error(`Datei-Ordner nicht beschreibbar (${e?.code || 'Fehler'}) – Löschungen warten, die App läuft weiter`); }
 }
 /** Stand für den Betreiber: bestätigt, noch offen oder falscher Ordner; bei „offen“, wie viele bekannte Dateien hier liegen (Name und Größe). */
 export function uploadDirState(db, uploadDir) {
