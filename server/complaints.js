@@ -2,6 +2,7 @@
 // Die Person wählt Stufe und damit genau die Menschen, die sie mit Namen sieht. Dieser Leserkreis wird beim Senden festgeschrieben (complaint_readers):
 // Niemand kommt später von selbst dazu, auch nicht durch eine neue Rolle. Wer seine Rolle verliert, liest nicht mehr. Ist niemand übrig, erfährt es die Person und wählt neu.
 // Wer die Meldung geschrieben hat, sieht sie nur, solange niemand anderes seinen Zugang neu gesetzt hat (users.login_epoch): Sonst könnte eine Leitung über „Passwort zurücksetzen“ mitlesen.
+// Dasselbe gilt für die Lesenden: Setzt jemand anderes ihren Zugang neu, fallen sie aus dem Kreis, bis die Person sie neu wählt.
 // Meldungen und Protokoll verraten nichts: Hinweise gehen nur an die Lesenden persönlich, Adressen enthalten eine zufällige Kennung. Anonym ist das nicht, das sagt auch die Oberfläche.
 import { randomBytes } from 'node:crypto';
 import { tx, audit } from './db.js';
@@ -23,8 +24,8 @@ function group(db, level, branch, category, author) {
     : level === 'company' ? admins.filter((a) => category !== 'lead' || !leads.some((l) => l.id === a.id)) : category === 'lead' ? [] : [...leads, ...admins];
   return [...new Map(list.filter((p) => p.id !== author).map((p) => [p.id, p])).values()].sort((a, b) => a.id - b.id);
 }
-/** Wer diese Beschwerde jetzt lesen darf: festgeschrieben und weiterhin in der Rolle */
-const readersOf = (db, c) => { const fixed = new Set(db.prepare('SELECT user_id FROM complaint_readers WHERE complaint_id = ?').all(c.id).map((r) => r.user_id)); return group(db, c.level, c.branch_id, c.category, c.user_id).filter((p) => fixed.has(p.id)); };
+/** Wer diese Beschwerde jetzt lesen darf: festgeschrieben, weiterhin in der Rolle, und niemand anderes hat seither ihren Zugang neu gesetzt */
+const readersOf = (db, c) => { const fixed = new Set(db.prepare('SELECT r.user_id FROM complaint_readers r JOIN users u ON u.id = r.user_id AND u.login_epoch = r.epoch WHERE r.complaint_id = ?').all(c.id).map((r) => r.user_id)); return group(db, c.level, c.branch_id, c.category, c.user_id).filter((p) => fixed.has(p.id)); };
 
 /** Stündlich: Bei offenen Beschwerden ohne verbliebene Lesende die Person einmal bitten, neu zu wählen. Nie still weitergeben. */
 export const remindOrphans = (db) => tx(db, () => {
@@ -49,7 +50,7 @@ export function registerComplaints({ route, db, needUser, needBranch, HttpError,
     if (!list.length || JSON.stringify(ids) !== JSON.stringify(list.map((p) => p.id))) throw new HttpError(409, 'complaint_readers', 'Wer mitlesen kann, hat sich gerade geändert. Es wurde nichts gesendet. Bitte den Text kopieren, die Seite neu laden und neu wählen.');
     return list;
   };
-  const fix = (id, list) => { db.prepare('DELETE FROM complaint_readers WHERE complaint_id = ?').run(id); for (const p of list) db.prepare('INSERT INTO complaint_readers (complaint_id, user_id) VALUES (?,?)').run(id, p.id); };
+  const fix = (id, list) => { db.prepare('DELETE FROM complaint_readers WHERE complaint_id = ?').run(id); for (const p of list) db.prepare('INSERT INTO complaint_readers (complaint_id, user_id, epoch) VALUES (?,?,?)').run(id, p.id, epoch(p.id)); };
 
   const load = (ctx) => {
     const u = needUser(ctx), c = db.prepare('SELECT c.*, b.name AS branch FROM complaints c JOIN branches b ON b.id = c.branch_id WHERE c.ref = ?').get(String(ctx.params.ref));
@@ -83,7 +84,8 @@ export function registerComplaints({ route, db, needUser, needBranch, HttpError,
       if (!above(level, lowest(u.id, branch)) || (category === 'lead' && level === 'branch')) throw new HttpError(409, 'complaint_level', 'Diese Auswahl geht hier nicht, sonst könnte eine betroffene Person mitlesen. Bitte eine höhere Stelle wählen.');
       const list = chosen(ctx, level, branch, category, u.id), mark = epoch(u.id), at = now();
       // Zweimal abgeschickt: nicht doppelt anlegen
-      const twin = db.prepare("SELECT c.ref FROM complaints c JOIN complaint_messages m ON m.complaint_id = c.id WHERE c.user_id = ? AND c.author_epoch = ? AND c.level = ? AND c.category = ? AND m.body = ? AND c.created_at > ?").get(u.id, mark, level, category, body, new Date(Date.now() - 120e3).toISOString());
+      const twin = db.prepare("SELECT c.id, c.ref FROM complaints c JOIN complaint_messages m ON m.complaint_id = c.id WHERE c.user_id = ? AND c.author_epoch = ? AND c.branch_id = ? AND c.level = ? AND c.category = ? AND m.body = ? AND c.created_at > ?").all(u.id, mark, branch, level, category, body, new Date(Date.now() - 120e3).toISOString())
+        .find((x) => JSON.stringify(db.prepare('SELECT user_id FROM complaint_readers WHERE complaint_id = ? ORDER BY user_id').all(x.id).map((r) => r.user_id)) === JSON.stringify(list.map((p) => p.id)));
       if (twin) return { ok: true, id: twin.ref };
       if (db.prepare("SELECT COUNT(*) AS n FROM complaints WHERE user_id = ? AND author_epoch = ? AND status <> 'closed'").get(u.id, mark).n >= MAX_OPEN) throw new HttpError(409, 'complaint_limit', `Es sind schon ${MAX_OPEN} Meldungen offen. Bitte dort weiterschreiben.`);
       const c = { ref: randomBytes(15).toString('base64url'), branch_id: branch, user_id: u.id, level, category, author_epoch: mark };
@@ -111,7 +113,7 @@ export function registerComplaints({ route, db, needUser, needBranch, HttpError,
     const author = db.prepare('SELECT display_name AS n, active FROM users WHERE id = ?').get(c.user_id), active = readers.map((p) => p.id), low = mine ? lowest(u.id, c.branch_id) : null;
     return { ...head(c), mine, name: author.n, readers: readers.map((p) => p.name), orphan: !readers.length,
       // Für die Lesenden: Die Person kommt gerade nicht an diese Beschwerde
-      author_state: mine ? 'ok' : !author.active ? 'inactive' : reachable(c) ? 'ok' : 'locked',
+      author_state: mine ? 'ok' : !author.active ? 'inactive' : reachable(c) ? 'ok' : 'locked', ...(mine ? {} : { author_mark: epoch(c.user_id) }),
       raise_to: mine ? LEVELS.filter((l) => above(l, c.level) && above(l, low)).map((l) => option(l, group(db, l, c.branch_id, c.category, c.user_id))).filter((o) => o.readers.length && (o.level !== c.level || JSON.stringify(o.reader_ids) !== JSON.stringify(active))) : [],
       messages: db.prepare('SELECT m.kind, m.body, m.created_at, m.author_id, x.display_name AS by FROM complaint_messages m JOIN users x ON x.id = m.author_id WHERE m.complaint_id = ? ORDER BY m.id').all(c.id).map(({ author_id, ...m }) => ({ ...m, own: author_id === u.id })) };
   });
@@ -130,6 +132,8 @@ export function registerComplaints({ route, db, needUser, needBranch, HttpError,
   // Zugang der Person wurde neu gesetzt: Wer die Beschwerde ohnehin liest, schaltet sie nach persönlicher Rückfrage wieder frei
   route('POST', '/api/complaints/:ref/unlock', (ctx) => tx(db, () => {
     const { u, c, mine } = load(ctx); if (mine || c.user_id === u.id) throw notFound();
+    // Code noch nicht eingelöst oder seit dem Ansehen wieder ein neuer: Es könnte ihn noch jemand anderes einlösen
+    if (Number(ctx.body.mark) !== epoch(c.user_id) || !db.prepare('SELECT 1 FROM users WHERE id = ? AND active = 1 AND password_hash IS NOT NULL').get(c.user_id)) throw new HttpError(409, 'complaint_unlock', 'Noch nicht möglich: Der neue Code ist noch nicht eingelöst oder wurde gerade wieder erneuert. Bitte warten, bis die Person ein eigenes Passwort hat, dann die Seite neu laden.');
     db.prepare('UPDATE complaints SET author_epoch = ?, orphan_told = 0 WHERE id = ?').run(epoch(c.user_id), c.id); log('unlock', c); tellAuthor({ ...c, author_epoch: epoch(c.user_id) });
     return { ok: true };
   }));
@@ -138,6 +142,6 @@ export function registerComplaints({ route, db, needUser, needBranch, HttpError,
   route('GET', '/api/complaints', (ctx) => {
     const u = needUser(ctx), rows = db.prepare(`SELECT c.*, b.name AS branch, k.name AS company, x.display_name AS name FROM complaint_readers r JOIN complaints c ON c.id = r.complaint_id JOIN branches b ON b.id = c.branch_id JOIN companies k ON k.id = b.company_id JOIN users x ON x.id = c.user_id
       WHERE r.user_id = ? ORDER BY CASE c.status WHEN 'closed' THEN 1 ELSE 0 END, c.updated_at DESC, c.id DESC`).all(u.id);
-    return { list: rows.filter((c) => readersOf(db, c).some((p) => p.id === u.id)).map((c) => ({ ...head(c), name: c.name, company: c.company })) };
+    return { list: rows.filter((c) => readersOf(db, c).some((p) => p.id === u.id)).map((c) => ({ ...head(c), name: c.name, company: c.company, locked: c.status !== 'closed' && !reachable(c) })) };
   });
 }

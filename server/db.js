@@ -1729,7 +1729,7 @@ const MIGRATIONS = [
   CREATE TRIGGER login_epoch_invite AFTER INSERT ON invites WHEN NEW.created_by <> NEW.user_id
   BEGIN
     UPDATE users SET login_epoch = login_epoch + 1 WHERE id = NEW.user_id;
-    DELETE FROM notifications WHERE kind = 'complaint' AND user_id = NEW.user_id AND audience = 'staff'; -- verriete sonst, dass es eine Beschwerde gibt
+    DELETE FROM notifications WHERE kind = 'complaint' AND user_id = NEW.user_id; -- verriete sonst, dass es eine Beschwerde gibt
   END;
   CREATE TABLE complaints (
     id INTEGER PRIMARY KEY,
@@ -1748,7 +1748,7 @@ const MIGRATIONS = [
   CREATE INDEX complaints_user ON complaints(user_id);
   CREATE INDEX complaints_branch ON complaints(branch_id, status);
   -- Leserkreis, beim Senden festgeschrieben
-  CREATE TABLE complaint_readers (complaint_id INTEGER NOT NULL REFERENCES complaints(id), user_id INTEGER NOT NULL REFERENCES users(id), PRIMARY KEY (complaint_id, user_id)) WITHOUT ROWID;
+  CREATE TABLE complaint_readers (complaint_id INTEGER NOT NULL REFERENCES complaints(id), user_id INTEGER NOT NULL REFERENCES users(id), epoch INTEGER NOT NULL, PRIMARY KEY (complaint_id, user_id)) WITHOUT ROWID;
   CREATE INDEX complaint_readers_user ON complaint_readers(user_id);
   CREATE TABLE complaint_messages (
     id INTEGER PRIMARY KEY,

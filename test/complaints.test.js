@@ -61,10 +61,13 @@ test('Passwort zurücksetzen öffnet der Leitung keine Beschwerde; wer sie liest
   const code = (await m.post(`/api/staff/${konto}/reset`)).data.invite_code, falsch = s.client(); assert.equal((await falsch.post('/api/invite/redeem', { code, password: 'neues-passwort-1' })).status, 200);
   assert.equal(await liest(falsch, id), false); assert.equal((await falsch.post(`/api/complaints/${id}/message`, { text: 'im fremden Namen' })).status, 404); assert.equal((await falsch.post(`/api/complaints/${id}/unlock`)).status, 404);
   const sicht = [(await falsch.get(`/api/my/complaints?branch=${HALLE}`)).data.list, (await falsch.get(`/api/controls/mine?branch=${HALLE}`)).data.reminders.filter((x) => /Antwort/.test(x.message))]; assert.deepEqual(sicht, [[], []], 'auch nicht, dass es eine gibt');
-  assert.equal((await g.get(`/api/complaints/${id}`)).data.author_state, 'locked'); await g.post(`/api/complaints/${id}/message`, { text: 'noch eine (fiktiv)' }); assert.deepEqual((await falsch.get(`/api/controls/mine?branch=${HALLE}`)).data.reminders.filter((x) => /Antwort/.test(x.message)), []);
-  for (const c of [m, admin]) assert.equal((await c.post(`/api/complaints/${id}/unlock`)).status, 404); assert.equal((await g.post(`/api/complaints/${id}/unlock`)).status, 200); assert.equal(await liest(falsch, id), true);
+  assert.equal((await g.get(`/api/complaints/${id}`)).data.author_state, 'locked'); assert.equal((await g.get('/api/complaints')).data.list[0].locked, true); const mark = async () => (await g.get(`/api/complaints/${id}`)).data.author_mark; await g.post(`/api/complaints/${id}/message`, { text: 'noch eine (fiktiv)' }); assert.deepEqual((await falsch.get(`/api/controls/mine?branch=${HALLE}`)).data.reminders.filter((x) => /Antwort/.test(x.message)), []);
+  for (const c of [m, admin]) assert.equal((await c.post(`/api/complaints/${id}/unlock`)).status, 404); 
+  // Zu früh: Solange der Code offen ist, könnte ihn noch die Leitung einlösen; und nur, was die lesende Person gesehen hat
+  const alt = await mark(), c2 = (await m.post(`/api/staff/${konto}/reset`)).data.invite_code; for (const x of [alt, await mark()]) assert.equal((await g.post(`/api/complaints/${id}/unlock`, { mark: x })).data.error, 'complaint_unlock');
+  assert.equal((await falsch.post('/api/invite/redeem', { code: c2, password: 'neues-passwort-1' })).status, 200); assert.equal((await g.post(`/api/complaints/${id}/unlock`, { mark: alt })).data.error, 'complaint_unlock'); assert.equal((await g.post(`/api/complaints/${id}/unlock`, { mark: await mark() })).status, 200); assert.equal(await liest(falsch, id), true);
   // Selbst geändertes Passwort sperrt nichts
-  assert.equal((await falsch.post('/api/password', { current: 'neues-passwort-1', password: 'neues-passwort-2' })).status < 500, true); assert.equal(db.prepare('SELECT login_epoch n FROM users WHERE id = ?').get(konto).n, 1);
+  assert.equal((await falsch.post('/api/password', { current: 'neues-passwort-1', password: 'neues-passwort-2' })).status < 500, true); assert.equal(db.prepare('SELECT login_epoch n FROM users WHERE id = ?').get(konto).n, 2);
 }));
 
 test('Meldungen und Protokoll verraten nichts an andere', mit(async ({ db, uid, e, lead, m, g, admin, neu }) => {
@@ -94,4 +97,21 @@ test('Angaben, Grenze und Kontolöschung; fremde Gesellschaft ist ausgeschlossen
   db.prepare('DELETE FROM memberships WHERE branch_id = ? AND user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?)').run(LEUNA, HALLE); emptyBranch(db, LEUNA); assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 200); assert.equal((await admin.req('PUT', `/api/companies/${cid}/admins/${chefin}`)).status, 200);
   const g2 = await s.client().as('manager_leuna'); assert.equal(await liest(g2, erste), false); assert.deepEqual((await g2.get('/api/complaints')).data.list, []); assert.equal((await admin.req('PUT', `/api/branches/${HALLE}/company`, { company_id: cid })).data.error, 'branch_in_use');
   const id = uid('demo.mitarbeiter.halle'); await m.post(`/api/staff/${id}/active`, { active: false }); assert.equal(deleteExpiredAccounts(db, s.uploadDir, new Date(Date.now() + 91 * 86_400_000)), 1); assert.equal((await m.get(`/api/complaints/${erste}`)).data.name, 'Gelöschtes Konto');
+}));
+
+test('Auch über das Konto einer lesenden Person liest niemand mit; die Person wählt neu', mit(async ({ s, db, chefin, e, g, admin, neu, hoch, liest, inListe }) => {
+  const id = (await neu(e, { level: 'company' })).data.id, code = (await admin.post(`/api/staff/${chefin}/reset`)).data.invite_code, falsch = s.client(); assert.equal((await falsch.post('/api/invite/redeem', { code, password: 'neues-passwort-1' })).status, 200);
+  assert.deepEqual([await liest(falsch, id), await inListe(falsch, id)], [false, false]); for (const p of ['message', 'unlock']) assert.equal((await falsch.post(`/api/complaints/${id}/${p}`, { text: 'x', mark: 0 })).status, 404);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE kind = 'complaint' AND user_id = ?").get(chefin).n, 0, 'auch kein Hinweis'); assert.equal(await liest(g, id), false);
+  const d = (await e.get(`/api/complaints/${id}`)).data; assert.equal(d.orphan, true); assert.deepEqual(d.raise_to.map((x) => x.level), ['company', 'operator']); assert.equal((await hoch(e, id, 'company')).status, 200); assert.equal(await liest(falsch, id), true, 'neu gewählt');
+}));
+
+test('Neu wählen ersetzt den Kreis, nie unter die erlaubte Stufe; Erinnerung nur einmal und nicht bei neu gesetztem Zugang; gleicher Text an andere Lesende ist eine neue Beschwerde', mit(async ({ db, uid, e, m, lead, admin, neu, wer, liest, inListe }) => {
+  const sf = uid('demo.schichtfuehrer.halle'), rolle = (an) => db.prepare(an ? "INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,'manager')" : "DELETE FROM memberships WHERE user_id = ? AND branch_id = ? AND role = 'manager'").run(sf, HALLE), konto = uid('demo.mitarbeiter.halle');
+  rolle(true); const gleich = { text: 'Derselbe Text an andere (fiktiv)' }, a = (await neu(e, gleich)).data.id; rolle(false); const b = (await neu(e, gleich)).data.id; assert.notEqual(a, b);
+  assert.deepEqual([await liest(lead, a), await inListe(lead, a)], [false, false], 'Rolle verloren'); assert.equal((await e.post(`/api/complaints/${a}/raise`, { level: 'branch', readers: await wer(e, HALLE, 'team', 'branch') })).status, 200); rolle(true); assert.deepEqual([await liest(lead, a), await inListe(lead, a), await liest(m, a)], [false, false, true], 'bei der Neuwahl nicht mehr dabei');
+  rolle(false); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,'manager')").run(konto, HALLE); assert.equal((await e.post(`/api/complaints/${a}/raise`, { level: 'branch', readers: [uid('demo.leitung.halle')] })).data.error, 'level', 'inzwischen selbst Leitung'); db.prepare("DELETE FROM memberships WHERE user_id = ? AND role = 'manager'").run(konto);
+  const leer = () => db.prepare("SELECT COUNT(*) n FROM notifications WHERE message LIKE '%Entscheidung%'").get().n, o = (await neu(e, { level: 'operator' })).data.id; db.prepare("UPDATE users SET login_epoch = login_epoch + 1 WHERE username = 'demo.admin'").run();
+  db.prepare('UPDATE users SET login_epoch = login_epoch + 1 WHERE id = ?').run(konto); remindOrphans(db); assert.equal(leer(), 0, 'Zugang neu gesetzt: kein Hinweis'); db.prepare('UPDATE users SET login_epoch = login_epoch - 1 WHERE id = ?').run(konto);
+  remindOrphans(db); assert.equal(leer(), 1); db.prepare("UPDATE notifications SET read_at = 'x' WHERE message LIKE '%Entscheidung%'").run(); remindOrphans(db); assert.equal(leer(), 1, 'nur einmal, auch nach dem Lesen'); assert.ok(o && admin);
 }));
