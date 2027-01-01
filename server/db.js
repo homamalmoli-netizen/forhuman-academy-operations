@@ -1576,7 +1576,7 @@ const MIGRATIONS = [
   BEGIN
     UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id = NEW.user_id AND used_at IS NULL AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL;
     DELETE FROM sessions WHERE user_id = NEW.user_id AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL AND (SELECT is_admin FROM users WHERE id = NEW.user_id) = 0;
-    UPDATE users SET password_hash = NULL, must_change_password = 1 WHERE id = NEW.user_id AND home_company_id IS NOT NULL AND is_admin = 0;
+    UPDATE users SET password_hash = NULL WHERE id = NEW.user_id AND home_company_id IS NOT NULL AND is_admin = 0;
     UPDATE users SET home_company_id = (SELECT company_id FROM branches WHERE id = NEW.branch_id) WHERE id = NEW.user_id;
   END;
   CREATE TRIGGER home_company_admin AFTER INSERT ON company_admins
@@ -1584,13 +1584,14 @@ const MIGRATIONS = [
   BEGIN
     UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id = NEW.user_id AND used_at IS NULL AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL;
     DELETE FROM sessions WHERE user_id = NEW.user_id AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL AND (SELECT is_admin FROM users WHERE id = NEW.user_id) = 0;
-    UPDATE users SET password_hash = NULL, must_change_password = 1 WHERE id = NEW.user_id AND home_company_id IS NOT NULL AND is_admin = 0;
+    UPDATE users SET password_hash = NULL WHERE id = NEW.user_id AND home_company_id IS NOT NULL AND is_admin = 0;
     UPDATE users SET home_company_id = NEW.company_id WHERE id = NEW.user_id;
   END;
   CREATE TRIGGER home_branch_move AFTER UPDATE OF company_id ON branches WHEN OLD.company_id IS NOT NEW.company_id
   BEGIN
     UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (SELECT user_id FROM memberships WHERE branch_id = NEW.id);
     DELETE FROM sessions WHERE user_id IN (SELECT m.user_id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.branch_id = NEW.id AND u.is_admin = 0);
+    UPDATE users SET password_hash = NULL WHERE is_admin = 0 AND id IN (SELECT user_id FROM memberships WHERE branch_id = NEW.id);
     UPDATE users SET home_company_id = NEW.company_id WHERE id IN (SELECT user_id FROM memberships WHERE branch_id = NEW.id);
   END;
   -- Zuordnungsstand zur Kasse: zählt bei jeder Umstellung hoch und kehrt nie zurück (auch nicht beim Zurückkoppeln)

@@ -386,7 +386,11 @@ test('Filiale wechselt die Gesellschaft: Anmeldungen ihrer Mitglieder enden, and
   try {
     const admin = await srv.client().as('admin'); trainerOutOfLeuna(srv.db); const cid = (await admin.post('/api/companies', { name: 'Gesellschaft C (fiktiv)', kind: 'franchise' })).data.id;
     const anlegen = async (branch, username) => { const i = (await admin.post('/api/staff', { branch, role: 'employee', username, display_name: 'Fiktiv' })).data, c = srv.client(); assert.equal((await c.post('/api/invite/redeem', { code: i.invite_code, password: 'fiktives-passwort-1' })).status, 200); return c; };
-    const l = await anlegen(LEUNA, 'sitzung.leuna'), h = await anlegen(HALLE, 'sitzung.halle'); assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 200);
-    assert.deepEqual([(await l.get('/api/staff?branch=2')).status, (await h.get('/api/staff?branch=1')).status], [401, 403]);
+    const l = await anlegen(LEUNA, 'sitzung.leuna'), h = await anlegen(HALLE, 'sitzung.halle'), w = await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid }); assert.equal(w.status, 200); assert.ok(w.data.new_codes_needed >= 1);
+    const login = async (username) => (await srv.client().post('/api/login', { username, password: 'fiktives-passwort-1' })).status; assert.deepEqual([await login('sitzung.leuna'), await login('sitzung.halle')], [401, 200], 'Passwort der alten Gesellschaft verfällt');
+    // Gesellschafts-Admin aus einer anderen Gesellschaft: braucht einen neuen Code, der Betreiber kann ihn erzeugen
+    const hid = srv.db.prepare("SELECT id FROM users WHERE username = 'sitzung.halle'").get().id; await admin.req('PUT', `/api/staff/${hid}/roles`, { branch: HALLE, roles: [] }); const g = await admin.req('PUT', `/api/companies/${cid}/admins/${hid}`); assert.deepEqual([g.status, g.data.new_code_needed, await login('sitzung.halle')], [200, true, 401]);
+    const neu = (await admin.post(`/api/staff/${hid}/reset`)).data; assert.equal((await srv.client().post('/api/invite/redeem', { code: neu.invite_code, password: 'fiktives-passwort-2' })).status, 200);
+    assert.deepEqual([(await l.get('/api/staff?branch=2')).status, (await h.get('/api/staff?branch=1')).status], [401, 401]);
   } finally { await srv.close(); }
 });

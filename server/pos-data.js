@@ -366,10 +366,10 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   }
   /** Bestand der Gesellschaft dieser Filiale neu holen; false, wenn die Kasse nicht antwortet */
   const refreshStock = async (branchId) => { try { const cid = companyOf(branchId); enabled(cid); await syncStock(cid, null); return true; } catch { return false; } };
-  /** Kassenartikel sind für die Tagesinventur gewählt, der Bestand der Kasse fehlt aber gerade (z. B. direkt nach einem Schlüsselwechsel) */
-  const stockMissing = (branchId) => {
+  /** Filiale ist gekoppelt und Kassenartikel sind für die Tagesinventur gewählt: Die Zählung gehört an die Kasse */
+  const dailyExpected = (branchId) => {
     const b = db.prepare('SELECT company_id, pos_store_id FROM branches WHERE id = ?').get(branchId);
-    return !!b?.pos_store_id && !!conn(b.company_id)?.enabled && selected(b.company_id).length > 0 && !db.prepare('SELECT 1 FROM pos_stock WHERE branch_id = ? LIMIT 1').get(branchId);
+    return !!b?.pos_store_id && !!conn(b.company_id)?.enabled && selected(b.company_id).length > 0;
   };
-  return { refreshStock, stockMissing, syncShifts, syncStock, pushTraining, resendCounts, dailyList, proposeDaily };
+  return { refreshStock, dailyExpected, syncShifts, syncStock, pushTraining, resendCounts, dailyList, proposeDaily };
 }

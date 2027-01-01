@@ -467,6 +467,9 @@ test('Schlüsselwechsel, während die Kasse nicht erreichbar ist: Tagesinventur 
     const d = (await t.lead.get(`/api/daily?branch=${HALLE}&shift=early`)).data; assert.equal(d.source, 'academy');
     const r = await t.lead.post('/api/daily', { branch: HALLE, shift: 'early', source: 'academy', date: d.date, submit: true, lines: d.items.map((i) => ({ item_id: i.item_id, counted: 1 })) }); assert.deepEqual([r.status, r.data.pos], [200, 'no_stock']);
     assert.equal(t.db.prepare("SELECT COUNT(*) n FROM notifications WHERE branch_id = ? AND message LIKE '%ging nicht an die Kasse%'").get(HALLE).n, 1);
+    // Entwurf ohne Bestand begonnen, Bestand kommt vor der Abgabe zurück: trotzdem gemeldet
+    const late = (submit) => t.lead.post('/api/daily', { branch: HALLE, shift: 'late', source: 'academy', submit, lines: d.items.map((i) => ({ item_id: i.item_id, counted: 1 })) }); assert.equal((await late(false)).status, 200);
+    t.pos.state.mode = 'ok'; await t.admin.req('PUT', '/api/pos/connections/1', { key: KEY, enabled: true }); assert.ok(t.db.prepare('SELECT COUNT(*) n FROM pos_stock').get().n > 0); assert.equal((await late(true)).data.pos, 'no_stock');
   } finally { await t.close(); }
 });
 

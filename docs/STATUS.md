@@ -285,7 +285,7 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 | 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Update einer gefüllten Datenbank `test/migration.test.js`; Handy und Tablet `e2e/tablet.mjs` |
 
 **Korrekturen aus der ChatGPT-Prüfung Runde 3 (01.01.2027, Migration 40):**
-- Kommt ein Konto in eine andere Gesellschaft, auf welchem Weg auch immer, verfallen offene Einladungs-/Reset-Codes, Anmeldungen und das Passwort; ohne Rolle lässt sich kein Code einlösen. Beim Wechsel einer ganzen Filiale verfallen Codes und Anmeldungen, das Passwort bleibt.
+- Kommt ein Konto in eine andere Gesellschaft, auf welchem Weg auch immer, verfallen offene Einladungs-/Reset-Codes, Anmeldungen und das Passwort; ohne Rolle lässt sich kein Code einlösen. Das gilt auch beim Wechsel einer ganzen Filiale. Neue Codes erzeugt der Betreiber unter Benutzer & Filialen („Neuer Code“).
 - Den Datei-Ordner kennzeichnet die App nur noch bei einer neuen Installation selbst. Gibt es schon Dateien, bestätigt ihn der Betreiber einmal (Benutzer & Filialen → Datenschutz); bis dahin wird nichts gelöscht.
 - Digital Office: Auch Vorlagen, Vertragsliste, PDF und Zurückziehen nur bei nachgewiesener Zuordnung der Gesellschaft.
 - Zählungen tragen den Zuordnungsstand zur Kasse: Nach jeder Umstellung (Filiale, Adresse, Schlüssel), auch nach dem Zurückkoppeln, wird neu gezählt. Eine Seite vom Vortag wird abgelehnt.

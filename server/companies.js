@@ -108,13 +108,15 @@ export function registerCompanies({ route, db, needUser, needAdmin, HttpError, b
         audit(db, { actor: u.id, branch: br.id, action: 'branch_company', entity: 'branch', id: br.id, payload: { from: br.company_id, to: c.id, pos_unlinked_ids: unlinked, invites_revoked: revoked } });
       });
     } catch (e) { throw mismatch(e, HttpError); }
-    return { ok: true, branch_id: br.id, company_id: c.id };
+    // Passwörter und Codes der Mitglieder sind verfallen (Trigger home_branch_move): so viele Personen brauchen einen neuen Code
+    const codes = c.id === br.company_id ? 0 : db.prepare('SELECT COUNT(DISTINCT m.user_id) AS n FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.branch_id = ? AND u.is_admin = 0 AND u.active = 1').get(br.id).n;
+    return { ok: true, branch_id: br.id, company_id: c.id, new_codes_needed: codes };
   });
 
   route('PUT', '/api/companies/:id/admins/:user', (ctx) => {
     const u = needAdmin(ctx);
     const c = company(ctx.params.id);
-    const t = db.prepare('SELECT id, is_admin FROM users WHERE id = ? AND active = 1').get(Number(ctx.params.user));
+    const t = db.prepare('SELECT id, is_admin, home_company_id FROM users WHERE id = ? AND active = 1').get(Number(ctx.params.user));
     if (!t) throw notFound();
     if (t.is_admin) throw bad('user', 'Der Betreiber sieht bereits alle Gesellschaften');
     try {
@@ -126,7 +128,7 @@ export function registerCompanies({ route, db, needUser, needAdmin, HttpError, b
       });
     } catch (e) { throw mismatch(e, HttpError); }
     audit(db, { actor: u.id, action: 'company_admin_add', entity: 'company', id: c.id, payload: { user_id: t.id } });
-    return view(company(c.id), true);
+    return { ...view(company(c.id), true), ...(t.home_company_id !== null && t.home_company_id !== c.id ? { new_code_needed: true } : {}) };
   });
 
   route('DELETE', '/api/companies/:id/admins/:user', (ctx) => {

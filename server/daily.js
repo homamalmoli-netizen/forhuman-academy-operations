@@ -167,9 +167,9 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
       submittedAt = now.toISOString();
       return { ok: true, on_time: onTime, count_id: id };
     });
-    // Gezählt nach der Liste der Academy, obwohl Kassenartikel gewählt sind: gilt hier, geht aber nicht an die Kasse – nie still
-    if (!pos && submit && posData().stockMissing(branchId)) {
-      notify(db, branchId, 'daily_inventory', 'Die Tagesinventur ging nicht an die Kasse: Der Bestand der Kasse fehlte beim Zählen. Bitte unter „Kasse“ den Bestand neu holen und die Kassenartikel zählen.', `daily:${out.count_id}`);
+    // Gezählt nach der Liste der Academy, obwohl Kassenartikel gewählt sind (Bestand der Kasse fehlte beim Beginn der Zählung): gilt hier, geht aber nicht an die Kasse – nie still
+    if (!pos && submit && posData().dailyExpected(branchId)) {
+      notify(db, branchId, 'daily_inventory', 'Die Tagesinventur ging nicht an die Kasse: Der Bestand der Kasse fehlte beim Zählen. In der Academy ist sie abgeschlossen. Bitte den Bestand neu holen und die Kassenartikel bei Bedarf einzeln zählen.', `daily:${out.count_id}`);
       return { ...out, pos: 'no_stock' };
     }
     if (!pos || !submit) return out;

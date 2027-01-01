@@ -24,8 +24,9 @@ export function markUploadDir(db, uploadDir) {
 /** Stand für den Betreiber: bestätigt, noch offen oder falscher Ordner; bei „offen“, wie viele bekannte Dateien hier liegen (Name und Größe). */
 export function uploadDirState(db, uploadDir) {
   if (stored(db)) return { state: isRightFolder(db, uploadDir) ? 'ok' : 'wrong' };
-  const files = db.prepare('SELECT storage_key, size FROM media WHERE purged_at IS NULL ORDER BY id').all();
-  const here = (m) => { try { return statSync(join(uploadDir, m.storage_key)).size === m.size; } catch { return false; } };
+  // Auch Dateien, die noch auf ihre Löschung warten, müssen hier liegen: Im falschen Ordner gälten sie sonst als schon gelöscht
+  const files = db.prepare('SELECT storage_key, size FROM media WHERE purged_at IS NULL UNION SELECT f.storage_key, m.size FROM file_deletions f LEFT JOIN media m ON m.storage_key = f.storage_key').all();
+  const here = (m) => { try { const size = statSync(join(uploadDir, m.storage_key)).size; return m.size === null || size === m.size; } catch { return false; } };
   return { state: 'unconfirmed', path: resolve(uploadDir), known: files.length, found: files.filter(here).length, waiting: db.prepare('SELECT COUNT(*) AS n FROM file_deletions').get().n };
 }
 /** Der Betreiber bestätigt genau den gesehenen Stand (Pfad und Zahlen). Fehlen bekannte Dateien (z. B. nach einem alten Datenträgerschaden), muss er das

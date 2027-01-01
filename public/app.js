@@ -2488,14 +2488,16 @@ function controlSection(d) {
 }
 
 async function mUsers() {
+  const inv = S.lastInvite; S.lastInvite = null;
   const [users, branches, settings, companies, posConns, control, kept] = await Promise.all([get('/api/admin/users'), get('/api/branches'), get('/api/admin/settings'), get('/api/companies'), get('/api/pos/connections'), get('/api/control/couplings'), get('/api/admin/retained')]);
   S.pos = S.pos || { stores: {}, preview: {}, invites: null };
   const roleName = { employee: 'Mitarbeiter', shift_lead: 'Schichtführer', trainer: 'Trainer', manager: 'Filialleitung' };
   const when = (t) => (t ? new Date(t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '–');
   const kindName = { own: 'Eigene Gesellschaft', franchise: 'Franchisenehmer' };
   const bn = Object.fromEntries(branches.map((b) => [b.id, b.name]));
-  return `<h1>${icon('user')} Benutzer & Filialen</h1><table class="tbl"><thead><tr><th>Name</th><th>Benutzer</th><th>Rollen</th></tr></thead><tbody>
-    ${users.map((u) => `<tr><td>${esc(u.display_name)}${u.pos_company_id ? ` <button class="small" data-action="pos-unlink" data-id="${u.id}" data-name="${esc(u.display_name)}">POS-Verknüpfung lösen</button>` : ''}</td><td>${esc(u.username)}</td><td>${u.is_admin ? 'Admin' : u.memberships.map((m) => `${esc(bn[m.branch_id])}: ${esc(m.role)}`).join(', ')}</td></tr>`).join('')}</tbody></table>
+  return `<h1>${icon('user')} Benutzer & Filialen</h1>${inv ? `<section class="card invite-card"><h2>${icon('lock')} Einladungscode für ${esc(inv.name || inv.username || '')}</h2><p class="invite-code">${esc(inv.invite_code)}</p>
+      <p class="note">Benutzer: <b>${esc(inv.username || '')}</b> · gültig bis ${fmtTime(inv.expires_at)}. Persönlich übergeben. Anmeldung: Startseite → „Mit Einladungscode anmelden“. Der Code wird nicht noch einmal angezeigt.</p></section>` : ''}<table class="tbl"><thead><tr><th>Name</th><th>Benutzer</th><th>Rollen</th></tr></thead><tbody>
+    ${users.map((u) => `<tr><td>${esc(u.display_name)}${u.pos_company_id ? ` <button class="small" data-action="pos-unlink" data-id="${u.id}" data-name="${esc(u.display_name)}">POS-Verknüpfung lösen</button>` : ''}${!u.is_admin && u.active ? ` <button class="small" data-action="staff-reset" data-id="${u.id}" data-name="${esc(u.display_name)}">Neuer Code</button>` : ''}</td><td>${esc(u.username)}</td><td>${u.is_admin ? 'Admin' : u.memberships.map((m) => `${esc(bn[m.branch_id])}: ${esc(m.role)}`).join(', ')}</td></tr>`).join('')}</tbody></table>
     <h2>Neuer Benutzer</h2><form data-submit="user-new" class="form"><div class="grid2"><label>Anzeigename<input name="display_name" required></label><label>Benutzername<input name="username" required pattern="[A-Za-z0-9._-]{3,40}"></label>
       <label>Startpasswort (min. 10 Zeichen)<input name="password" type="password" required minlength="10" autocomplete="new-password"></label>
       <label>Filiale<select name="branch_id">${branches.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>
@@ -2679,7 +2681,7 @@ document.addEventListener('click', async (ev) => {
     if (A === 'final-start') { const r = await post('/api/train/final/start', { branch: S.branch, lang: S.lang }); location.hash = `#/final/exam/${r.attempt_id}`; return; }
     if (A === 'train-start') { const r = await post(`/api/train/modules/${el.dataset.id}/start`, { branch: S.branch, lang: S.lang }); location.hash = `#/texam/${r.attempt_id}`; return; }
     if (A === 'health-upload') { const f = document.getElementById('health-upload'); if (f) { f.elements.type.value = el.dataset.type; f.scrollIntoView({ behavior: 'smooth', block: 'start' }); f.elements.issued_on.focus({ preventScroll: true }); } return; }
-    if (A === 'staff-reset') { const r = await post(`/api/staff/${el.dataset.id}/reset`); S.lastInvite = { name: el.dataset.name, ...r }; S.flash = { type: 'ok', text: 'Neuer Code erstellt – altes Passwort ist ungültig.' }; return route(); }
+    if (A === 'staff-reset') { if (!confirm(`Neuen Code für ${el.dataset.name} erzeugen? Das bisherige Passwort gilt dann nicht mehr.`)) return; const r = await post(`/api/staff/${el.dataset.id}/reset`); S.lastInvite = { name: el.dataset.name, ...r }; S.flash = { type: 'ok', text: 'Neuer Code erstellt – altes Passwort ist ungültig.' }; return route(); }
     if (A === 'staff-active') { await post(`/api/staff/${el.dataset.id}/active`, { active: el.dataset.val === '1' }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (A === 'pos-unlink') { if (!confirm(`POS-Verknüpfung von ${el.dataset.name} lösen? Konto und Rollen bleiben, aber der POS-Abgleich ändert und sperrt es nicht mehr.`)) return; await post(`/api/pos/staff/${el.dataset.id}/unlink`); if (S.pos) S.pos.preview = {}; S.flash = { type: 'ok', text: 'POS-Verknüpfung gelöst' }; return route(); }
     if (A === 'presence') { await post('/api/presence', { branch: S.branch, shift: S.shift }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
@@ -2722,7 +2724,7 @@ document.addEventListener('change', async (ev) => {
     if (C === 'staff-role') {
       const row = el.closest('[data-user]');
       const roles = [...row.querySelectorAll('input[data-change=staff-role]:checked')].map((x) => x.value);
-      const r = await api('PUT', `/api/staff/${row.dataset.user}/roles`, { branch: S.branch, roles }); S.flash = { type: 'ok', text: tr('saved') + (r.new_code_needed ? ' Die Person gehört jetzt zu einer anderen Gesellschaft: Bitte einen neuen Code erzeugen.' : '') }; return route();
+      const r = await api('PUT', `/api/staff/${row.dataset.user}/roles`, { branch: S.branch, roles }); S.flash = { type: 'ok', text: tr('saved') + (r.new_code_needed ? ' Die Person gehört jetzt zu einer anderen Gesellschaft: Bitte einen neuen Code erzeugen (Benutzer & Filialen → „Neuer Code“).' : '') }; return route();
     }
     if (C === 'tpl-zone') { await api('PATCH', `/api/templates/${el.dataset.id}`, { zone: el.value }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (C === 'tpl-product') { await api('PATCH', `/api/templates/${el.dataset.id}`, { cleaning_product_id: el.value }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
@@ -3120,8 +3122,8 @@ document.addEventListener('submit', async (ev) => {
       case 'branch-new': await post('/api/admin/branches', fd); await loadMe(); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'company-new': await post('/api/companies', { name: fd.name, kind: fd.kind }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'company-update': await api('PATCH', `/api/companies/${form.dataset.id}`, { name: fd.name, kind: fd.kind }); S.flash = { type: 'ok', text: tr('saved') }; break;
-      case 'branch-company': await api('PUT', `/api/branches/${Number(fd.branch_id)}/company`, { company_id: Number(fd.company_id) }); await loadMe(); S.flash = { type: 'ok', text: tr('saved') }; break;
-      case 'company-admin-add': await api('PUT', `/api/companies/${form.dataset.id}/admins/${Number(fd.user_id)}`); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'branch-company': { const r = await api('PUT', `/api/branches/${Number(fd.branch_id)}/company`, { company_id: Number(fd.company_id) }); await loadMe(); S.flash = { type: 'ok', text: tr('saved') + (r.new_codes_needed ? ` ${r.new_codes_needed} Personen brauchen einen neuen Code (Benutzer & Filialen → „Neuer Code“).` : '') }; break; }
+      case 'company-admin-add': { const r = await api('PUT', `/api/companies/${form.dataset.id}/admins/${Number(fd.user_id)}`); S.flash = { type: 'ok', text: tr('saved') + (r.new_code_needed ? ' Die Person braucht einen neuen Code (Benutzer & Filialen → „Neuer Code“).' : '') }; break; }
       case 'company-admin-remove': await api('DELETE', `/api/companies/${form.dataset.id}/admins/${form.dataset.user}`); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'control-code': { const r = await post(`/api/control/couplings/${form.dataset.id}/code`); S.controlCode = { company: Number(form.dataset.id), ...r }; break; }
       case 'control-uncouple': await api('DELETE', `/api/control/couplings/${form.dataset.id}`); S.controlCode = null; S.flash = { type: 'ok', text: 'Kopplung gelöst. Bitte auch in der Zentrale lösen.' }; break;
