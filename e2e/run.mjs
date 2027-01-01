@@ -293,7 +293,7 @@ try {
     await n.fill('form[data-submit=redeem] input[name=password]', 'mein-sicheres-pw-1');
     await n.fill('form[data-submit=redeem] input[name=password2]', 'mein-sicheres-pw-1');
     await n.click('form[data-submit=redeem] button');
-    await n.locator('h1', { hasText: 'Willkommen' }).waitFor();
+    await n.locator('h1', { hasText: 'Gesundheitspass & Checkliste' }).waitFor(); // seit PR #47 heißt die Startseite neuer Mitarbeiter so
     await n.selectOption('form[data-submit=certificate] select[name=type]', 'ifsg43');
     await n.fill('form[data-submit=certificate] input[name=issued_on]', '2026-11-01');
     await n.setInputFiles('form[data-submit=certificate] input[data-change=photo]', photoPath);
@@ -1247,6 +1247,28 @@ try {
     await ad.locator('.ops-branch').nth(1).waitFor();
     assert.equal(await ad.locator('.ops-branch').count(), 2);
     await shotFull(ad, '93-betreiber-uebersicht');
+  });
+
+  await step('Betreiber: Gesellschaft anlegen; Filialwechsel wird abgelehnt, solange ein Konto in beiden Gesellschaften wäre', async () => {
+    const ad = await newPage();
+    await ad.goto(D + '/');
+    await ad.click('[data-persona=admin]');
+    await ad.locator('header.top').waitFor();
+    await nav(ad, '#/manage/users');
+    await ad.locator('.company-card').first().waitFor();
+    assert.equal(await ad.locator('.company-card').count(), 1);
+    await ad.fill('form[data-submit=company-new] input[name=name]', 'Franchise Test GmbH (fiktiv)');
+    await ad.selectOption('form[data-submit=company-new] select[name=kind]', 'franchise');
+    await ad.click('form[data-submit=company-new] button');
+    await ad.locator('.company-card', { hasText: 'Franchise Test GmbH (fiktiv)' }).waitFor();
+    assert.equal(await ad.locator('.company-card').count(), 2);
+    await ad.selectOption('form[data-submit=branch-company] select[name=branch_id]', { label: 'Leuna · Gesellschaft 1 (leuna)' });
+    await ad.selectOption('form[data-submit=branch-company] select[name=company_id]', { label: 'Franchise Test GmbH (fiktiv)' });
+    await ad.click('form[data-submit=branch-company] button');
+    await ad.locator('.flash.error', { hasText: 'zwei Gesellschaften' }).waitFor();
+    await ad.locator('#companies').scrollIntoViewIfNeeded();
+    await shotFull(ad, '94-gesellschaften');
+    assert.deepEqual(ad.errors, [], 'JavaScript-Fehler: ' + ad.errors.join('; '));
   });
 
   // --- Produktion: keine Demo, keine Umgehung ---

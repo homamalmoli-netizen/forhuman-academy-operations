@@ -2,6 +2,39 @@
 // Alle Tabellen sind relational, mit Fremdschlüsseln und eindeutigen Schlüsseln.
 import { DatabaseSync } from 'node:sqlite';
 
+// Konten, deren Zugangsdaten aus einer anderen Gesellschaft stammen können (Altbestand, Migration 41): keine bekannte Gesellschaft, oder das Protokoll
+// nennt sie in einer Filiale, die heute einer anderen Gesellschaft gehört oder selbst einmal gewechselt hat, oder als Gesellschafts-Admin woanders.
+// Jeder Weg aus einer Gesellschaft heraus steht im unveränderlichen Protokoll (Rollen, POS-Abgleich, Gesellschafts-Admin, Filialwechsel).
+// Erst alle Spuren in einem Durchgang sammeln (das Protokoll kann groß sein), dann auswerten.
+const FOREIGN_LOGIN = `CREATE TEMP TABLE spur_41 (user_id INTEGER NOT NULL, branch_id INTEGER NOT NULL);
+  INSERT INTO spur_41 SELECT DISTINCT CAST(entity_id AS INTEGER), branch_id FROM audit_log WHERE entity = 'user' AND entity_id IS NOT NULL AND branch_id IS NOT NULL;
+  INSERT INTO spur_41 SELECT json_extract(payload, '$.user_id'), branch_id FROM audit_log WHERE action = 'registration_approved' AND branch_id IS NOT NULL AND json_extract(payload, '$.user_id') IS NOT NULL;
+  INSERT INTO spur_41 SELECT CAST(a.entity_id AS INTEGER), CAST(json_extract(j.value, '$.branch_id') AS INTEGER) FROM audit_log a, json_each(CASE WHEN json_type(a.payload, '$.memberships') = 'array' THEN json_extract(a.payload, '$.memberships') ELSE '[]' END) j WHERE a.entity = 'user' AND a.action = 'create' AND a.entity_id IS NOT NULL AND json_extract(j.value, '$.branch_id') IS NOT NULL;
+  INSERT INTO spur_41 SELECT json_extract(j.value, '$.id'), json_extract(j.value, '$.branch') FROM audit_log a, json_each(a.payload, '$.role_changes') j WHERE a.action = 'pos_staff_sync' AND json_extract(j.value, '$.id') IS NOT NULL AND json_extract(j.value, '$.branch') IS NOT NULL;
+  INSERT INTO spur_41 SELECT user_id, branch_id FROM memberships;
+  CREATE TEMP TABLE gewechselt_41 AS SELECT DISTINCT CAST(entity_id AS INTEGER) AS branch_id FROM audit_log WHERE action = 'branch_company' AND json_extract(payload, '$.from') <> json_extract(payload, '$.to');
+  CREATE TEMP TABLE konten_41 AS SELECT id AS user_id FROM users WHERE is_admin = 0 AND home_company_id IS NULL
+    UNION SELECT u.id FROM spur_41 x JOIN users u ON u.id = x.user_id JOIN branches b ON b.id = x.branch_id WHERE u.is_admin = 0 AND (b.company_id <> u.home_company_id OR b.id IN (SELECT branch_id FROM gewechselt_41))
+    UNION SELECT u.id FROM audit_log a JOIN users u ON u.id = json_extract(a.payload, '$.user_id') WHERE a.action = 'company_admin_add' AND u.is_admin = 0 AND CAST(a.entity_id AS INTEGER) <> u.home_company_id`;
+
+// Ergänzung (Migration 42): Spuren, die 41 nicht ausgewertet hat. Bis dahin wurde das Recht als Gesellschafts-Admin vor dem Protokolleintrag
+// gespeichert, das Protokoll kann dort also eine Lücke haben. Darum zählt jede Spur einer anderen Gesellschaft, und ein Konto ohne belegte Herkunft
+// gilt als unbekannt: Entfernung als Gesellschafts-Admin, eigene Handlungen in einer fremden Filiale oder Gesellschaft, frühere Kassen-Verknüpfung,
+// Code/Konto/Zurücksetzen durch eine Leitung, die heute zu einer anderen Gesellschaft gehört, ohne Rolle angelegt, kein Nachweis der Anlage.
+const FOREIGN_LOGIN_GAPS = `CREATE TEMP TABLE firma_42 (user_id INTEGER NOT NULL, company_id INTEGER NOT NULL);
+  INSERT INTO firma_42 SELECT json_extract(payload, '$.user_id'), entity_id FROM audit_log WHERE action IN ('company_admin_add','company_admin_remove') AND entity_id IS NOT NULL AND json_extract(payload, '$.user_id') IS NOT NULL;
+  INSERT INTO firma_42 SELECT DISTINCT a.actor_id, b.company_id FROM audit_log a JOIN branches b ON b.id = a.branch_id WHERE a.actor_id IS NOT NULL;
+  INSERT INTO firma_42 SELECT DISTINCT actor_id, entity_id FROM audit_log WHERE entity = 'company' AND actor_id IS NOT NULL AND entity_id IS NOT NULL;
+  INSERT INTO firma_42 SELECT entity_id, json_extract(payload, '$.company_id') FROM audit_log WHERE action = 'pos_staff_unlink' AND entity_id IS NOT NULL AND json_extract(payload, '$.company_id') IS NOT NULL;
+  INSERT INTO firma_42 SELECT id, pos_company_id FROM users WHERE pos_company_id IS NOT NULL;
+  INSERT INTO firma_42 SELECT x.user_id, c.home_company_id FROM (SELECT user_id, created_by AS von FROM invites UNION SELECT id, created_by FROM users
+    UNION SELECT entity_id, actor_id FROM audit_log WHERE action = 'reset_password' AND entity = 'user' AND entity_id IS NOT NULL) x
+    JOIN users c ON c.id = x.von WHERE c.is_admin = 0 AND c.home_company_id IS NOT NULL;
+  CREATE TEMP TABLE belegt_42 AS SELECT entity_id AS user_id FROM audit_log WHERE entity = 'user' AND entity_id IS NOT NULL AND (action = 'create_account' OR (action = 'create' AND json_array_length(payload, '$.memberships') > 0))
+    UNION SELECT json_extract(payload, '$.user_id') FROM audit_log WHERE action = 'registration_approved' AND json_extract(payload, '$.user_id') IS NOT NULL
+    UNION SELECT id FROM users WHERE pos_company_id = home_company_id;
+  CREATE TEMP TABLE konten_42 AS SELECT u.id AS user_id FROM users u WHERE u.is_admin = 0 AND (EXISTS (SELECT 1 FROM firma_42 f WHERE f.user_id = u.id AND f.company_id IS NOT u.home_company_id) OR u.id NOT IN (SELECT user_id FROM belegt_42))`;
+
 const MIGRATIONS = [
   // 1: Grundschema
   `
@@ -1300,21 +1333,421 @@ const MIGRATIONS = [
     done_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     PRIMARY KEY (user_id, module_id, module_version, step_index)
   );`,
+  // 31: Self-service registration and one-time email verification.
+  `CREATE TABLE staff_registrations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    display_name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    lang TEXT NOT NULL CHECK (lang IN ('de','ar','en','tr')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    verify_hash TEXT UNIQUE,
+    verify_expires TEXT,
+    verified_at TEXT,
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT,
+    employee_no TEXT UNIQUE COLLATE NOCASE,
+    branch_id INTEGER REFERENCES branches(id),
+    role TEXT,
+    user_id INTEGER UNIQUE REFERENCES users(id),
+    delivery_state TEXT CHECK (delivery_state IN ('sending','sent','failed')),
+    delivery_version INTEGER NOT NULL DEFAULT 0,
+    delivered_at TEXT
+  );
+  CREATE TABLE registration_rate (
+    key TEXT PRIMARY KEY,
+    window_start TEXT NOT NULL,
+    count INTEGER NOT NULL
+  );`,
+  // 32: Persönliche externe METRO-Schulungszuweisungen, isoliert von §43 und internen Prüfungen.
+  `CREATE TABLE metro_assignments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    assigned_by INTEGER NOT NULL REFERENCES users(id),
+    assigned_on TEXT NOT NULL,
+    due_on TEXT NOT NULL,
+    renewal_months INTEGER NOT NULL CHECK(renewal_months BETWEEN 1 AND 36),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    cancelled_at TEXT,
+    cancelled_by INTEGER REFERENCES users(id)
+  );
+  CREATE UNIQUE INDEX idx_metro_active ON metro_assignments(branch_id,user_id) WHERE cancelled_at IS NULL;`,
+  // 33: Strict photo evidence, separate review and rework rounds.
+  `CREATE TABLE photo_control_runs (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    occurrence_id INTEGER REFERENCES task_occurrences(id),
+    pest_point_id INTEGER REFERENCES pest_points(id),
+    work_date TEXT NOT NULL,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    round INTEGER NOT NULL DEFAULT 1,
+    slots TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','pending','rework','approved')),
+    finding TEXT,
+    submitted_at TEXT,
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT,
+    review_note TEXT,
+    CHECK((occurrence_id IS NULL) != (pest_point_id IS NULL))
+  );
+  CREATE UNIQUE INDEX photo_run_task ON photo_control_runs(occurrence_id) WHERE occurrence_id IS NOT NULL;
+  CREATE UNIQUE INDEX photo_run_pest ON photo_control_runs(pest_point_id,work_date) WHERE pest_point_id IS NOT NULL;
+  CREATE TABLE photo_control_evidence (
+    run_id INTEGER NOT NULL REFERENCES photo_control_runs(id),
+    round INTEGER NOT NULL,
+    slot INTEGER NOT NULL,
+    media_id INTEGER NOT NULL UNIQUE REFERENCES media(id),
+    digest TEXT NOT NULL,
+    quality TEXT NOT NULL,
+    ai_result TEXT,
+    ai_checked_at TEXT,
+    PRIMARY KEY(run_id,round,slot)
+  );
+  CREATE INDEX photo_control_digest ON photo_control_evidence(digest);
+  CREATE TABLE photo_control_reviews (
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES photo_control_runs(id),
+    round INTEGER NOT NULL,
+    reviewer_id INTEGER NOT NULL REFERENCES users(id),
+    decision TEXT NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );`,
+  // Gesellschaften (Franchise-Trennung, Hauptauftrag #20 Abschnitt 2): Ebene über der Filiale.
+  // Jede Filiale gehört genau einer Gesellschaft. Ein Konto darf nur in Filialen EINER Gesellschaft Rollen haben
+  // (wer in zwei Gesellschaften arbeitet, bekommt zwei Konten – wie im POS). Der Betreiber (is_admin) steht darüber.
+  `CREATE TABLE companies (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    kind TEXT NOT NULL DEFAULT 'own' CHECK (kind IN ('own','franchise')),
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  INSERT INTO companies (id, name) VALUES (1, 'Gesellschaft 1');
+  ALTER TABLE branches ADD COLUMN company_id INTEGER NOT NULL DEFAULT 1 REFERENCES companies(id);
+  CREATE TABLE company_admins (
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (company_id, user_id)
+  );
+  CREATE TRIGGER memberships_one_company BEFORE INSERT ON memberships
+  WHEN EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id
+               WHERE m.user_id = NEW.user_id AND b.company_id <> (SELECT company_id FROM branches WHERE id = NEW.branch_id))
+    OR EXISTS (SELECT 1 FROM company_admins a WHERE a.user_id = NEW.user_id AND a.company_id <> (SELECT company_id FROM branches WHERE id = NEW.branch_id))
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;
+  CREATE TRIGGER company_admins_one_company BEFORE INSERT ON company_admins
+  WHEN EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = NEW.user_id AND b.company_id <> NEW.company_id)
+    OR EXISTS (SELECT 1 FROM company_admins a WHERE a.user_id = NEW.user_id AND a.company_id <> NEW.company_id)
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;
+  CREATE TRIGGER memberships_one_company_upd BEFORE UPDATE OF user_id, branch_id ON memberships
+  WHEN EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id
+               WHERE m.user_id = NEW.user_id AND m.rowid <> OLD.rowid AND b.company_id <> (SELECT company_id FROM branches WHERE id = NEW.branch_id))
+    OR EXISTS (SELECT 1 FROM company_admins a WHERE a.user_id = NEW.user_id AND a.company_id <> (SELECT company_id FROM branches WHERE id = NEW.branch_id))
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;
+  CREATE TRIGGER company_admins_one_company_upd BEFORE UPDATE OF user_id, company_id ON company_admins
+  WHEN EXISTS (SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = NEW.user_id AND b.company_id <> NEW.company_id)
+    OR EXISTS (SELECT 1 FROM company_admins a WHERE a.user_id = NEW.user_id AND a.rowid <> OLD.rowid AND a.company_id <> NEW.company_id)
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;
+  CREATE TRIGGER branches_company_move BEFORE UPDATE OF company_id ON branches
+  WHEN NEW.company_id <> OLD.company_id AND (
+    EXISTS (SELECT 1 FROM memberships m JOIN memberships o ON o.user_id = m.user_id AND o.branch_id <> m.branch_id JOIN branches ob ON ob.id = o.branch_id WHERE m.branch_id = OLD.id AND ob.company_id <> NEW.company_id)
+    OR EXISTS (SELECT 1 FROM memberships m JOIN company_admins a ON a.user_id = m.user_id WHERE m.branch_id = OLD.id AND a.company_id <> NEW.company_id))
+  BEGIN SELECT RAISE(ABORT, 'company_mismatch'); END;`,
+  // POS-Anbindung Schritt 1–3 (Hauptauftrag #20 Abschnitt 1): Verbindung je Gesellschaft, Filial- und Mitarbeiter-Zuordnung.
+  // Bewusst KEINE Arbeitszeit-, Lohn- oder Kontaktfelder – das POS liefert sie nicht und die Academy speichert sie nicht.
+  `CREATE TABLE pos_connections (
+    company_id INTEGER PRIMARY KEY REFERENCES companies(id),
+    base_url TEXT NOT NULL,
+    key_enc TEXT,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    role_map TEXT NOT NULL DEFAULT '{}',
+    last_ok_at TEXT, last_error TEXT, last_sync_at TEXT,
+    updated_by INTEGER REFERENCES users(id),
+    updated_at TEXT NOT NULL
+  );
+  ALTER TABLE branches ADD COLUMN pos_store_id INTEGER;
+  CREATE UNIQUE INDEX branches_pos_store ON branches(company_id, pos_store_id) WHERE pos_store_id IS NOT NULL;
+  ALTER TABLE users ADD COLUMN pos_company_id INTEGER REFERENCES companies(id);
+  ALTER TABLE users ADD COLUMN pos_staff_ref TEXT;
+  ALTER TABLE users ADD COLUMN pos_deactivated_at TEXT;
+  CREATE UNIQUE INDEX users_pos_ref ON users(pos_company_id, pos_staff_ref) WHERE pos_staff_ref IS NOT NULL;`,  // POS-Anbindung Schritt 4–7: Schichtplan (Soll, Lesekopie), Lagerbestand (Lesekopie), Zählvorschläge (Ausgang), Schulungsstand (Zeitpunkt).
+  // Keine Ist-Arbeitszeiten, keine Pausen, keine Preise, keine Lieferanten – das POS liefert sie nicht und hier gibt es dafür keine Spalte.
+  `CREATE TABLE pos_shifts (
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    position TEXT,
+    fetched_at TEXT NOT NULL
+  );
+  CREATE INDEX pos_shifts_branch ON pos_shifts(branch_id, starts_at);
+  CREATE TABLE pos_stock (
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    pos_item_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT,
+    unit TEXT NOT NULL,
+    quantity INTEGER NOT NULL,
+    counted INTEGER NOT NULL,
+    stock_version INTEGER NOT NULL,
+    min_quantity INTEGER,
+    on_order INTEGER NOT NULL DEFAULT 0,
+    reorder_quantity INTEGER NOT NULL DEFAULT 0,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (branch_id, pos_item_id)
+  );
+  CREATE TABLE pos_count_proposals (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    external_id TEXT NOT NULL UNIQUE,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','rejected')),
+    pos_id INTEGER,
+    error TEXT,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    sent_at TEXT
+  );
+  ALTER TABLE pos_connections ADD COLUMN last_training_at TEXT;`,
+  // POS-Lesekopien gehören zur Gesellschaft, zur POS-Filiale und zur verknüpften Person. Ändert sich eines davon, verschwinden sie in derselben
+  // Transaktion (Trigger – gilt für jeden Weg, auch künftige): Gesellschaftswechsel oder neue POS-Zuordnung der Filiale, abgeschaltete oder
+  // umgezogene Verbindung, gesperrte oder entknüpfte Person. Zählvorschläge tragen die Gesellschaft und sind nur für sie sichtbar.
+  `ALTER TABLE pos_count_proposals ADD COLUMN company_id INTEGER REFERENCES companies(id);
+  UPDATE pos_count_proposals SET company_id = (SELECT company_id FROM branches WHERE id = pos_count_proposals.branch_id);
+  CREATE TRIGGER pos_copies_branch AFTER UPDATE OF company_id, pos_store_id ON branches
+  WHEN OLD.company_id IS NOT NEW.company_id OR OLD.pos_store_id IS NOT NEW.pos_store_id
+  BEGIN DELETE FROM pos_shifts WHERE branch_id = OLD.id; DELETE FROM pos_stock WHERE branch_id = OLD.id; END;
+  CREATE TRIGGER pos_copies_connection AFTER UPDATE OF enabled, base_url, key_enc ON pos_connections
+  WHEN NEW.enabled = 0 OR OLD.base_url IS NOT NEW.base_url OR NEW.key_enc IS NULL
+  BEGIN DELETE FROM pos_shifts WHERE company_id = OLD.company_id; DELETE FROM pos_stock WHERE branch_id IN (SELECT id FROM branches WHERE company_id = OLD.company_id); END;
+  CREATE TRIGGER pos_copies_user AFTER UPDATE OF active, pos_staff_ref, pos_company_id ON users
+  WHEN NEW.active = 0 OR NEW.pos_staff_ref IS NULL OR OLD.pos_company_id IS NOT NEW.pos_company_id OR OLD.pos_staff_ref IS NOT NEW.pos_staff_ref
+  BEGIN DELETE FROM pos_shifts WHERE user_id = OLD.id; END;`,
+  // ForHuman Zentrale: Kopplung je Gesellschaft (Einmal-Code nur als Fingerabdruck), benutzte Token-Nummern, eigenes Schlüsselpaar für KI-Aufrufe
+  `CREATE TABLE control_couplings (
+    company_id INTEGER PRIMARY KEY REFERENCES companies(id),
+    control_org TEXT NOT NULL,
+    control_company TEXT NOT NULL UNIQUE,
+    paired_at TEXT NOT NULL
+  );
+  CREATE TABLE control_pairing_codes (
+    company_id INTEGER PRIMARY KEY REFERENCES companies(id),
+    code_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES users(id)
+  );
+  CREATE TABLE control_jti (jti TEXT PRIMARY KEY, at TEXT NOT NULL);
+  CREATE TABLE control_identity (id INTEGER PRIMARY KEY CHECK (id = 1), public_key TEXT NOT NULL, private_key_enc TEXT NOT NULL);
+  -- bezahlte oder unklare KI-Versuche je Foto
+  ALTER TABLE photo_control_evidence ADD COLUMN ai_tries INTEGER NOT NULL DEFAULT 0;`,
+  // Automatischer POS-Abgleich, Tagesinventur mit Artikeln des POS, Kontolöschung nach Frist
+  `ALTER TABLE pos_connections ADD COLUMN auto_sync INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE pos_connections ADD COLUMN auto_at TEXT;
+  ALTER TABLE pos_connections ADD COLUMN auto_note TEXT;
+  ALTER TABLE pos_connections ADD COLUMN training_hash TEXT;
+  ALTER TABLE pos_connections ADD COLUMN daily_items TEXT NOT NULL DEFAULT '[]'; -- Artikelnummern des POS, die täglich gezählt werden
+  CREATE TABLE daily_count_pos_lines (
+    count_id INTEGER NOT NULL REFERENCES daily_counts(id),
+    pos_item_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    counted INTEGER NOT NULL CHECK (counted >= 0),
+    unusable INTEGER CHECK (unusable IS NULL OR unusable >= 0),
+    stock_version INTEGER NOT NULL,
+    counted_by INTEGER NOT NULL REFERENCES users(id),
+    PRIMARY KEY (count_id, pos_item_id)
+  );
+  ALTER TABLE users ADD COLUMN deactivated_at TEXT;
+  ALTER TABLE users ADD COLUMN deleted_at TEXT;
+  -- Nachweise gelöschter Konten (Belehrungen, Hygieneschulung, Führerscheinprüfung): eigene Aufbewahrungsfrist, nur für den Betreiber sichtbar
+  CREATE TABLE retained_records (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id),
+    holder_name TEXT NOT NULL,
+    locked_at TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  -- Dateien, die noch physisch gelöscht werden müssen
+  CREATE TABLE file_deletions (
+    storage_key TEXT PRIMARY KEY,
+    media_id INTEGER REFERENCES media(id),
+    tries INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    last_try_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  ALTER TABLE users ADD COLUMN pos_lock_exempt INTEGER NOT NULL DEFAULT 0; -- von der Zentrale trotz Fehlen im POS freigegeben
+  ALTER TABLE pos_count_proposals ADD COLUMN tried_at TEXT;
+  ALTER TABLE pos_connections ADD COLUMN daily_meat TEXT NOT NULL DEFAULT '{}'; -- Artikel des POS → Fleischartikel der Academy (für die Fleisch-Auswertung)
+  ALTER TABLE daily_count_pos_lines ADD COLUMN meat_item_id INTEGER REFERENCES items(id);
+  ALTER TABLE daily_count_pos_lines ADD COLUMN marinated INTEGER CHECK (marinated IS NULL OR marinated >= 0);
+  ALTER TABLE problem_events ADD COLUMN assigned_user INTEGER REFERENCES users(id); -- neue verantwortliche Person (Name nie im Text)
+  ALTER TABLE daily_counts ADD COLUMN kept_on_time INTEGER; -- war vor dem Neu-Öffnen schon pünktlich abgegeben
+  ALTER TABLE daily_counts ADD COLUMN pos_result TEXT; -- Ausgang der Übergabe an die Kasse
+  UPDATE users SET deactivated_at = COALESCE(pos_deactivated_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE active = 0;
+  CREATE TRIGGER users_deactivated AFTER UPDATE OF active ON users WHEN OLD.active IS NOT NEW.active
+  BEGIN UPDATE users SET deactivated_at = CASE WHEN NEW.active = 0 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END WHERE id = NEW.id; END;
+  -- Ein gelöschtes Konto kommt nie zurück
+  CREATE TRIGGER users_deleted_stays BEFORE UPDATE OF active ON users WHEN OLD.deleted_at IS NOT NULL AND NEW.active <> 0
+  BEGIN SELECT RAISE(ABORT, 'account_deleted'); END;`,
+  // Gesellschaftswechsel eines Kontos und Umstellungen der POS-Verbindung: in der Datenbank erkannt, gilt für jeden Weg (auch künftige)
+  `ALTER TABLE users ADD COLUMN home_company_id INTEGER REFERENCES companies(id); -- letzte Gesellschaft des Kontos, bleibt auch ohne Rolle stehen
+  UPDATE users SET home_company_id = COALESCE((SELECT b.company_id FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = users.id LIMIT 1),
+    (SELECT a.company_id FROM company_admins a WHERE a.user_id = users.id LIMIT 1), pos_company_id);
+  -- Altbestand: Codes, die jemand aus einer anderen (oder nicht erkennbaren) Gesellschaft erzeugt hat, verfallen; ebenso Anmeldungen ohne Gesellschaft
+  UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND created_by NOT IN (SELECT id FROM users WHERE is_admin = 1)
+    AND NOT EXISTS (SELECT 1 FROM users t JOIN users c ON c.home_company_id = t.home_company_id WHERE t.id = invites.user_id AND c.id = invites.created_by);
+  DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE home_company_id IS NULL AND is_admin = 0);
+  -- Kommt ein Konto in eine andere Gesellschaft, verfallen offene Einladungs-/Reset-Codes, Anmeldungen und das Passwort in derselben Transaktion:
+  -- Die alte Leitung könnte es selbst gesetzt haben. Die neue Gesellschaft gibt einen neuen Code aus. Betreiberkonten bleiben angemeldet
+  CREATE TRIGGER home_membership AFTER INSERT ON memberships
+  WHEN (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT (SELECT company_id FROM branches WHERE id = NEW.branch_id)
+  BEGIN
+    UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id = NEW.user_id AND used_at IS NULL AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL;
+    DELETE FROM sessions WHERE user_id = NEW.user_id AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL AND (SELECT is_admin FROM users WHERE id = NEW.user_id) = 0;
+    UPDATE users SET password_hash = NULL WHERE id = NEW.user_id AND home_company_id IS NOT NULL AND is_admin = 0;
+    UPDATE users SET home_company_id = (SELECT company_id FROM branches WHERE id = NEW.branch_id) WHERE id = NEW.user_id;
+  END;
+  CREATE TRIGGER home_company_admin AFTER INSERT ON company_admins
+  WHEN (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NEW.company_id
+  BEGIN
+    UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id = NEW.user_id AND used_at IS NULL AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL;
+    DELETE FROM sessions WHERE user_id = NEW.user_id AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL AND (SELECT is_admin FROM users WHERE id = NEW.user_id) = 0;
+    UPDATE users SET password_hash = NULL WHERE id = NEW.user_id AND home_company_id IS NOT NULL AND is_admin = 0;
+    UPDATE users SET home_company_id = NEW.company_id WHERE id = NEW.user_id;
+  END;
+  CREATE TRIGGER home_branch_move AFTER UPDATE OF company_id ON branches WHEN OLD.company_id IS NOT NEW.company_id
+  BEGIN
+    UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (SELECT user_id FROM memberships WHERE branch_id = NEW.id);
+    DELETE FROM sessions WHERE user_id IN (SELECT m.user_id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.branch_id = NEW.id AND u.is_admin = 0);
+    UPDATE users SET password_hash = NULL WHERE is_admin = 0 AND id IN (SELECT user_id FROM memberships WHERE branch_id = NEW.id);
+    UPDATE users SET home_company_id = NEW.company_id WHERE id IN (SELECT user_id FROM memberships WHERE branch_id = NEW.id);
+  END;
+  -- Zuordnungsstand zur Kasse: zählt bei jeder Umstellung hoch und kehrt nie zurück (auch nicht beim Zurückkoppeln)
+  ALTER TABLE branches ADD COLUMN pos_rev INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE pos_count_proposals ADD COLUMN pos_rev INTEGER NOT NULL DEFAULT 0;
+  CREATE TRIGGER pos_rev_branch AFTER UPDATE OF company_id, pos_store_id ON branches
+  WHEN OLD.company_id IS NOT NEW.company_id OR OLD.pos_store_id IS NOT NEW.pos_store_id
+  BEGIN UPDATE branches SET pos_rev = pos_rev + 1 WHERE id = OLD.id; END;
+  CREATE TRIGGER pos_rev_connection AFTER UPDATE OF base_url, key_enc ON pos_connections
+  WHEN OLD.base_url IS NOT NEW.base_url OR OLD.key_enc IS NOT NEW.key_enc
+  BEGIN
+    UPDATE branches SET pos_rev = pos_rev + 1 WHERE company_id = OLD.company_id;
+    DELETE FROM pos_shifts WHERE company_id = OLD.company_id; -- Lesekopien könnten von einer anderen Kasse stammen
+    DELETE FROM pos_stock WHERE branch_id IN (SELECT id FROM branches WHERE company_id = OLD.company_id);
+  END;
+  CREATE TRIGGER pos_rev_connection_new AFTER INSERT ON pos_connections
+  BEGIN UPDATE branches SET pos_rev = pos_rev + 1 WHERE company_id = NEW.company_id; END;`,
+  // Altbestand: Wer vor Migration 40 die Gesellschaft verlassen oder gewechselt hat, könnte noch ein Passwort der alten Leitung haben.
+  // Einmalig entwerten (Passwort, Anmeldungen, alle offenen Codes); der Betreiber gibt einen neuen Code aus. Konten, die ab jetzt neu angelegt
+  // werden, sind nicht betroffen. Eigener Schritt statt Änderung an 40, damit er auch auf Datenbanken läuft, die 40 schon haben.
+  `${FOREIGN_LOGIN};
+  UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (SELECT user_id FROM konten_41);
+  DELETE FROM sessions WHERE user_id IN (SELECT user_id FROM konten_41);
+  UPDATE users SET password_hash = NULL WHERE password_hash IS NOT NULL AND id IN (SELECT user_id FROM konten_41);
+  DROP TABLE temp.spur_41; DROP TABLE temp.gewechselt_41; DROP TABLE temp.konten_41;`,
+  // Zweite Runde zum Altbestand, als eigener Schritt: läuft auch auf Datenbanken, die 41 schon haben
+  `${FOREIGN_LOGIN_GAPS};
+  UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (SELECT user_id FROM konten_42);
+  DELETE FROM sessions WHERE user_id IN (SELECT user_id FROM konten_42);
+  UPDATE users SET password_hash = NULL WHERE password_hash IS NOT NULL AND id IN (SELECT user_id FROM konten_42);
+  DROP TABLE temp.firma_42; DROP TABLE temp.belegt_42; DROP TABLE temp.konten_42;`,
+  // 43: Urlaubsanträge (Paket A1)
+  `CREATE TABLE vacation_requests (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    from_date TEXT NOT NULL,
+    to_date TEXT NOT NULL CHECK (to_date >= from_date),
+    note TEXT,
+    status TEXT NOT NULL DEFAULT 'requested' CHECK (status IN ('requested','approved','rejected','withdrawn','cancelled')),
+    decision_note TEXT,
+    decided_by INTEGER REFERENCES users(id),
+    decided_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    CHECK (decided_by IS NULL OR decided_by <> user_id)
+  );
+  CREATE INDEX vacation_user ON vacation_requests(user_id, from_date);
+  CREATE INDEX vacation_branch ON vacation_requests(branch_id, status, from_date);`,
+  // 44: eigene Zeiterfassung und Schichtplanung für Filialen ohne Kasse (Paket A4)
+  `CREATE TABLE academy_shifts (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+    position TEXT,
+    published INTEGER NOT NULL DEFAULT 0 CHECK (published IN (0,1)),
+    updated_by INTEGER NOT NULL REFERENCES users(id),
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX academy_shifts_branch ON academy_shifts(branch_id, starts_at);
+  CREATE INDEX academy_shifts_user ON academy_shifts(user_id, starts_at);
+  CREATE TABLE time_entries (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    started_at TEXT NOT NULL,
+    ended_at TEXT CHECK (ended_at IS NULL OR ended_at >= started_at),
+    break_minutes INTEGER CHECK (break_minutes IS NULL OR break_minutes >= 0), -- von der Leitung eingetragen; sonst gelten die gestempelten Pausen
+    source TEXT NOT NULL CHECK (source IN ('stamp','manual')),
+    state TEXT NOT NULL CHECK (state IN ('open','closed','unclear','void')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    CHECK (state <> 'closed' OR ended_at IS NOT NULL)
+  );
+  CREATE UNIQUE INDEX time_one_open ON time_entries(user_id) WHERE state = 'open';
+  CREATE INDEX time_branch ON time_entries(branch_id, started_at);
+  CREATE INDEX time_user ON time_entries(user_id, started_at);
+  CREATE TABLE time_breaks (
+    id INTEGER PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES time_entries(id),
+    started_at TEXT NOT NULL,
+    ended_at TEXT
+  );
+  CREATE UNIQUE INDEX time_one_break ON time_breaks(entry_id) WHERE ended_at IS NULL;
+  CREATE INDEX time_breaks_entry ON time_breaks(entry_id);
+  CREATE TABLE time_changes (
+    id INTEGER PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES time_entries(id),
+    changed_by INTEGER NOT NULL REFERENCES users(id),
+    reason TEXT NOT NULL,
+    before TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE INDEX time_changes_entry ON time_changes(entry_id);
+  -- Name gelöschter Konten, nur bei ihren Arbeitszeiten
+  CREATE TABLE time_holders (user_id INTEGER PRIMARY KEY REFERENCES users(id), holder_name TEXT NOT NULL, kept_at TEXT NOT NULL);
+  CREATE TRIGGER time_changes_fix BEFORE UPDATE ON time_changes BEGIN SELECT RAISE(ABORT, 'Änderungsverlauf ist unveränderlich'); END;
+  CREATE TRIGGER time_changes_keep BEFORE DELETE ON time_changes BEGIN SELECT RAISE(ABORT, 'Änderungsverlauf ist unveränderlich'); END;
+  CREATE TRIGGER time_entries_keep BEFORE DELETE ON time_entries BEGIN SELECT RAISE(ABORT, 'Arbeitszeiten sind unveränderlich gespeichert'); END;`,
 ];
 
-export function openDb(file = ':memory:') {
+/** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */
+export function openDb(file = ':memory:', { upTo = MIGRATIONS.length } = {}) {
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA busy_timeout = 30000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
   db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)');
   const row = db.prepare('SELECT version FROM schema_version').get();
   let version = row ? row.version : 0;
-  if (!row) db.prepare('INSERT INTO schema_version (version) VALUES (0)').run();
-  for (let i = version; i < MIGRATIONS.length; i++) {
-    tx(db, () => {
-      db.exec(MIGRATIONS[i]);
-      db.prepare('UPDATE schema_version SET version = ?').run(i + 1);
-    });
-  }
+  if (!row) db.prepare('INSERT INTO schema_version (version) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM schema_version)').run();
+  // SQLite verlangt für Umbauten an gefüllten Tabellen ausgeschaltete Fremdschlüssel (nur außerhalb einer Transaktion möglich).
+  // Dafür wird jeder Schritt vor dem Festschreiben geprüft; bei einer verletzten Verknüpfung wird er zurückgenommen und der Start bricht ab.
+  if (version < upTo) db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    for (let i = version; i < upTo; i++) {
+      tx(db, () => {
+        if (db.prepare('SELECT version FROM schema_version').get().version > i) return; // ein zweiter Prozess war schneller
+        db.exec(MIGRATIONS[i]);
+        if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error(`Migration ${i + 1}: Verknüpfung verletzt, nichts geändert`);
+        db.prepare('UPDATE schema_version SET version = ?').run(i + 1);
+      });
+    }
+  } catch (e) { db.close(); throw e; }
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000');
   return db;
 }
 

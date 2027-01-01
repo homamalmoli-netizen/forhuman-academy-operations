@@ -105,7 +105,7 @@ export function registerDrivers({ route, db, needUser, needBranch, HttpError, ba
     needUser(ctx);
     const branchId = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin');
     const date = ctx.query.get('date') || berlinDate();
-    const drivers = db.prepare(`SELECT p.*, u.display_name, c.display_name checked_by_name FROM driver_profiles p JOIN users u ON u.id = p.user_id
+    const drivers = db.prepare(`SELECT p.*, u.display_name, c.display_name checked_by_name FROM driver_profiles p JOIN users u ON u.id = p.user_id AND u.deleted_at IS NULL
       LEFT JOIN users c ON c.id = p.licence_checked_by WHERE p.branch_id = ? ORDER BY p.active DESC, u.display_name`).all(branchId)
       .map((p) => ({ user_id: p.user_id, name: p.display_name, active: !!p.active, licence_class: p.licence_class, licence_checked_on: p.licence_checked_on,
         checked_by: p.checked_by_name, licence: licenceState(db, p, branchId) }));
@@ -142,7 +142,7 @@ export function registerDrivers({ route, db, needUser, needBranch, HttpError, ba
   route('POST', '/api/drivers/:id/deactivate', (ctx) => {
     const u = needUser(ctx);
     const branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin');
-    const r = db.prepare('UPDATE driver_profiles SET active = 0 WHERE user_id = ? AND branch_id = ?').run(Number(ctx.params.id), branchId);
+    const r = db.prepare('UPDATE driver_profiles SET active = 0 WHERE user_id = ? AND branch_id = ? AND user_id NOT IN (SELECT id FROM users WHERE deleted_at IS NOT NULL)').run(Number(ctx.params.id), branchId);
     if (!r.changes) throw notFound();
     audit(db, { actor: u.id, branch: branchId, action: 'driver_deactivate', entity: 'user', id: Number(ctx.params.id) });
     return { ok: true };

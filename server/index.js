@@ -13,7 +13,11 @@ import { runDailyReports } from './reports.js';
 import { escalateProblems } from './incidents.js';
 import { remindMaintenance } from './maintenance.js';
 import { escalateLeaderControl } from './quality.js';
+import { registrationMailer, pruneRegistrations } from './registration.js';
 import { seedBase, seedDemo } from './seed.js';
+import { deleteExpiredAccounts } from './account-expiry.js';
+import { sweepForgotten } from './work-time.js';
+import { runFileDeletions } from './file-deletion.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const demo = process.env.DEMO_MODE === '1';
@@ -42,12 +46,31 @@ const handler = createApp({
   cookieSecure: process.env.COOKIE_SECURE === '1',
   // In der öffentlichen Demo (jeder bekommt dort eine Admin-Sitzung) gibt es nie eine echte Verbindung zum Office
   officeSign: demo ? null : officeSignFromEnv(),
+  registrationMail: registrationMailer(process.env, demo),
+  // In der öffentlichen Demo (jeder ist Admin) gibt es keine POS-Anbindung
+  pos: demo ? {} : { secret: process.env.POS_KEY_SECRET },
+  // … und keine Verbindung zur ForHuman Zentrale und damit keine KI
+  control: demo ? {} : { env: process.env, secret: process.env.POS_KEY_SECRET },
   log: (lvl, e) => console.error(new Date().toISOString(), lvl, e),
 });
 
 if (!demo) {
   purgeExpiredMedia(db, uploadDir);
+  pruneRegistrations(db);
+  setInterval(() => pruneRegistrations(db), 24 * 3600e3).unref();
   setInterval(() => purgeExpiredMedia(db, uploadDir), 24 * 3600e3).unref();
+  // Gesperrte Konten nach 90 Tagen löschen
+  const accountRun = () => { try { deleteExpiredAccounts(db, uploadDir); } catch (e) { console.error('accounts', e?.name); } };
+  accountRun();
+  setInterval(accountRun, 24 * 3600e3).unref();
+  // Nicht beendete Arbeitszeiten stündlich als ungeklärt melden
+  setInterval(() => { try { sweepForgotten(db); } catch (e) { console.error('time', e?.name); } }, 3600e3).unref();
+  // Fehlgeschlagene Dateilöschungen stündlich wiederholen
+  setInterval(() => { try { runFileDeletions(db, uploadDir); } catch (e) { console.error('files', e?.name); } }, 3600e3).unref();
+  // POS-Abgleich alle 15 Minuten (nur eingeschaltete Gesellschaften)
+  const posRun = () => handler.posAuto().catch((e) => console.error('pos', e?.name));
+  setTimeout(posRun, 30e3).unref();
+  setInterval(posRun, 15 * 60e3).unref();
 }
 
 // Erinnerungen regelmäßig prüfen (Inventur fällig/überfällig, offene Pflichtschulungen)

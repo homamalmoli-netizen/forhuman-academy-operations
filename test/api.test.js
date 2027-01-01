@@ -172,6 +172,12 @@ describe('Demo-Instanz (fiktive Daten)', () => {
     const leadTasks = (await mgr.get(`/api/shift/next?branch=${LEUNA}&shift=close`)).data;
     assert.ok(leadTasks.next && leadTasks.next.role === 'shift_lead');
     assert.equal((await emp.post(`/api/tasks/${leadTasks.next.id}/complete`, { media_id: await emp.photo(LEUNA) })).data.error, 'shift_lead_only');
+    // Sonntags ist zusätzlich die wöchentliche Fritteusen-Grundreinigung fällig.
+    // Die Leitung absolviert Kurs + Fremdfreigabe; der Mitarbeiter bleibt unqualifiziert.
+    const fryer = (await mgr.get(`/api/courses?branch=${LEUNA}`)).data.find((c) => c.code === 'C-FRYER-GGM');
+    for (let i = 0; i < fryer.steps; i++) assert.equal((await mgr.post(`/api/courses/${fryer.id}/progress`, { lang: 'de', step: i })).status, 200);
+    assert.equal((await mgr.post(`/api/courses/${fryer.id}/exam`, { branch: LEUNA, lang: 'de', answers: [1, 2, 0] })).data.passed, true);
+    assert.equal((await trainer.post('/api/signoffs', { branch: LEUNA, user_id: (await mgr.get('/api/me')).data.id, course_id: fryer.id })).status, 200);
     assert.equal(await completeAll(mgr, LEUNA, 'close'), null);
     const rep = (await mgr.get(`/api/reports/shift?branch=${LEUNA}&shift=close`)).data;
     assert.equal(rep.counts.open, 0);

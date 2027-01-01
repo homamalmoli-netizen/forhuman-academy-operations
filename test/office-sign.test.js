@@ -14,19 +14,21 @@ import { Client } from './helpers.js';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const KEY = 'sgn_' + 'a'.repeat(43);
 const ID = '11111111-2222-4333-8444-555555555555';
+// unveränderliche Kennungen der Gesellschaften im Office (`tenantId` in GET /health, Office-PR #125), fiktiv
+const MANDANT = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', FREMD = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
 
 // Nachbau der Office-Schnittstelle (fiktive Daten): merkt sich Aufrufe, Antworten per Test steuerbar
 function fakeOffice() {
   const calls = [];
-  const state = { status: 'versendet', next: null };
+  const state = { status: 'versendet', next: null, health: { ok: true, system: 'academy', tenantId: MANDANT, company: 'DEMO GmbH', version: 1 } };
   const env = (ref = 'ACA-1') => ({ id: ID, externalRef: ref, title: 'Kooperationsvertrag', status: state.status, levelLabel: 'Einfache elektronische Signatur', sentAt: '2027-01-10T09:00:00Z', signedAt: null,
     signers: [{ position: 1, name: 'DEMO Person', email: 'demo@example.com', status: 'offen', openedAt: null, signedAt: null, geheim: 'darf nicht durch' }] });
   const fetchImpl = async (url, init = {}) => {
     const path = String(url).replace('https://office.example.invalid/api/integrations/sign/v1', '');
     calls.push({ method: init.method, path, auth: init.headers.authorization, body: init.body ? JSON.parse(init.body) : null });
     if (init.headers.authorization !== `Bearer ${KEY}`) return Response.json({ error: 'Schlüssel fehlt oder ungültig' }, { status: 401 });
+    if (path === '/health') return Response.json(state.health, { status: state.healthStatus || 200 });
     if (state.next) { const n = state.next; state.next = null; return Response.json(n.body, { status: n.status }); }
-    if (path === '/health') return Response.json({ ok: true, system: 'academy', company: 'DEMO GmbH' });
     if (path === '/templates') return Response.json([{ id: 'muster-kooperation', kind: 'kooperation', name: 'Muster', title: 'Kooperationsvertrag', fields: [{ key: 'partner_name', label: 'Partner' }], digital: true },
       { id: 'k1', kind: 'kuendigung', name: 'Kündigung', title: 'Kündigung', fields: [], digital: false }]);
     if (path === '/envelopes' && init.method === 'POST') return Response.json(env(JSON.parse(init.body).externalRef), { status: 201 });
@@ -51,7 +53,7 @@ describe('Digitale Unterschrift über das Digital Office', () => {
   const send = { templateId: 'muster-kooperation', values: { partner_name: 'DEMO Partner', 'böse-taste': 'x' }, signers: [{ name: 'DEMO Person', email: 'demo@example.com', lang: 'hu' }] };
   before(async () => {
     office = fakeOffice();
-    srv = await start({ url: 'https://office.example.invalid', key: KEY, fetchImpl: office.fetchImpl });
+    srv = await start({ url: 'https://office.example.invalid', key: KEY, tenantId: MANDANT, companyId: 1, fetchImpl: office.fetchImpl });
     off = await start(null);
     adm = await srv.client().as('admin'); mgr = await srv.client().as('manager_halle');
   });
@@ -75,8 +77,16 @@ describe('Digitale Unterschrift über das Digital Office', () => {
     assert.equal(office.calls.length, 0); // nichts ging an das Office
   });
 
+  test('Fehlertexte des Office: nie mit Schlüssel oder Adresse; Liste erwartet, Objekt erhalten ist verständlich', async () => {
+    office.state.next = { status: 422, body: { error: `Abgelehnt: ${KEY} an https://office.example.invalid/x, office.example.invalid` } };
+    const r = await adm.get('/api/office-sign/envelopes'); assert.equal(r.status, 422); assert.match(JSON.stringify(r.data), /Abgelehnt/); assert.ok(!/office\.example|sgn_/.test(JSON.stringify(r.data)), JSON.stringify(r.data));
+    const gut = office.state.health; office.state.health = { error: 'fremde Angabe' }; office.state.healthStatus = 403;
+    try { assert.ok(!JSON.stringify((await adm.get('/api/office-sign')).data).includes('fremde Angabe')); } finally { office.state.health = gut; office.state.healthStatus = 200; }
+    for (const p of ['envelopes', 'templates']) { office.state.next = { status: 200, body: { kein: 'Liste' } }; const x = await adm.get(`/api/office-sign/${p}`); assert.deepEqual([x.status, x.data.error], [502, 'office_answer']); }
+  });
+
   test('Senden, Stand, Zurückziehen, PDF: Office entscheidet; Schlüssel und fremde Felder kommen nie im Browser an', async () => {
-    assert.deepEqual((await adm.get('/api/office-sign')).data, { configured: true, ok: true, company: 'DEMO GmbH' });
+    assert.deepEqual((await adm.get('/api/office-sign')).data, { configured: true, ok: true, access: true, company: 'DEMO GmbH', locked: false });
     const tpl = (await adm.get('/api/office-sign/templates')).data.templates;
     assert.deepEqual(tpl.map((t) => t.id), ['muster-kooperation']); // „nur Papier“ wird nicht angeboten
     assert.equal((await adm.post('/api/office-sign/send', { ...send, signers: [{ name: 'D', email: 'keine' }] })).data.error, 'signers');
@@ -118,7 +128,7 @@ describe('Digitale Unterschrift über das Digital Office', () => {
     office.state.next = { status: 201, body: { id: ID, externalRef: 'ACA-x', title: 'Kooperationsvertrag', status: 'versendet', levelLabel: 'EES', sentAt: null, signedAt: null, signers: [], mailFailed: ['DEMO Person'] } };
     assert.deepEqual((await adm.post('/api/office-sign/send', send)).data.mailFailed, ['DEMO Person']);
     // 2xx ohne lesbare Antwort (falsche Adresse): kein „verbunden“
-    const html = await start({ url: 'https://office.example.invalid', key: KEY, fetchImpl: async () => new Response('<html>Startseite</html>', { status: 200 }) });
+    const html = await start({ url: 'https://office.example.invalid', key: KEY, tenantId: MANDANT, companyId: 1, fetchImpl: async () => new Response('<html>Startseite</html>', { status: 200 }) });
     const ha = await html.client().as('admin');
     assert.equal((await ha.get('/api/office-sign')).data.ok, false);
     assert.equal((await ha.get('/api/office-sign/envelopes')).data.error, 'office_answer');
@@ -131,5 +141,78 @@ describe('Digitale Unterschrift über das Digital Office', () => {
     const h = (await a.get('/api/office-sign')).data;
     assert.equal(h.ok, false); assert.ok(!JSON.stringify(h).includes('10.0.0.5'));
     await down.close();
+  });
+
+  test('Mehrere Gesellschaften: nichts Neues senden, Gesendetes bleibt erreichbar; mit einer geht es wieder', async () => {
+    const cid = Number(srv.db.prepare("INSERT INTO companies (name) VALUES ('Zweite GmbH (fiktiv)')").run().lastInsertRowid);
+    try {
+      const calls = office.calls.length, r = await adm.post('/api/office-sign/send', send);
+      assert.deepEqual([r.status, r.data.error, office.calls.length], [409, 'office_several_companies', calls], 'nichts geht an das Office');
+      assert.equal((await adm.get('/api/office-sign')).data.locked, true); assert.equal((await adm.get('/api/office-sign/envelopes')).status, 200);
+    } finally { srv.db.prepare('UPDATE companies SET active = 0 WHERE id = ?').run(cid); }
+    assert.equal((await adm.get('/api/office-sign')).data.locked, false); office.state.next = null; assert.equal((await adm.post('/api/office-sign/send', send)).status, 200);
+  });
+
+  // --- ChatGPT-Prüfung Runde 2 zu PR #57: Der Schlüssel muss nachweislich zur Gesellschaft der Academy gehören
+  const versand = () => office.calls.filter((c) => c.method === 'POST' && c.path === '/envelopes').length;
+  test('Zuordnung: Schlüssel einer anderen Gesellschaft, fehlende oder unlesbare Kennung – nichts geht hinaus, nichts im Protokoll', async () => {
+    const gut = office.state.health, n = versand(), log = () => srv.db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action = 'office_sign_send'").get().n, l = log();
+    try {
+      for (const [health, grund] of [[{ ...gut, tenantId: FREMD }, 'office_company_mismatch'], // gleicher Name, andere Kennung
+        [{ ok: true, system: 'academy', company: 'DEMO GmbH', version: 1 }, 'office_company_unverified'], // Office ohne PR #125
+        [{ ...gut, tenantId: null }, 'office_company_unverified'], [{ ...gut, tenantId: [MANDANT] }, 'office_company_unverified'], [{ ...gut, tenantId: '' }, 'office_company_unverified']]) {
+        office.state.health = health; const r = await adm.post('/api/office-sign/send', send); assert.deepEqual([r.status, r.data.error], [409, grund], JSON.stringify(health));
+        const s = (await adm.get('/api/office-sign')).data; assert.deepEqual([s.ok, s.locked, s.reason], [true, true, grund]); assert.ok(s.reason_text); assert.ok(!JSON.stringify([r.data, s]).includes(FREMD) && !JSON.stringify([r.data, s]).includes(MANDANT), 'Kennungen stehen nicht im Browser');
+      }
+      assert.deepEqual([versand(), log()], [n, l]);
+      office.state.health = { ...gut, company: 'Umbenannte GmbH', tenantId: MANDANT.toUpperCase() }; assert.equal((await adm.post('/api/office-sign/send', send)).status, 200, 'der Name allein entscheidet nie'); assert.equal(versand(), n + 1);
+    } finally { office.state.health = gut; }
+  });
+
+  test('Zuordnung: ohne Einstellung am Server oder mit anderer Academy-Gesellschaft gesperrt; Kennung kommt nie aus der Anfrage', async () => {
+    const opt = { url: 'https://office.example.invalid', key: KEY, fetchImpl: office.fetchImpl }, n = versand();
+    for (const [o, grund] of [[opt, 'office_company_unset'], [{ ...opt, tenantId: MANDANT }, 'office_company_unset'], [{ ...opt, companyId: 1 }, 'office_company_unset'], [{ ...opt, tenantId: MANDANT, companyId: 2 }, 'office_company_mismatch']]) {
+      const s = await start(o); try { const a = await s.client().as('admin'), r = await a.post('/api/office-sign/send', { ...send, tenantId: MANDANT, companyId: 1 }); assert.deepEqual([r.status, r.data.error], [409, grund]); assert.equal((await a.get('/api/office-sign')).data.reason, grund); } finally { await s.close(); }
+    }
+    // Die zugeordnete Gesellschaft wird durch eine andere abgelöst: wieder genau eine aktive, aber nicht die zugeordnete
+    const s = await start({ ...opt, tenantId: MANDANT, companyId: 1 });
+    try {
+      const a = await s.client().as('admin'), neu = Number(s.db.prepare("INSERT INTO companies (name) VALUES ('Nachfolge GmbH (fiktiv)')").run().lastInsertRowid); s.db.exec('DELETE FROM memberships'); s.db.prepare('UPDATE branches SET company_id = ?, pos_store_id = NULL').run(neu); s.db.prepare('UPDATE companies SET active = 0 WHERE id = 1').run();
+      const r = await a.post('/api/office-sign/send', send); assert.deepEqual([r.status, r.data.error], [409, 'office_company_mismatch']);
+    } finally { await s.close(); }
+    assert.equal(versand(), n);
+  });
+
+  // --- ChatGPT-Prüfung Runde 3: auch Lesen und Zurückziehen nur bei nachgewiesener Zuordnung
+  const zugriffe = (c) => [() => c.get('/api/office-sign/templates'), () => c.get('/api/office-sign/envelopes'), () => c.get(`/api/office-sign/pdf?id=${ID}`), () => c.post('/api/office-sign/withdraw', { id: ID })];
+  const ausserHealth = () => office.calls.filter((c) => c.path !== '/health').length;
+  test('Schlüssel einer fremden Gesellschaft oder fehlende Kennung: keine Vorlagen, Verträge, PDF und kein Zurückziehen', async () => {
+    const gut = office.state.health, n = ausserHealth(), log = () => srv.db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action = 'office_sign_withdraw'").get().n, l = log();
+    try {
+      for (const [health, grund] of [[{ ...gut, tenantId: FREMD }, 'office_company_mismatch'], [{ ...gut, tenantId: null }, 'office_company_unverified'], [{ ok: true }, 'office_company_unverified']]) {
+        office.state.health = health;
+        for (const z of zugriffe(adm)) { const r = await z(); assert.deepEqual([r.status, r.data.error], [409, grund]); }
+        const s = (await adm.get('/api/office-sign')).data; assert.deepEqual([s.access, s.company, s.reason], [false, null, grund], 'auch der Name der fremden Gesellschaft bleibt weg');
+      }
+      const opt = { url: 'https://office.example.invalid', key: KEY, fetchImpl: office.fetchImpl };
+      for (const [o, grund] of [[opt, 'office_company_unset'], [{ ...opt, tenantId: MANDANT, companyId: 99 }, 'office_company_mismatch']]) {
+        const s = await start(o); try { const a = await s.client().as('admin'); for (const z of zugriffe(a)) assert.equal((await z()).data.error, grund); } finally { await s.close(); }
+      }
+      assert.deepEqual([ausserHealth(), log()], [n, l], 'beim Office wurde nichts gelesen oder geändert');
+    } finally { office.state.health = gut; }
+  });
+  test('Mehrere Gesellschaften: Gesendetes erreichbar nur mit passender Kennung, auch wenn die zugeordnete Gesellschaft ruht', async () => {
+    const o = fakeOffice(), s = await start({ url: 'https://office.example.invalid', key: KEY, tenantId: MANDANT, companyId: 1, fetchImpl: o.fetchImpl });
+    try {
+      const a = await s.client().as('admin'); s.db.prepare("INSERT INTO companies (name) VALUES ('Zweite GmbH (fiktiv)')").run(); s.db.prepare('UPDATE companies SET active = 0 WHERE id = 1').run();
+      assert.equal((await a.get('/api/office-sign/envelopes')).status, 200); assert.equal((await a.post('/api/office-sign/withdraw', { id: ID })).status, 200); assert.equal((await a.post('/api/office-sign/send', send)).data.error, 'office_several_companies');
+      o.state.health = { ...o.state.health, tenantId: FREMD }; for (const z of zugriffe(a)) assert.equal((await z()).data.error, 'office_company_mismatch');
+    } finally { await s.close(); }
+  });
+
+  test('Zuordnung aus der Umgebung: nur vollständig und gültig, sonst fehlt sie (und Senden bleibt gesperrt)', () => {
+    const env = { OFFICE_SIGN_URL: 'https://office.example.invalid', OFFICE_SIGN_KEY: KEY }, basis = { url: 'https://office.example.invalid', key: KEY };
+    assert.deepEqual(officeSignFromEnv({ ...env, OFFICE_SIGN_TENANT_ID: ` ${MANDANT.toUpperCase()} `, OFFICE_SIGN_COMPANY_ID: '1' }), { ...basis, tenantId: MANDANT, companyId: 1 });
+    for (const x of [{ OFFICE_SIGN_TENANT_ID: MANDANT }, { OFFICE_SIGN_COMPANY_ID: '1' }, { OFFICE_SIGN_TENANT_ID: 'DEMO GmbH', OFFICE_SIGN_COMPANY_ID: '1' }, { OFFICE_SIGN_TENANT_ID: MANDANT, OFFICE_SIGN_COMPANY_ID: '1,2' }, { OFFICE_SIGN_TENANT_ID: MANDANT, OFFICE_SIGN_COMPANY_ID: '0' }]) assert.deepEqual(officeSignFromEnv({ ...env, ...x }), basis);
   });
 });

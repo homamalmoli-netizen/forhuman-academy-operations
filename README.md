@@ -1,7 +1,7 @@
 # ForHuman Academy & Operations
 
 Eigenständige Web-App/PWA für ForHuman Fried Chicken: Schichtaufgaben, Schulungen, Wareneingang, Ölmanager und Leitungsübersicht.
-**Keine Kassenanbindung, keine Zeiterfassung, keine Änderung am POS.**
+**Keine Zeiterfassung, keine Buchung im POS.** Die Anbindung an ForHuman POS und die ForHuman Zentrale ist freiwillig: `docs/POS-ANBINDUNG.md`, `docs/ZENTRALE.md`.
 
 > Dieses Repository ist öffentlich. Keine echten Mitarbeiterdaten, Rezepturen, Zugangsdaten oder internen Dokumente hochladen.
 > Alle Demo-Daten sind erfunden und als „DEMO“/„fiktiv“ gekennzeichnet.

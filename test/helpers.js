@@ -4,20 +4,21 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from '../server/db.js';
-import { createApp } from '../server/app.js';
+import { createApp, berlinDate } from '../server/app.js';
 import { seedBase, seedDemo } from '../server/seed.js';
+import { branchRecords } from '../server/companies.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-export async function startServer({ demo = true } = {}) {
+export async function startServer({ demo = true, registrationMail = null, photoVision = null, pos = {}, control = {} } = {}) {
   const db = openDb(':memory:');
   if (demo) seedDemo(db); else seedBase(db);
   const uploadDir = mkdtempSync(join(tmpdir(), 'fh-test-'));
-  const app = createApp({ db, demo, uploadDir, publicDir: join(root, 'public'), sharedDir: join(root, 'shared'), log: () => {} });
+  const app = createApp({ db, demo, registrationMail, photoVision, pos, control, uploadDir, publicDir: join(root, 'public'), sharedDir: join(root, 'shared'), log: () => {} });
   const server = createServer(app);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  return { db, uploadDir, base, close: () => new Promise((r) => server.close(r)), client: () => new Client(base) };
+  return { db, uploadDir, posAuto: app.posAuto, routes: app.routes, base, close: () => new Promise((r) => server.close(r)), client: () => new Client(base) };
 }
 
 export class Client {
@@ -41,6 +42,8 @@ export class Client {
     if (/^\/api\/tasks\/\d+\/complete$/.test(p) && b && b.checked === undefined) b = { ...b, checked: Array.from({ length: 30 }, (_, i) => i) };
     const st = /^\/api\/train\/modules\/(\d+)\/start$/.exec(p);
     if (st) { const m = await this.get(`/api/train/modules/${st[1]}?branch=${b.branch}`); if (m.status === 200 && m.data.unlocked) for (let i = 0; i < m.data.steps_total; i++) await this.req('POST', `/api/train/modules/${st[1]}/steps/${i}/done`, { branch: b.branch }); }
+    // Tag der Tagesinventur ist Pflicht: ältere Tests senden ihn automatisch (eigener Test prüft die Sperre mit req())
+    if (p === '/api/daily' && b && b.date === undefined) b = { ...b, date: berlinDate() };
     return this.req('POST', p, b);
   }
   patch(p, b = {}) { return this.req('PATCH', p, b); }
@@ -61,4 +64,15 @@ export function passStationExam(db, userId, branchId, stationCode) {
     const att = Number(db.prepare("INSERT INTO train_attempts (user_id, module_id, module_version, branch_id, lang, plan, submitted_at, score, total, safety_ok, passed) VALUES (?,?,?,?,'de','[]',strftime('%Y-%m-%dT%H:%M:%fZ','now'),20,20,1,1)").run(userId, m.id, m.version, branchId).lastInsertRowid);
     db.prepare('INSERT OR IGNORE INTO train_certificates (user_id, module_id, module_version, branch_id, attempt_id, code) VALUES (?,?,?,?,?,?)').run(userId, m.id, m.version, branchId, att, `T-${userId}-${m.id}-${branchId}`);
   }
+}
+
+/** Demo-Filiale ohne Unterlagen (nur Einrichtung und Mitglieder): Nur so eine darf die Gesellschaft wechseln. */
+export function emptyBranch(db, branchId) {
+  db.exec('PRAGMA foreign_keys = OFF');
+  for (const t of branchRecords(db, branchId)) {
+    const cols = db.prepare('SELECT name FROM pragma_table_info(?)').all(t).map((c) => c.name);
+    if (cols.includes('branch_id')) db.prepare(`DELETE FROM "${t}" WHERE branch_id = ?`).run(branchId);
+    if (cols.includes('user_id')) db.prepare(`DELETE FROM "${t}" WHERE user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?)`).run(branchId);
+  }
+  db.exec('PRAGMA foreign_keys = ON');
 }

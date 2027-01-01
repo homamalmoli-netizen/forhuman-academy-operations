@@ -102,7 +102,7 @@ export function registerOil({ route, db, needUser, needBranch, HttpError, bad, n
     let media = null;
     if (b.media_id != null) {
       const m = db.prepare('SELECT * FROM media WHERE id = ?').get(Number(b.media_id));
-      if (!m || m.branch_id !== branchId) throw bad('media', 'Foto ungültig');
+      if (!m || m.purged_at || ['photo_control', 'certificate'].includes(m.purpose) || m.branch_id !== branchId) throw bad('media', 'Foto ungültig');
       media = m.id;
     }
     if (type === 'tpm' && !media) throw bad('photo_required', 'Foto vom Messgerät ist Pflicht');

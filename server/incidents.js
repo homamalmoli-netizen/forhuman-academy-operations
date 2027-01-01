@@ -13,8 +13,8 @@ const SAFETY_CATEGORIES = ['hygiene', 'cooling', 'fire', 'injury', 'allergy', 's
 const TEMPLATE_CAT_TO_INCIDENT = { cleaning: 'cleaning', hygiene: 'hygiene', haccp: 'cooling', equipment: 'equipment', goods: 'goods', pest: 'pest', maintenance: 'equipment', safety: 'injury', routine: 'other' };
 
 const setting = (db, b, k, d) => db.prepare('SELECT value FROM branch_settings WHERE branch_id = ? AND key = ?').get(b, k)?.value ?? d;
-export const event = (db, problemId, actor, action, note = null, target = null) =>
-  db.prepare('INSERT INTO problem_events (problem_id, actor, action, note, target_user) VALUES (?,?,?,?,?)').run(problemId, actor, action, note, target);
+export const event = (db, problemId, actor, action, note = null, target = null, assigned = null) =>
+  db.prepare('INSERT INTO problem_events (problem_id, actor, action, note, target_user, assigned_user) VALUES (?,?,?,?,?,?)').run(problemId, actor, action, note, target, assigned);
 
 /** Wiederkehrende dokumentierte Fehler → Nachschulung vorschlagen (Leitung prüft). Schwelle je Filiale einstellbar. */
 export function checkRetraining(db, branchId, userId, category, notify) {
@@ -70,8 +70,9 @@ export function registerIncidents({ route, db, needUser, needBranch, HttpError, 
     const due = b.due_at !== undefined ? localToUtc(b.due_at) : p.due_at;
     tx(db, () => {
       db.prepare('UPDATE problems SET category = ?, priority = ?, assigned_to = ?, due_at = ? WHERE id = ?').run(cat, prio, who, due, p.id);
-      const changes = [cat !== p.category && `Kategorie ${cat}`, prio !== p.priority && `Priorität ${prio}`, who !== p.assigned_to && `Verantwortlich ${who ? db.prepare('SELECT display_name FROM users WHERE id = ?').get(who).display_name : '–'}`, due !== p.due_at && `Frist ${due || '–'}`].filter(Boolean);
-      if (changes.length) event(db, p.id, u.id, 'update', changes.join(', '));
+      const changes = [cat !== p.category && `Kategorie ${cat}`, prio !== p.priority && `Priorität ${prio}`, who !== p.assigned_to && !who && 'Verantwortlich –', due !== p.due_at && `Frist ${due || '–'}`].filter(Boolean);
+      const assigned = who !== p.assigned_to ? who : null;
+      if (changes.length || assigned) event(db, p.id, u.id, 'update', changes.join(', ') || null, null, assigned);
       if (who && who !== p.assigned_to) notify(db, branchId, 'problem', `Dir zugewiesen: ${p.description.slice(0, 80)}`, `remind:prob-assign:${p.id}:${who}`, who, 'staff');
       if (prio === 'critical' && p.priority !== 'critical') notify(db, branchId, 'critical', `Kritische Störung: ${p.description.slice(0, 80)}`, `remind:prob-critical:${p.id}`, null, 'manager');
     });
@@ -106,7 +107,9 @@ export function registerIncidents({ route, db, needUser, needBranch, HttpError, 
     const p = load(ctx.params.id);
     const u = ctx.user;
     if (p.assigned_to !== u.id && p.reported_by !== u.id) needBranch(ctx, p.branch_id, 'manager', 'admin', 'shift_lead'); else needBranch(ctx, p.branch_id);
-    return db.prepare('SELECT e.action, e.note, e.created_at, u.display_name actor FROM problem_events e LEFT JOIN users u ON u.id = e.actor WHERE e.problem_id = ? ORDER BY e.id').all(p.id);
+    return db.prepare('SELECT e.action, e.note, e.created_at, u.display_name actor, a.display_name AS assigned FROM problem_events e LEFT JOIN users u ON u.id = e.actor LEFT JOIN users a ON a.id = e.assigned_user WHERE e.problem_id = ? ORDER BY e.id').all(p.id)
+      // Der Name kommt nur aus dem eigenen Feld, das allein der Server füllt – nie aus frei eingegebenem Text
+      .map(({ assigned, ...e }) => ({ ...e, note: [e.note, assigned && `Verantwortlich ${assigned}`].filter(Boolean).join(', ') || null }));
   });
 
   // Mir zugewiesene Störungen (Mitarbeiter)
@@ -205,7 +208,7 @@ export function registerIncidents({ route, db, needUser, needBranch, HttpError, 
     const date = berlinDate(), now = new Date().toISOString();
     const one = (sql, ...a) => db.prepare(sql).get(...a).c;
     return { date, branches: ids.map((b) => ({
-      branch: db.prepare('SELECT id, name FROM branches WHERE id = ?').get(b),
+      branch: db.prepare('SELECT b.id, b.name, c.name AS company FROM branches b LEFT JOIN companies c ON c.id = b.company_id WHERE b.id = ?').get(b),
       tasks: one('SELECT COUNT(*) c FROM task_occurrences WHERE branch_id = ? AND work_date = ?', b, date),
       tasks_done: one("SELECT COUNT(*) c FROM task_occurrences WHERE branch_id = ? AND work_date = ? AND status IN ('done','approved')", b, date),
       tasks_overdue: one("SELECT COUNT(*) c FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id WHERE o.branch_id = ? AND o.work_date < ? AND t.carry_over = 1 AND o.status IN ('open','rework')", b, date),

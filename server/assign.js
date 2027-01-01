@@ -6,11 +6,29 @@ import { tx, audit } from './db.js';
 import { workGate } from './readiness.js';
 import { berlinDate, qualification, addDays, generateTasks } from './app.js';
 import { can } from './auth.js';
+import { onVacation } from './my-area.js';
+import { plannedByAcademy } from './work-time.js';
 import { stationAccess } from './stations.js';
 import { isoWeek, isoWeekday } from './inventory.js';
 import { dailyStatus } from './daily.js';
+import { handOverPhotoRun, pendingPhotoOwner } from './photo-controls.js';
 
 const SHIFTS = ['open', 'run', 'close'];
+
+// Reine Nachtdienste (Beginn 22–5 Uhr, z. B. Putzdienst) bestimmen weder Öffnung noch Schließung, solange andere eingeplant sind
+const nightStart = (iso) => { const h = Number(new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', hour12: false }).format(new Date(iso)).slice(0, 2)); return h >= 22 || h < 5; };
+
+/** Wer laut Schichtplan des POS (nur Soll) in dieser Schicht da ist: Öffnung = Beginn in den ersten zwei Stunden des Tages,
+ *  Schließung = Ende in den letzten zwei Stunden, Betrieb = alle Eingeplanten. */
+export function plannedByPos(db, branchId, date, shift) {
+  const rows = db.prepare('SELECT s.user_id, s.starts_at, s.ends_at FROM pos_shifts s JOIN branches b ON b.id = s.branch_id AND b.company_id = s.company_id WHERE s.branch_id = ? AND s.starts_at >= ? AND s.starts_at < ?')
+    .all(branchId, `${addDays(date, -1)}T00:00:00.000Z`, `${addDays(date, 2)}T00:00:00.000Z`).filter((r) => berlinDate(new Date(r.starts_at)) === date)
+    .concat(plannedByAcademy(db, branchId, date)); // ohne Kasse: eigener, veröffentlichter Plan
+  if (!rows.length) return [];
+  const day = rows.filter((r) => !nightStart(r.starts_at)), base = shift === 'run' || !day.length ? rows : day;
+  const t = (v) => Date.parse(v), first = Math.min(...base.map((r) => t(r.starts_at))), last = Math.max(...base.map((r) => t(r.ends_at))), near = 2 * 3600e3;
+  return [...new Set(base.filter((r) => shift === 'run' || (shift === 'open' ? t(r.starts_at) <= first + near : t(r.ends_at) >= last - near)).map((r) => r.user_id))];
+}
 
 export function shiftCandidates(db, branchId, date, shift) {
   // Positionsplan zählt als eingeteilt; ausdrücklich "abwesend" schließt aus
@@ -18,7 +36,9 @@ export function shiftCandidates(db, branchId, date, shift) {
     WHERE p.branch_id = ? AND p.work_date = ? AND p.shift = ?`).all(branchId, date, shift).map((r) => r.user_id);
   const pres = db.prepare('SELECT user_id, status FROM shift_presence WHERE branch_id = ? AND work_date = ? AND shift = ?').all(branchId, date, shift);
   const absent = new Set(pres.filter((p) => p.status === 'absent').map((p) => p.user_id));
-  const ids = new Set([...fromPlan, ...pres.filter((p) => p.status === 'present').map((p) => p.user_id)]);
+  // Genehmigter Urlaub schließt aus, außer die Person ist ausdrücklich als anwesend eingetragen
+  const planned = [...fromPlan, ...plannedByPos(db, branchId, date, shift)].filter((id) => !onVacation(db, id, date));
+  const ids = new Set([...planned, ...pres.filter((p) => p.status === 'present').map((p) => p.user_id)]);
   return [...ids].filter((id) => !absent.has(id));
 }
 
@@ -47,7 +67,8 @@ export function autoAssign(db, branchId, date, shift, notify, { rebalance = fals
   const res = { assigned: 0, unassignable: 0, active: true };
   tx(db, () => {
     // Zuweisungen an Personen, die nicht (mehr) eingeteilt sind, lösen (auch manuelle bei Abwesenheit)
-    const occs = db.prepare(OPEN_OCC).all(branchId, shift, date, date);
+    // Eingereichte Fotokontrollen bleiben unverändert, bis die Leitung entschieden hat (auch am Folgetag und bei Abwesenheit)
+    const occs = db.prepare(OPEN_OCC).all(branchId, shift, date, date).filter((o) => pendingPhotoOwner(db, o.id) === null);
     // Bei Änderung der Besetzung: automatisch vergebene, noch nicht begonnene Aufgaben neu und fair verteilen
     if (rebalance) {
       for (const o of occs) {
@@ -57,8 +78,12 @@ export function autoAssign(db, branchId, date, shift, notify, { rebalance = fals
         }
       }
     }
+    // Von Hand zugewiesen (Tausch, Aushilfe, Nacharbeit): Fehlen im Schichtplan des POS löst nichts, nur eingetragene Abwesenheit
+    const absent = new Set(db.prepare("SELECT user_id FROM shift_presence WHERE branch_id = ? AND work_date = ? AND shift = ? AND status = 'absent'").all(branchId, date, shift).map((r) => r.user_id));
+    const keep = (o) => o.assignment_mode === 'manual' && !absent.has(o.assigned_to)
+      && ((u) => !!u && (u.is_admin || u.memberships.some((m) => m.branch_id === branchId)))(userObj(db, o.assigned_to)); // gesperrt oder nicht mehr in der Filiale: lösen
     for (const o of occs) {
-      if (o.assigned_to && !cands.includes(o.assigned_to)) {
+      if (o.assigned_to && !cands.includes(o.assigned_to) && !keep(o)) {
         db.prepare('UPDATE task_occurrences SET assigned_to = NULL, assignment_mode = NULL WHERE id = ?').run(o.id);
         o.assigned_to = null;
       }
@@ -77,11 +102,13 @@ export function autoAssign(db, branchId, date, shift, notify, { rebalance = fals
       }
       // Stationsaufgaben bevorzugt an Personen, die laut Plan an dieser Station sind; sonst geringste Last
       const pref = o.station_id ? ok.filter((c) => planStation.has(`${c}:${o.station_id}`)) : [];
-      const pool = pref.length ? pref : ok;
+      // Begonnene Fotokontrolle bleibt bei derselben Person, solange sie kann (sonst wären ihre Fotos umsonst)
+      const photoOwner = db.prepare('SELECT owner_id FROM photo_control_runs WHERE occurrence_id = ?').get(o.id)?.owner_id;
+      const pool = ok.includes(photoOwner) ? [photoOwner] : pref.length ? pref : ok;
       pool.sort((a, b) => load.get(a) - load.get(b) || a - b);
       const pick = pool[0];
       const r = db.prepare("UPDATE task_occurrences SET assigned_to = ?, assignment_mode = 'auto' WHERE id = ? AND assigned_to IS NULL").run(pick, o.id);
-      if (r.changes) { load.set(pick, load.get(pick) + 1); res.assigned++; }
+      if (r.changes) { handOverPhotoRun(db, o.id, pick); load.set(pick, load.get(pick) + 1); res.assigned++; }
     }
   });
   void notify;
@@ -142,8 +169,13 @@ export function registerAssign({ route, db, needUser, needBranch, HttpError, bad
     if (!['open', 'rework'].includes(o.status)) throw new HttpError(409, 'not_open', 'Aufgabe ist nicht offen');
     const target = ctx.body.user_id == null ? null : Number(ctx.body.user_id);
     if (target != null && !eligible(db, target, o)) throw new HttpError(409, 'not_eligible', 'Person hat nicht die nötige Rolle, Schulung oder Stationsfreigabe');
-    db.prepare('UPDATE task_occurrences SET assigned_to = ?, assignment_mode = ? WHERE id = ?').run(target, target ? 'manual' : null, o.id);
-    audit(db, { actor: u.id, branch: branchId, action: 'assign', entity: 'task', id: o.id, payload: { to: target } });
+    tx(db, () => {
+      const waiting = pendingPhotoOwner(db, o.id);
+      if (waiting !== null && waiting !== target) throw new HttpError(409, 'photo_pending', 'Fotokontrolle wartet auf Prüfung. Erst Fotos freigeben oder zurückgeben, dann neu zuweisen.');
+      db.prepare('UPDATE task_occurrences SET assigned_to = ?, assignment_mode = ? WHERE id = ?').run(target, target ? 'manual' : null, o.id);
+      if (target) handOverPhotoRun(db, o.id, target, u.id);
+      audit(db, { actor: u.id, branch: branchId, action: 'assign', entity: 'task', id: o.id, payload: { to: target } });
+    });
     return { ok: true };
   });
 
@@ -174,6 +206,7 @@ export function registerAssign({ route, db, needUser, needBranch, HttpError, bad
     tx(db, () => {
       db.prepare("UPDATE task_occurrences SET status = 'rework', assigned_to = COALESCE(completed_by, assigned_to), assignment_mode = 'manual', started_at = NULL, started_by = NULL, note = ? WHERE id = ?")
         .run(`Zurückgegeben: ${note.slice(0, 300)}`, o.id);
+      db.prepare("UPDATE photo_control_runs SET status='rework',round=round+1,review_note=? WHERE occurrence_id=?").run(note.slice(0,300),o.id);
       notify(db, branchId, 'return', `Zurück zur Nacharbeit: ${JSON.parse(o.title).de} – ${note.slice(0, 120)}`, `task:${o.id}`);
       audit(db, { actor: u.id, branch: branchId, action: 'return', entity: 'task', id: o.id, payload: { note, previous_by: o.completed_by, previous_at: o.completed_at } });
     });
@@ -210,7 +243,7 @@ export function registerAssign({ route, db, needUser, needBranch, HttpError, bad
     let media = null;
     if (ctx.body.media_id != null) {
       const m = db.prepare('SELECT * FROM media WHERE id = ?').get(Number(ctx.body.media_id));
-      if (!m || m.branch_id !== branchId) throw bad('media', 'Foto ungültig');
+      if (!m || m.purged_at || ['photo_control', 'certificate'].includes(m.purpose) || m.branch_id !== branchId) throw bad('media', 'Foto ungültig');
       media = m.id;
     }
     const id = Number(db.prepare('INSERT INTO cleaning_logs (branch_id, area, media_id, note, created_by) VALUES (?,?,?,?,?)').run(branchId, ctx.body.area, media, String(ctx.body.note || '').slice(0, 200) || null, u.id).lastInsertRowid);

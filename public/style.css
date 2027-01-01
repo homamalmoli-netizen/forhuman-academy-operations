@@ -422,6 +422,7 @@ a.task-row { border-width: 2px; border-color: var(--warn); }
 .warn-banner { display: flex; gap: 8px; align-items: center; text-decoration: none; color: #8a1c1c; background: #fde8e9; border: 2px solid var(--bad); font-weight: 700; }
 .tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .tbl tr.late td { background: #fff4f4; }
+form[data-submit=user-role] { min-width: 15rem; max-width: 20rem; overflow-wrap: anywhere; } /* die Tabelle scrollt seitlich */
 .tbl.ops td, .tbl.ops th { white-space: nowrap; text-align: center; }
 .tbl.ops td:first-child, .tbl.ops th:first-child { text-align: start; }
 .person summary { cursor: pointer; padding: 4px 0; }
@@ -781,3 +782,8 @@ details.card > summary { cursor: pointer; }
 .big-btn span { hyphens: auto; }
 .big-btn svg, .big-btn .ic { flex: 0 0 auto; }
 .stat b { font-size: clamp(1.3rem, 6.5vw, 1.9rem); overflow-wrap: anywhere; min-width: 0; } .stats > * { min-width: 0; }
+/* Hinweise als eigener Absatz (z. B. KI-Vorprüfung) nie abschneiden */
+p.badge { white-space: normal; overflow-wrap: anywhere; }
+/* Arbeitszeit und Dienstplan */
+.time-row { border-top: 1px solid var(--line); padding: 8px 0; }
+.time-card .block { margin-top: 10px; }
