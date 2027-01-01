@@ -507,6 +507,8 @@ test('Filialzuordnung: ändert sich während des Abrufs bei der Kasse Gesellscha
       const r = await waehrend(() => db.exec(sql)); assert.deepEqual([r.status, r.data.error], [409, 'pos_changed'], was); assert.equal(zeile().pos_store_id, null, was);
       db.prepare('UPDATE pos_connections SET base_url = ? WHERE company_id = 1').run(url);
     }
+    // Während des Abrufs hin und zurück umgestellt: am Ende sieht alles gleich aus, nur der Zuordnungsstand verrät es
+    frei(); { const r = await waehrend(() => { db.exec(`UPDATE branches SET pos_store_id = 33 WHERE id = ${LEUNA}`); db.exec(`UPDATE branches SET pos_store_id = NULL WHERE id = ${LEUNA}`); }); assert.deepEqual([r.status, r.data.error], [409, 'pos_changed']); }
     // Zugleich bekommt eine andere Filiale dieselbe POS-Filiale
     frei(); const r = await waehrend(() => db.exec(`UPDATE branches SET pos_store_id = 22 WHERE id = ${HALLE}`)); assert.deepEqual([r.status, r.data.error], [409, 'duplicate']); assert.equal(zeile().pos_store_id, null);
     db.exec(`UPDATE branches SET pos_store_id = 11 WHERE id = ${HALLE}`);

@@ -12,7 +12,8 @@ import { audit, tx } from './db.js';
 const MARKE = '.ordner-kennung', KEY = 'upload_dir_id', stored = (db) => db.prepare('SELECT value FROM settings WHERE key = ?').get(KEY)?.value;
 const knowsFiles = (db) => !!db.prepare('SELECT 1 FROM media WHERE purged_at IS NULL UNION ALL SELECT 1 FROM file_deletions LIMIT 1').get();
 // Nie überschreiben (wx): Eine vorhandene Kennung gehört zu einer anderen Datenbank, deren Löschungen sonst für immer warten
-const setMark = (db, uploadDir) => { const id = randomUUID(); db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run(KEY, id); writeFileSync(join(uploadDir, MARKE), id, { flag: 'wx' }); };
+const setMark = (db, uploadDir) => { const id = randomUUID(); db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run(KEY, id); const f = join(uploadDir, MARKE);
+  try { writeFileSync(f, id, { flag: 'wx' }); } catch (e) { if (e?.code === 'ENOSPC') try { unlinkSync(f); } catch { /* war nicht angelegt */ } throw e; } }; // halb geschriebene eigene Datei nicht liegen lassen
 export function markUploadDir(db, uploadDir) {
   try {
     tx(db, () => { // Sperre: Starten zwei Prozesse zugleich, vergibt nur einer die Kennung
