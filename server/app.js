@@ -282,7 +282,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   route('GET', '/api/me', (ctx) => {
     const u = needUser(ctx, { allowPasswordChange: true });
     const branches = branchIdsFor(db, u).map((id) => {
-      const b = db.prepare('SELECT id, code, name FROM branches WHERE id = ?').get(id);
+      const b = db.prepare('SELECT b.id, b.code, b.name, c.name AS company_name FROM branches b JOIN companies c ON c.id = b.company_id WHERE b.id = ?').get(id);
       return { ...b, roles: rolesIn(u, id) };
     });
     return { id: u.id, username: u.username, display_name: u.display_name, is_admin: u.is_admin, lang: u.lang, must_change_password: u.must_change_password, branches, ...(u.is_admin ? { registration_pending: db.prepare("SELECT COUNT(*) AS n FROM staff_registrations WHERE status = 'pending'").get().n } : {}) };

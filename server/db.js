@@ -17,6 +17,24 @@ const FOREIGN_LOGIN = `CREATE TEMP TABLE spur_41 (user_id INTEGER NOT NULL, bran
     UNION SELECT u.id FROM spur_41 x JOIN users u ON u.id = x.user_id JOIN branches b ON b.id = x.branch_id WHERE u.is_admin = 0 AND (b.company_id <> u.home_company_id OR b.id IN (SELECT branch_id FROM gewechselt_41))
     UNION SELECT u.id FROM audit_log a JOIN users u ON u.id = json_extract(a.payload, '$.user_id') WHERE a.action = 'company_admin_add' AND u.is_admin = 0 AND CAST(a.entity_id AS INTEGER) <> u.home_company_id`;
 
+// Ergänzung (Migration 42): Spuren, die 41 nicht ausgewertet hat. Bis dahin wurde das Recht als Gesellschafts-Admin vor dem Protokolleintrag
+// gespeichert, das Protokoll kann dort also eine Lücke haben. Darum zählt jede Spur einer anderen Gesellschaft, und ein Konto ohne belegte Herkunft
+// gilt als unbekannt: Entfernung als Gesellschafts-Admin, eigene Handlungen in einer fremden Filiale oder Gesellschaft, frühere Kassen-Verknüpfung,
+// Code/Konto/Zurücksetzen durch eine Leitung, die heute zu einer anderen Gesellschaft gehört, ohne Rolle angelegt, kein Nachweis der Anlage.
+const FOREIGN_LOGIN_GAPS = `CREATE TEMP TABLE firma_42 (user_id INTEGER NOT NULL, company_id INTEGER NOT NULL);
+  INSERT INTO firma_42 SELECT json_extract(payload, '$.user_id'), entity_id FROM audit_log WHERE action IN ('company_admin_add','company_admin_remove') AND entity_id IS NOT NULL AND json_extract(payload, '$.user_id') IS NOT NULL;
+  INSERT INTO firma_42 SELECT DISTINCT a.actor_id, b.company_id FROM audit_log a JOIN branches b ON b.id = a.branch_id WHERE a.actor_id IS NOT NULL;
+  INSERT INTO firma_42 SELECT DISTINCT actor_id, entity_id FROM audit_log WHERE entity = 'company' AND actor_id IS NOT NULL AND entity_id IS NOT NULL;
+  INSERT INTO firma_42 SELECT entity_id, json_extract(payload, '$.company_id') FROM audit_log WHERE action = 'pos_staff_unlink' AND entity_id IS NOT NULL AND json_extract(payload, '$.company_id') IS NOT NULL;
+  INSERT INTO firma_42 SELECT id, pos_company_id FROM users WHERE pos_company_id IS NOT NULL;
+  INSERT INTO firma_42 SELECT x.user_id, c.home_company_id FROM (SELECT user_id, created_by AS von FROM invites UNION SELECT id, created_by FROM users
+    UNION SELECT entity_id, actor_id FROM audit_log WHERE action = 'reset_password' AND entity = 'user' AND entity_id IS NOT NULL) x
+    JOIN users c ON c.id = x.von WHERE c.is_admin = 0 AND c.home_company_id IS NOT NULL;
+  CREATE TEMP TABLE belegt_42 AS SELECT entity_id AS user_id FROM audit_log WHERE entity = 'user' AND entity_id IS NOT NULL AND (action = 'create_account' OR (action = 'create' AND json_array_length(payload, '$.memberships') > 0))
+    UNION SELECT json_extract(payload, '$.user_id') FROM audit_log WHERE action = 'registration_approved' AND json_extract(payload, '$.user_id') IS NOT NULL
+    UNION SELECT id FROM users WHERE pos_company_id = home_company_id;
+  CREATE TEMP TABLE konten_42 AS SELECT u.id AS user_id FROM users u WHERE u.is_admin = 0 AND (EXISTS (SELECT 1 FROM firma_42 f WHERE f.user_id = u.id AND f.company_id IS NOT u.home_company_id) OR u.id NOT IN (SELECT user_id FROM belegt_42))`;
+
 const MIGRATIONS = [
   // 1: Grundschema
   `
@@ -1632,6 +1650,12 @@ const MIGRATIONS = [
   DELETE FROM sessions WHERE user_id IN (SELECT user_id FROM konten_41);
   UPDATE users SET password_hash = NULL WHERE password_hash IS NOT NULL AND id IN (SELECT user_id FROM konten_41);
   DROP TABLE temp.spur_41; DROP TABLE temp.gewechselt_41; DROP TABLE temp.konten_41;`,
+  // Zweite Runde zum Altbestand, als eigener Schritt: läuft auch auf Datenbanken, die 41 schon haben
+  `${FOREIGN_LOGIN_GAPS};
+  UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (SELECT user_id FROM konten_42);
+  DELETE FROM sessions WHERE user_id IN (SELECT user_id FROM konten_42);
+  UPDATE users SET password_hash = NULL WHERE password_hash IS NOT NULL AND id IN (SELECT user_id FROM konten_42);
+  DROP TABLE temp.firma_42; DROP TABLE temp.belegt_42; DROP TABLE temp.konten_42;`,
 ];
 
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */

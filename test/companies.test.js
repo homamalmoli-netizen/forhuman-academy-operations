@@ -433,3 +433,52 @@ test('Altbestand: Passwort, Anmeldung und Codes aus der alten Gesellschaft gelte
     const k = (await admin.post('/api/admin/users', { username: 'ganz.neu', display_name: 'Fiktiv', password: 'start-passwort-1', memberships: [] })).data.id, r = await admin.req('PUT', `/api/staff/${k}/roles`, { branch: HALLE, roles: ['employee'] }); assert.deepEqual([r.status, r.data.new_code_needed], [200, undefined]); assert.equal((await login('ganz.neu', 'start-passwort-1'))[0], 200);
   } finally { await new Promise((r) => server.close(r)); db.close(); }
 });
+
+// --- ChatGPT-Prüfung Runde 5: Altbestand mit lückenhaftem Protokoll (vor Migration 42 wurde das Recht vor dem Protokolleintrag gespeichert)
+test('Altbestand mit lückenhaftem Protokoll: jede Spur einer anderen Gesellschaft entwertet den alten Zugang, lückenlose Konten behalten ihn', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fh-alt5-')), file = join(dir, 'a.db'), pw = 'fiktives-passwort-1', h = hashPassword(pw); let db = openDb(file, { upTo: 39 }); seedBase(db);
+  db.prepare("INSERT INTO companies (id, name) VALUES (2, 'B (fiktiv)')").run(); db.prepare("INSERT INTO branches (id, code, name, company_id) VALUES (901, 'alt-b', 'B (fiktiv)', 2)").run();
+  const log = (action, entity, id, branch, payload, actor = 9001) => audit(db, { actor, branch, action, entity, id, payload });
+  const konto = (id, name, admin = 0) => { db.prepare('INSERT INTO users (id, username, display_name, password_hash, is_admin) VALUES (?,?,?,?,?)').run(id, name, 'Fiktiv', h, admin); db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?,?,'2999-01-01T00:00:00.000Z')").run(createHash('sha256').update(`tok-${id}`).digest('hex'), id); db.prepare("INSERT INTO invites (user_id, code_hash, purpose, created_by, expires_at) VALUES (?,?,'reset',9001,'2999-01-01')").run(id, `c${id}`); };
+  // in B angelegt und dort mit Rolle; ohne weitere Spur ein unauffälliges Konto
+  const inB = (id, name) => { konto(id, name); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (?,901,'employee')").run(id); log('create_account', 'user', id, 901, { role: 'employee' }); };
+  konto(9001, 'luecke.betreiber', 1);
+  konto(9090, 'luecke.leitung.a'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9090,?,'manager')").run(HALLE); log('create', 'user', 9090, null, { memberships: [{ branch_id: HALLE, role: 'manager' }] });
+  inB(9101, 'luecke.nur.entfernt'); log('company_admin_remove', 'company', 1, null, { user_id: 9101 });       // Befund: nur die Entfernung steht im Protokoll
+  inB(9102, 'luecke.hat.gehandelt'); log('presence', 'user', 9090, HALLE, {}, 9102);                          // hat selbst in A gearbeitet
+  inB(9103, 'luecke.hat.verwaltet'); log('pos_staff_sync', 'company', 1, null, {}, 9103);                     // hat Gesellschaft A verwaltet
+  inB(9104, 'luecke.pos.geloest'); log('pos_staff_unlink', 'user', 9104, null, { company_id: 1 });            // war mit der Kasse von A verknüpft
+  inB(9105, 'luecke.pos.fremd'); db.prepare('UPDATE users SET pos_company_id = 1 WHERE id = 9105').run();
+  inB(9106, 'luecke.code.aus.a'); db.prepare('UPDATE invites SET created_by = 9090 WHERE user_id = 9106').run(); // Code kam von der Leitung in A
+  inB(9107, 'luecke.reset.aus.a'); log('reset_password', 'user', 9107, null, {}, 9090);
+  konto(9108, 'luecke.ohne.herkunft'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9108,901,'employee')").run(); log('set_roles', 'user', 9108, 901, { roles: ['employee'] }); // keine Spur, woher das Konto kommt
+  konto(9109, 'luecke.ohne.rolle.angelegt'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9109,901,'employee')").run(); log('create', 'user', 9109, null, { memberships: [] });
+  inB(9111, 'bleibt.angelegt'); log('company_admin_add', 'company', 2, null, { user_id: 9111 }); log('company_admin_remove', 'company', 2, null, { user_id: 9111 }); log('presence', 'user', 9111, 901, {}, 9111); log('login', 'user', 9111, null, {}, 9111);
+  konto(9112, 'bleibt.pos'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9112,901,'employee')").run(); db.prepare("UPDATE users SET pos_company_id = 2, pos_staff_ref = 'ref-fiktiv' WHERE id = 9112").run();
+  konto(9113, 'bleibt.registriert'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9113,901,'employee')").run(); log('registration_approved', 'staff_registration', 5, 901, { user_id: 9113, role: 'employee' });
+  const zugang = () => db.prepare('SELECT id, password_hash IS NOT NULL AS pw, (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id) AS s, (SELECT COUNT(*) FROM invites i WHERE i.user_id = u.id AND i.used_at IS NULL) AS c FROM users u WHERE id BETWEEN 9001 AND 9199 ORDER BY id').all().map((r) => [r.id, r.pw, r.s, r.c]);
+  // Stand 41 lief evtl. schon; danach die Folgemigration
+  db.close(); db = openDb(file, { upTo: 41 }); db.close(); db = openDb(file);
+  const weg = [9101, 9102, 9103, 9104, 9105, 9106, 9107, 9108, 9109], bleibt = [9001, 9090, 9111, 9112, 9113];
+  assert.deepEqual(zugang(), [...weg, ...bleibt].sort((a, b) => a - b).map((i) => (weg.includes(i) ? [i, 0, 0, 0] : [i, 1, 1, 1])));
+  const app = createApp({ db, demo: false, uploadDir: mkdtempSync(join(tmpdir(), 'fh-alt5-u-')), publicDir: join(process.cwd(), 'public'), sharedDir: join(process.cwd(), 'shared'), log: () => {} }), server = createServer(app); await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`, login = async (username) => (await new Client(base).post('/api/login', { username, password: pw })).status;
+    for (const n of ['luecke.nur.entfernt', 'luecke.hat.gehandelt', 'luecke.ohne.herkunft']) assert.equal(await login(n), 401, n);
+    for (const n of ['bleibt.angelegt', 'bleibt.pos', 'bleibt.registriert', 'luecke.leitung.a']) assert.equal(await login(n), 200, n);
+  } finally { await new Promise((r) => server.close(r)); }
+  // zweiter Start ändert nichts mehr
+  const vorher = zugang(); db.close(); db = openDb(file); assert.deepEqual(zugang(), vorher); db.close();
+});
+
+test('Gesellschafts-Admin: Recht und Protokolleintrag werden nur zusammen gespeichert', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin'), uid = srv.db.prepare("SELECT id FROM users WHERE username = 'demo.mitarbeiter.halle'").get().id, ist = () => srv.db.prepare('SELECT COUNT(*) AS n FROM company_admins WHERE user_id = ?').get(uid).n;
+    const stoer = (a) => srv.db.exec(`CREATE TEMP TRIGGER stoer BEFORE INSERT ON main.audit_log WHEN NEW.action = '${a}' BEGIN SELECT RAISE(ABORT, 'Test: Protokoll nicht schreibbar'); END`), frei = () => srv.db.exec('DROP TRIGGER temp.stoer');
+    stoer('company_admin_add'); assert.equal((await admin.req('PUT', `/api/companies/1/admins/${uid}`)).status, 500); assert.equal(ist(), 0); frei();
+    assert.equal((await admin.req('PUT', `/api/companies/1/admins/${uid}`)).status, 200); assert.equal(ist(), 1);
+    stoer('company_admin_remove'); assert.equal((await admin.req('DELETE', `/api/companies/1/admins/${uid}`)).status, 500); assert.equal(ist(), 1); frei();
+    assert.equal((await admin.req('DELETE', `/api/companies/1/admins/${uid}`)).status, 200); assert.equal(ist(), 0);
+  } finally { await srv.close(); }
+});

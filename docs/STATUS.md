@@ -284,6 +284,11 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 | 5 KI-Fotokontrolle | fertig, KI aus | `test/ai-gateway.test.js`, `e2e/zentrale.mjs`; Freigabe nur durch einen Menschen |
 | 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Update einer gefüllten Datenbank `test/migration.test.js`; Handy und Tablet `e2e/tablet.mjs` |
 
+**Korrekturen aus der ChatGPT-Prüfung Runde 5 (01.01.2027, Migration 42):**
+- Altbestand mit Lücken im Protokoll: Jede Spur einer anderen Gesellschaft entwertet einmalig Passwort, Anmeldungen und offene Codes (Entfernung als Gesellschafts-Admin, eigene Handlungen dort, frühere Kassen-Verknüpfung, Code oder Zurücksetzen durch eine Leitung, die heute woanders ist). Dasselbe gilt für Konten, deren Anlage nicht belegt ist oder die ohne Rolle angelegt wurden. Der Betreiber erzeugt dann einen neuen Code.
+- Gesellschafts-Admin: Recht und Protokolleintrag werden nur noch zusammen gespeichert.
+- Filialauswahl beim Vergeben von Rollen und Zugängen: immer mit Gesellschaft und Kürzel, nichts ist vorausgewählt; vor dem Vergeben einer Rolle nennt eine Rückfrage Person, Rolle, Filiale und Gesellschaft. Test: `e2e/benutzer.mjs`.
+
 **Korrekturen aus der ChatGPT-Prüfung Runde 4 (01.01.2027, Migration 41):**
 - Altbestand: Konten, die vor dem Update eine Gesellschaft verlassen oder gewechselt haben, verlieren einmalig Passwort, Anmeldungen und offene Codes. Erkannt wird das am fehlenden Gesellschaftsbezug oder am Protokoll. Der Betreiber vergibt unter Benutzer & Filialen eine Rolle und erzeugt einen neuen Code. Wer in einer Filiale war, die selbst die Gesellschaft gewechselt hat, braucht ebenfalls einmal einen neuen Code. Andere Konten behalten ihren Zugang.
 - Tagesinventur: Der Tag ist bei Entwurf und Abgabe Pflicht. Seiten aus einer älteren Fassung müssen neu geladen werden.

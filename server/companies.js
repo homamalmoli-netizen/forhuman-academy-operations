@@ -126,19 +126,22 @@ export function registerCompanies({ route, db, needUser, needAdmin, HttpError, b
         db.prepare('INSERT OR IGNORE INTO company_admins (company_id, user_id, created_by) VALUES (?,?,?)').run(c.id, t.id, u.id);
         // Offene Einladungs-/Reset-Codes verfallen: wer vorher einen Code erzeugt hat, darf das Konto danach nicht mehr übernehmen
         db.prepare("UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id = ? AND used_at IS NULL").run(t.id);
+        // In derselben Transaktion: Ein Recht ohne Protokolleintrag gibt es nicht
+        audit(db, { actor: u.id, action: 'company_admin_add', entity: 'company', id: c.id, payload: { user_id: t.id } });
       });
     } catch (e) { throw mismatch(e, HttpError); }
-    audit(db, { actor: u.id, action: 'company_admin_add', entity: 'company', id: c.id, payload: { user_id: t.id } });
     return { ...view(company(c.id), true), ...(needsCode(db, t.id) ? { new_code_needed: true } : {}) };
   });
 
   route('DELETE', '/api/companies/:id/admins/:user', (ctx) => {
     const u = needAdmin(ctx);
     const c = company(ctx.params.id);
-    const n = db.prepare('DELETE FROM company_admins WHERE company_id = ? AND user_id = ?').run(c.id, Number(ctx.params.user)).changes;
-    // Als Gesellschafts-Admin war das Konto vor der Löschung geschützt: Die Frist gesperrter Konten beginnt erst jetzt
-    if (n) db.prepare('UPDATE users SET deactivated_at = ? WHERE id = ? AND active = 0').run(new Date().toISOString(), Number(ctx.params.user));
-    if (n) audit(db, { actor: u.id, action: 'company_admin_remove', entity: 'company', id: c.id, payload: { user_id: Number(ctx.params.user) } });
+    tx(db, () => {
+      const n = db.prepare('DELETE FROM company_admins WHERE company_id = ? AND user_id = ?').run(c.id, Number(ctx.params.user)).changes;
+      // Als Gesellschafts-Admin war das Konto vor der Löschung geschützt: Die Frist gesperrter Konten beginnt erst jetzt
+      if (n) db.prepare('UPDATE users SET deactivated_at = ? WHERE id = ? AND active = 0').run(new Date().toISOString(), Number(ctx.params.user));
+      if (n) audit(db, { actor: u.id, action: 'company_admin_remove', entity: 'company', id: c.id, payload: { user_id: Number(ctx.params.user) } });
+    });
     return view(company(c.id), true);
   });
 }
