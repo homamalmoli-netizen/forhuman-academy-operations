@@ -24,7 +24,7 @@ export function registerMyArea({ route, db, needUser, needBranch, lang, HttpErro
   const mineView = (v) => ({ id: v.id, branch: v.branch_name, from: v.from_date, to: v.to_date, days: days(v.from_date, v.to_date), note: v.note, status: v.status, decision_note: v.decision_note, decided_at: v.decided_at, created_at: v.created_at });
   const SELECT = 'SELECT v.*, b.name AS branch_name, b.company_id, u.display_name AS name, u.active AS user_active, d.display_name AS decided_name FROM vacation_requests v JOIN branches b ON b.id = v.branch_id JOIN users u ON u.id = v.user_id LEFT JOIN users d ON d.id = v.decided_by';
   const isCompanyAdmin = (userId, companyId) => !!db.prepare('SELECT 1 FROM company_admins WHERE user_id = ? AND company_id = ?').get(userId, companyId);
-  const branchesOf = (userId) => db.prepare('SELECT DISTINCT branch_id AS b FROM memberships WHERE user_id = ?').all(userId).map((x) => x.b);
+  const branchesOf = (userId) => db.prepare('SELECT DISTINCT m.branch_id AS b FROM memberships m JOIN branches b ON b.id = m.branch_id AND b.active = 1 WHERE m.user_id = ?').all(userId).map((x) => x.b);
   // Leitung in irgendeiner Filiale zählt: Sonst ließe sich der Antrag über eine Filiale stellen, in der die Person nur mitarbeitet
   const isLead = (userId, companyId) => isCompanyAdmin(userId, companyId) || !!db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND role = 'manager'").get(userId);
   const responsible = (v) => { const now = branchesOf(v.user_id); return now.includes(v.branch_id) || !now.length ? [v.branch_id] : now; };

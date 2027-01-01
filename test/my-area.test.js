@@ -111,6 +111,11 @@ test('Mehrere Filialen: Leitung bleibt Leitung, Urlaub ist überall sichtbar, wo
   assert.deepEqual([h.planned_shifts, h.can_decide, h.note], [1, true, 'nur für Halle'], 'Nachtschicht in den ersten Urlaubstag zählt'); assert.deepEqual([l.can_decide, l.note], [false, null]);
   assert.equal((await ja(ml, v)).status, 403); assert.equal((await ja(m, v, { reason: 'intern' })).status, 200); assert.equal((await liste(ml, LEUNA)).find((x) => x.id === v).decision_note, null);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE branch_id = ? AND ref = ? AND audience = 'manager'").get(LEUNA, `vacation:${v}:info`).n, 1);
+  // Zwei Gesellschafts-Admins entscheiden nicht übereinander
+  assert.equal((await admin.req('PUT', `/api/companies/1/admins/${uid('demo.leitung.leuna')}`)).status, 200);
+  const unterAdmins = (await antrag(ml, 30, 31, { branch: LEUNA })).data.id; db.prepare('INSERT OR IGNORE INTO company_admins (company_id, user_id, created_by) VALUES (1,?,1)').run(chefin); assert.equal((await ja(m, unterAdmins)).data.error, 'vacation_not_yours'); db.prepare('DELETE FROM company_admins').run();
+  // Antragsfiliale geschlossen: die andere Filiale ist zuständig
+  db.prepare('UPDATE branches SET active = 0 WHERE id = ?').run(HALLE); assert.equal((await liste(ml, LEUNA)).find((x) => x.id === v).can_decide, true); db.prepare('UPDATE branches SET active = 1 WHERE id = ?').run(HALLE);
   // Person verlässt Halle: jetzt ist Leuna zuständig, Halle nicht mehr; die Meldung kommt dort an, wo die Person arbeitet
   db.prepare('DELETE FROM memberships WHERE user_id = ? AND branch_id = ?').run(id, HALLE);
   assert.equal((await m.post(`/api/vacations/${v}/cancel`, { reason: 'x' })).status, 403); assert.equal((await ml.post(`/api/vacations/${v}/cancel`, { reason: 'Engpass' })).status, 200);
