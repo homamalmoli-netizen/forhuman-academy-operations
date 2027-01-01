@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { startServer, HALLE, LEUNA } from './helpers.js';
 import { berlinDate, addDays } from '../server/app.js';
 import { berlinToUtc } from '../server/controls.js';
-import { dayHints } from '../server/work-time.js';
-import { shiftCandidates } from '../server/assign.js';
+import { dayHints, sweepForgotten } from '../server/work-time.js';
+import { shiftCandidates, autoAssign } from '../server/assign.js';
 import { deleteExpiredAccounts } from '../server/account-expiry.js';
 
 const tag = (n) => addDays(berlinDate(), n), montag = (d) => addDays(d, -((new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7));
@@ -104,3 +104,44 @@ test('Mit Kasse führt die Kasse: kein Planen, kein Nachtragen, eigener Plan wir
   assert.equal((await m.post('/api/time', { branch: HALLE, user_id: id, date: tag(-3), start: '10:00', end: '12:00', reason: 'Nachtrag' })).data.error, 'time_pos');
   assert.deepEqual((await e.get(`/api/my/area?branch=${HALLE}`)).data.shift_plan.shifts, []); assert.ok(!shiftCandidates(db, HALLE, tag(2), 'run').includes(id)); assert.equal((await m.get(`/api/plan?branch=${HALLE}`)).data.mode, 'pos');
 }));
+
+test('Vergessene Zeit blockiert nicht: nach 16 Stunden, bei Sperre oder Austritt ungeklärt, Leitung trägt nach', mit(async ({ db, e, m, id }) => {
+  const start = () => e.post('/api/my/time', { action: 'start', branch: HALLE }), stand = () => db.prepare('SELECT state s FROM time_entries ORDER BY id DESC LIMIT 1').get().s, lauf = () => sweepForgotten(db);
+  await start(); lauf(); assert.equal(stand(), 'open'); zurueck(db, 60); const monat = berlinDate(new Date(Date.now() - 60 * 3600e3)).slice(0, 7);
+  const p = (await m.get(`/api/time?branch=${HALLE}&month=${monat}`)).data.people.find((x) => x.user_id === id); assert.deepEqual([p.unclear, p.total_minutes], [1, 0], 'schon beim Ansehen'); assert.equal(stand(), 'unclear');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE kind = 'time' AND audience = 'manager'").get().n, 1);
+  assert.equal((await m.post('/api/time', { branch: HALLE, user_id: id, date: tag(-1), start: '10:00', end: '12:00', reason: 'Nachtrag' })).status, 200);
+  await start(); await m.post(`/api/staff/${id}/active`, { active: false }); lauf(); assert.equal(stand(), 'unclear', 'gesperrt');
+}));
+
+test('Gesperrte Person im Plan hält die Aufgabenverteilung nicht auf; Altschichten und Kassenschichten anderer Filialen', mit(async ({ db, uid, m, ml, id, kasse }) => {
+  const trainer = uid('demo.trainer'), rolle = (u, b) => db.prepare("INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,'employee')").run(u, b); rolle(trainer, HALLE);
+  const neu = (c, b, mehr) => c.post('/api/plan/shifts', { branch: b, user_id: id, date: tag(2), start: '08:00', end: '16:00', ...mehr });
+  await neu(m, HALLE); await neu(m, HALLE, { user_id: trainer, start: '11:00', end: '20:00' }); await m.post('/api/plan/publish', { branch: HALLE, week: tag(2) }); assert.deepEqual(shiftCandidates(db, HALLE, tag(2), 'open'), [id]);
+  db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(id); assert.deepEqual(shiftCandidates(db, HALLE, tag(2), 'open'), [trainer]); assert.equal(typeof autoAssign, 'function'); db.prepare('UPDATE users SET active = 1 WHERE id = ?').run(id);
+  // Halle bekommt die Kasse: Der alte Plan dort sperrt Leuna nicht mehr, die Schicht aus der Kasse schon
+  rolle(id, LEUNA); assert.equal((await neu(ml, LEUNA, { start: '10:00', end: '12:00' })).data.error, 'plan_overlap'); kasse(true); const r = await neu(ml, LEUNA, { start: '10:00', end: '12:00' }); assert.equal(r.status, 200, JSON.stringify(r.data));
+  db.prepare("INSERT INTO pos_shifts (company_id, branch_id, user_id, starts_at, ends_at, position, fetched_at) VALUES (1,?,?,?,?,'x','2027-01-01T08:00:00.000Z')").run(HALLE, id, berlinToUtc(tag(3), '10:00').toISOString(), berlinToUtc(tag(3), '16:00').toISOString());
+  assert.equal((await neu(ml, LEUNA, { date: tag(3), start: '12:00', end: '18:00' })).data.error, 'plan_overlap');
+}));
+
+test('Korrektur ändert nur, was geändert wurde: Sekunden, doppelte Stunde und gestempelte Pausen bleiben', mit(async ({ db, m, id }) => {
+  const rein = (a, b, pausen = []) => { const nr = Number(db.prepare("INSERT INTO time_entries (branch_id, user_id, started_at, ended_at, source, state) VALUES (?,?,?,?,'stamp','closed')").run(HALLE, id, a, b).lastInsertRowid); for (const [x, y] of pausen) db.prepare('INSERT INTO time_breaks (entry_id, started_at, ended_at) VALUES (?,?,?)').run(nr, x, y); return nr; };
+  const row = (nr) => ({ ...db.prepare('SELECT started_at a, ended_at b, break_minutes p FROM time_entries WHERE id = ?').get(nr) }), aend = (nr, x) => m.post(`/api/time/${nr}/correct`, { reason: 'Pause ergänzt', ...x });
+  const herbst = rein('2026-10-25T00:30:00.000Z', '2026-10-25T07:00:00.000Z'); assert.equal((await aend(herbst, { date: '2026-10-25', start: '02:30', end: '08:00', break_minutes: 10 })).status, 200); assert.deepEqual(row(herbst), { a: '2026-10-25T00:30:00.000Z', b: '2026-10-25T07:00:00.000Z', p: 10 });
+  rein('2026-11-02T07:00:00.000Z', '2026-11-02T11:00:20.000Z'); const zwei = rein('2026-11-02T11:00:40.000Z', '2026-11-02T15:00:10.000Z'); assert.equal((await aend(zwei, { date: '2026-11-02', start: '12:00', end: '16:00', break_minutes: 5 })).status, 200, 'gleiche Minute ist keine Überschneidung');
+  const kurz = rein('2026-11-03T07:00:00.000Z', '2026-11-03T14:30:00.000Z', [0, 1, 2].map((n) => [`2026-11-03T0${8 + n > 9 ? '9' : 8 + n}:${n === 2 ? 30 : '00'}:00.000Z`, `2026-11-03T0${8 + n > 9 ? '9' : 8 + n}:${n === 2 ? 40 : 10}:00.000Z`]));
+  await aend(kurz, { date: '2026-11-03', start: '08:00', end: '15:20', break_minutes: 30 }); assert.equal(row(kurz).p, null); assert.deepEqual((await m.get(`/api/time?branch=${HALLE}&month=2026-11`)).data.people[0].hints['2026-11-03'], ['break30'], 'drei kurze Pausen bleiben kurze Pausen');
+}));
+
+test('Kopieren über die Zeitumstellung nennt die unmögliche Schicht und übernimmt den Rest; unsinnige Jahre ergeben 400', mit(async ({ s, db, m, id }) => {
+  const jahr = Number(tag(0).slice(0, 4)) + 1; let so = `${jahr}-03-31`; while (new Date(`${so}T12:00:00Z`).getUTCDay()) so = addDays(so, -1);
+  const neu = (date, start, end) => m.post('/api/plan/shifts', { branch: HALLE, user_id: id, date, start, end }); assert.equal((await neu(addDays(so, -7), '02:15', '03:00')).status, 200); assert.equal((await neu(addDays(so, -9), '10:00', '16:00')).status, 200);
+  const r = (await m.post('/api/plan/copy', { branch: HALLE, week: so })).data; assert.equal(r.copied, 1, JSON.stringify(r)); assert.match(r.skipped[0].why, /Zeitumstellung/); assert.equal(r.skipped[0].date, so);
+  for (const p of [`time?branch=${HALLE}&month=9999-12`, `plan?branch=${HALLE}&week=9999-12-31`]) assert.equal((await m.get(`/api/${p}`)).status, 400); assert.ok(s && db);
+}));
+
+test('Oberfläche: kein Knopf und kein Formular ist doppelt belegt', async () => {
+  const { readFileSync } = await import('node:fs'), js = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  for (const [was, re] of [['Knopf', /if \(A === '([^']+)'\)/g], ['Formular', /^ +case '([a-z-]+)':/gm]]) { const t = [...(was === 'Formular' ? js.slice(js.indexOf("document.addEventListener('submit'")) : js).matchAll(re)].map((x) => x[1]); assert.deepEqual(t.filter((x, i) => t.indexOf(x) !== i), [], was); }
+});

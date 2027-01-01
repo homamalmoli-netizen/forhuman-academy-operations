@@ -16,11 +16,25 @@ const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString('de-DE', { timeZo
 /** Wer führt Dienstplan und Arbeitszeit dieser Filiale? 'pos' = Kasse verbunden und Filiale dort zugeordnet, sonst die Academy */
 export const planMode = (db, branchId) => (db.prepare('SELECT 1 FROM branches b JOIN pos_connections p ON p.company_id = b.company_id AND p.enabled = 1 WHERE b.id = ? AND b.pos_store_id IS NOT NULL').get(branchId) ? 'pos' : 'own');
 /** Veröffentlichte Schichten der Academy an einem Tag (für die Aufgabenverteilung) */
-export const plannedByAcademy = (db, branchId, date) => (planMode(db, branchId) === 'pos' ? [] : db.prepare('SELECT user_id, starts_at, ends_at FROM academy_shifts WHERE branch_id = ? AND published = 1 AND starts_at >= ? AND starts_at < ?')
+export const plannedByAcademy = (db, branchId, date) => (planMode(db, branchId) === 'pos' ? [] : db.prepare('SELECT s.user_id, s.starts_at, s.ends_at FROM academy_shifts s JOIN users u ON u.id = s.user_id AND u.active = 1 WHERE s.branch_id = ? AND s.published = 1 AND s.starts_at >= ? AND s.starts_at < ? AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = s.user_id AND m.branch_id = s.branch_id)')
   .all(branchId, berlinToUtc(date, '00:00').toISOString(), berlinToUtc(addDays(date, 1), '00:00').toISOString()));
 /** Alle Schichten einer Person aus der Academy; drafts = auch noch nicht veröffentlichte */
 export const academyShiftsOf = (db, userId, drafts = false) => db.prepare(`SELECT s.branch_id, b.name AS branch, s.starts_at, s.ends_at, s.position FROM academy_shifts s JOIN branches b ON b.id = s.branch_id AND b.active = 1 WHERE s.user_id = ? ${drafts ? '' : 'AND s.published = 1'} ORDER BY s.starts_at`)
   .all(userId).filter((s) => planMode(db, s.branch_id) === 'own');
+/** Alle geltenden Schichten einer Person außer einer: eigener Plan (nur Filialen, die hier planen) und Kasse (nur verbundene Filialen) */
+const busy = (db, userId, except = 0) => db.prepare('SELECT s.branch_id, s.starts_at, s.ends_at FROM academy_shifts s JOIN branches b ON b.id = s.branch_id AND b.active = 1 WHERE s.user_id = ? AND s.id <> ?').all(userId, except).filter((s) => planMode(db, s.branch_id) === 'own')
+  .concat(db.prepare('SELECT s.branch_id, s.starts_at, s.ends_at FROM pos_shifts s JOIN branches b ON b.id = s.branch_id AND b.company_id = s.company_id AND b.active = 1 WHERE s.user_id = ?').all(userId).filter((s) => planMode(db, s.branch_id) === 'pos'));
+const unclear = (db, e) => {
+  db.prepare("UPDATE time_entries SET state = 'unclear' WHERE id = ?").run(e.id); db.prepare('UPDATE time_breaks SET ended_at = started_at WHERE entry_id = ? AND ended_at IS NULL').run(e.id);
+  audit(db, { branch: e.branch_id, action: 'time_unclear', entity: 'time', id: e.id });
+  db.prepare("INSERT OR IGNORE INTO notifications (branch_id, kind, message, ref, audience) VALUES (?,'time','Eine Arbeitszeit wurde nicht beendet – bitte unter Leitung → Arbeitszeiten nachtragen.',?,'manager')").run(e.branch_id, `time:${e.id}:unclear`);
+};
+/** Nicht beendete Zeiten als ungeklärt markieren: nach 16 Stunden, oder sofort, wenn die Person gesperrt ist oder nirgends mehr arbeitet. Keine Zeit erfinden. Nur innerhalb von tx aufrufen oder über sweepForgotten */
+function markForgotten(db) {
+  const old = new Date(Date.now() - MAX_HOURS * HOUR).toISOString();
+  for (const e of db.prepare("SELECT e.id, e.branch_id FROM time_entries e JOIN users u ON u.id = e.user_id WHERE e.state = 'open' AND (e.started_at < ? OR u.active = 0 OR NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = e.user_id))").all(old)) unclear(db, e);
+}
+export const sweepForgotten = (db) => tx(db, () => markForgotten(db));
 /** Kontolöschung: Der Name bleibt getrennt bei den Arbeitszeiten, weil Zeitnachweise ohne Namen wertlos sind. Offene Zeiten gelten als ungeklärt. */
 export function keepTimeRecords(db, userId, name, at) {
   if (!db.prepare('SELECT 1 FROM time_entries WHERE user_id = ?').get(userId)) return;
@@ -78,11 +92,6 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
   };
   const member = (userId, branchId) => db.prepare('SELECT u.id, u.display_name FROM users u WHERE u.id = ? AND u.active = 1 AND u.is_admin = 0 AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.branch_id = ?)').get(Number(userId), branchId);
   const companyOf = (branch) => db.prepare('SELECT company_id FROM branches WHERE id = ?').get(branch).company_id;
-  const markUnclear = (e) => {
-    db.prepare("UPDATE time_entries SET state = 'unclear' WHERE id = ?").run(e.id); db.prepare('UPDATE time_breaks SET ended_at = started_at WHERE entry_id = ? AND ended_at IS NULL').run(e.id);
-    audit(db, { actor: e.user_id, branch: e.branch_id, action: 'time_unclear', entity: 'time', id: e.id });
-    notify(db, e.branch_id, 'time', 'Eine Arbeitszeit wurde nicht beendet – bitte unter Leitung → Arbeitszeiten nachtragen.', `time:${e.id}:unclear`, null, 'manager');
-  };
 
   // --- Stempeln ---------------------------------------------------------------------------
   route('POST', '/api/my/time', (ctx) => {
@@ -92,7 +101,7 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
     return tx(db, () => {
       const at = now(); let e = db.prepare(`${ENTRY} WHERE e.user_id = ? AND e.state = 'open'`).get(u.id), forgotten = false;
       // Vergessen zu beenden: Niemand arbeitet so lange. Keine Zeit erfinden, die Leitung trägt nach
-      if (e && ms(at) - ms(e.started_at) > MAX_HOURS * HOUR) { markUnclear(e); e = undefined; forgotten = true; }
+      if (e && ms(at) - ms(e.started_at) > MAX_HOURS * HOUR) { unclear(db, e); e = undefined; forgotten = true; }
       if (action === 'start') {
         const branch = needBranch(ctx, ctx.body.branch);
         if (e) throw wrong();
@@ -115,7 +124,7 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
   });
 
   // --- Arbeitszeiten der Filiale (Leitung) ------------------------------------------------
-  const monthOf = (ctx) => { const m = ctx.query.get('month') || berlinDate().slice(0, 7); if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) throw bad('month'); return m; };
+  const monthOf = (ctx) => { const m = ctx.query.get('month') || berlinDate().slice(0, 7); if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(m)) throw bad('month'); return m; };
   const monthData = (branch, month, u) => {
     const next = addDays(`${month}-28`, 4).slice(0, 7), a = berlinToUtc(addDays(`${month}-01`, -1), '00:00').toISOString(), b = berlinToUtc(`${next}-01`, '00:00').toISOString();
     const rows = db.prepare(`SELECT e.*, b.company_id, COALESCE(h.holder_name, u.display_name) AS name FROM time_entries e JOIN branches b ON b.id = e.branch_id JOIN users u ON u.id = e.user_id LEFT JOIN time_holders h ON h.user_id = e.user_id
@@ -129,7 +138,7 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
   };
   const staffOf = (branch) => db.prepare('SELECT DISTINCT u.id, u.display_name AS name FROM users u JOIN memberships m ON m.user_id = u.id WHERE m.branch_id = ? AND u.active = 1 AND u.is_admin = 0 ORDER BY u.display_name').all(branch);
   route('GET', '/api/time', (ctx) => {
-    const branch = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin'), month = monthOf(ctx), company_id = companyOf(branch);
+    const branch = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin'), month = monthOf(ctx), company_id = companyOf(branch); sweepForgotten(db);
     return { month, mode: planMode(db, branch), people: monthData(branch, month, ctx.user), staff: staffOf(branch).filter((p) => mayManage(db, ctx.user, { user_id: p.id, branch_id: branch, company_id })) };
   });
 
@@ -146,6 +155,7 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
   route('POST', '/api/time', (ctx) => {
     const branch = needBranch(ctx, ctx.body.branch, 'manager', 'admin'), u = ctx.user, reason = reasonOf(ctx), [a, b] = span(ctx.body), pause = breakOf(ctx.body.break_minutes, a, b);
     return tx(db, () => {
+      markForgotten(db);
       const p = member(ctx.body.user_id, branch); if (!p) throw bad('user_id', 'Bitte eine Person dieser Filiale wählen');
       if (!mayManage(db, u, { user_id: p.id, branch_id: branch, company_id: companyOf(branch) })) throw new HttpError(403, 'time_not_yours', NOT_YOURS);
       if (planMode(db, branch) === 'pos') throw new HttpError(409, 'time_pos', 'Die Arbeitszeit wird in dieser Filiale an der Kasse erfasst.');
@@ -158,6 +168,7 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
     });
   });
   const edit = (ctx, what, work) => tx(db, () => {
+    markForgotten(db);
     const u = needUser(ctx), e = db.prepare(`${ENTRY} WHERE e.id = ?`).get(Number(ctx.params.id));
     if (!e || !can(u, e.branch_id, 'manager', 'admin')) throw notFound();
     if (!mayManage(db, u, e)) throw new HttpError(403, 'time_not_yours', NOT_YOURS);
@@ -166,16 +177,22 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
     if (ctx.body.seen !== undefined && Number(ctx.body.seen) !== v.changes.length) throw new HttpError(409, 'time_state', 'Diese Arbeitszeit wurde gerade geändert. Bitte die Seite neu laden.');
     if (e.state === 'open') throw new HttpError(409, 'time_open', 'Diese Arbeitszeit läuft noch. Ändern geht erst nach dem Ende.');
     if (e.state === 'void') throw new HttpError(409, 'time_state', 'Diese Arbeitszeit ist schon ungültig.');
-    work(e, u);
+    work(e, u, v);
     db.prepare('INSERT INTO time_changes (entry_id, changed_by, reason, before) VALUES (?,?,?,?)').run(e.id, u.id, reason, JSON.stringify({ started_at: v.started_at, ended_at: v.ended_at, break_minutes: v.break_minutes, state: v.state }));
     db.prepare('UPDATE notifications SET read_at = ? WHERE ref = ? AND read_at IS NULL').run(now(), `time:${e.id}:unclear`);
     tell(e, v.date, what);
     return { ok: true };
   });
-  route('POST', '/api/time/:id/correct', (ctx) => edit(ctx, 'geändert', (e, u) => {
-    const [a, b] = span(ctx.body), pause = breakOf(ctx.body.break_minutes, a, b); assertFree(e.user_id, a, b, e.id);
+  route('POST', '/api/time/:id/correct', (ctx) => edit(ctx, 'geändert', (e, u, v) => {
+    // Nur ersetzen, was wirklich geändert wurde: Die Uhrzeit im Formular hat keine Sekunden und kennt die doppelte Stunde im Herbst nicht
+    const { date, start, end } = ctx.body, sameStart = date === v.date && start === clock(e.started_at), keep = sameStart && e.ended_at && end === clock(e.ended_at);
+    let [a, b] = keep ? [e.started_at, e.ended_at] : span(ctx.body);
+    if (!keep && sameStart) a = e.started_at; if (!keep && e.ended_at && clock(e.ended_at) === clock(b) && berlinDate(new Date(e.ended_at)) === berlinDate(new Date(b))) b = e.ended_at;
+    if (b <= a || ms(b) - ms(a) > (MAX_HOURS + 1) * HOUR) throw bad('end', 'Das Ende muss nach dem Beginn liegen');
+    const entered = breakOf(ctx.body.break_minutes, a, b), pause = e.break_minutes === null && e.ended_at && entered === v.break_minutes ? null : entered; // unveränderte Pause bleibt gestempelt
+    assertFree(e.user_id, a, b, e.id);
     db.prepare("UPDATE time_entries SET started_at = ?, ended_at = ?, break_minutes = ?, state = 'closed' WHERE id = ?").run(a, b, pause, e.id);
-    audit(db, { actor: u.id, branch: e.branch_id, action: 'time_correct', entity: 'time', id: e.id, payload: { from: a, to: b, break_minutes: pause } });
+    audit(db, { actor: u.id, branch: e.branch_id, action: 'time_correct', entity: 'time', id: e.id, payload: { from: a, to: b, break_minutes: entered } });
   }));
   route('POST', '/api/time/:id/void', (ctx) => edit(ctx, 'als ungültig markiert', (e, u) => {
     db.prepare("UPDATE time_entries SET state = 'void' WHERE id = ?").run(e.id);
@@ -201,11 +218,11 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
   const inWeek = (branch, week) => db.prepare('SELECT s.*, u.display_name AS name FROM academy_shifts s JOIN users u ON u.id = s.user_id WHERE s.branch_id = ? AND s.starts_at >= ? AND s.starts_at < ? ORDER BY s.starts_at, u.display_name')
     .all(branch, berlinToUtc(week, '00:00').toISOString(), berlinToUtc(addDays(week, 7), '00:00').toISOString());
   const offDuring = (userId, a, b) => { const last = berlinDate(new Date(ms(b) - 1)); for (let d = berlinDate(new Date(a)); d <= last; d = addDays(d, 1)) if (onVacation(db, userId, d)) return true; return false; };
-  const clash = (userId, a, b, except = 0) => !!db.prepare('SELECT 1 FROM academy_shifts WHERE user_id = ? AND id <> ? AND starts_at < ? AND ends_at > ?').get(userId, except, b, a);
+  const clash = (userId, a, b, except = 0) => busy(db, userId, except).some((s) => s.starts_at < b && s.ends_at > a);
   const shiftHints = (s) => {
     const day = (x) => berlinDate(new Date(x.starts_at)), h = [];
     if (ms(s.ends_at) - ms(s.starts_at) > 10.75 * HOUR) h.push('long');
-    if (db.prepare('SELECT starts_at, ends_at FROM academy_shifts WHERE user_id = ? AND id <> ?').all(s.user_id, s.id).some((n) => day(n) !== day(s)
+    if (busy(db, s.user_id, s.id).some((n) => day(n) !== day(s)
       && [ms(s.starts_at) - ms(n.ends_at), ms(n.starts_at) - ms(s.ends_at)].some((gap) => gap >= 0 && gap < 11 * HOUR))) h.push('rest11');
     if (offDuring(s.user_id, s.starts_at, s.ends_at)) h.push('vacation');
     if (!member(s.user_id, s.branch_id)) h.push('gone');
@@ -234,7 +251,7 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
       if (old) db.prepare('UPDATE academy_shifts SET user_id = ?, starts_at = ?, ends_at = ?, position = ?, updated_by = ?, updated_at = ? WHERE id = ?').run(userId, a, b, position, u.id, now(), old.id);
       const nr = old ? old.id : insertShift(branch, userId, a, b, position, u.id);
       audit(db, { actor: u.id, branch, action: old ? 'plan_change' : 'plan_add', entity: 'plan', id: nr, payload: { user_id: userId, from: a, to: b, ...(old ? { before: { user_id: old.user_id, from: old.starts_at, to: old.ends_at } } : {}) } });
-      if (old?.published) for (const p of new Set([old.user_id, userId])) tellPlan(branch, p, ctx.body.date);
+      if (old?.published) { tellPlan(branch, userId, ctx.body.date); if (old.user_id !== userId) tellPlan(branch, old.user_id, berlinDate(new Date(old.starts_at))); }
       return { ok: true, id: nr, hints: shiftHints({ id: nr, user_id: userId, branch_id: branch, starts_at: a, ends_at: b }) };
     });
   });
@@ -257,7 +274,7 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
       for (const s of inWeek(branch, addDays(week, -7))) {
         const date = addDays(berlinDate(new Date(s.starts_at)), 7), skip = (why) => skipped.push({ name: s.name, date, why });
         if (date < today) { skip('Tag ist vorbei'); continue; }
-        const [a, b] = span({ date, start: clock(s.starts_at), end: clock(s.ends_at) });
+        let a, b; try { [a, b] = span({ date, start: clock(s.starts_at), end: clock(s.ends_at) }); } catch (x) { if (!(x instanceof HttpError)) throw x; skip('Uhrzeit geht an diesem Tag nicht, Zeitumstellung'); continue; }
         const why = !member(s.user_id, branch) ? 'nicht mehr in der Filiale' : offDuring(s.user_id, a, b) ? 'Urlaub' : clash(s.user_id, a, b) ? 'schon eingeplant' : null;
         if (why) { skip(why); continue; }
         insertShift(branch, s.user_id, a, b, s.position, u.id); copied++;

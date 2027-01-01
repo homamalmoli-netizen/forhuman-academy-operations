@@ -9,7 +9,7 @@ import { workGate } from './readiness.js';
 import { planMode, academyShiftsOf, myTime } from './work-time.js';
 
 const AHEAD_DAYS = 14, MAX_DAYS = 60, MAX_AHEAD = 550;
-export const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T12:00:00Z`)) && new Date(`${s}T12:00:00Z`).toISOString().slice(0, 10) === s;
+export const isDate = (s) => typeof s === 'string' && /^20\d{2}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T12:00:00Z`)) && new Date(`${s}T12:00:00Z`).toISOString().slice(0, 10) === s;
 const days = (from, to) => Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000) + 1;
 const j = (s) => { try { return JSON.parse(s) || {}; } catch { return {}; } };
 const now = () => new Date().toISOString();
