@@ -4,12 +4,30 @@ export const SPEECH = { de: 'de-DE', ar: 'ar-SA', en: 'en-GB', tr: 'tr-TR' };
 export const RTL = new Set(['ar']);
 
 const T = {
+  // Arbeitszeit und Dienstplan (A4)
+  my_time: ["Meine Arbeitszeit", "My working time", "وقت عملي", "Çalışma saatim"],
+  time_start: ["Arbeit beginnen", "Start work", "ابدأ العمل", "İşe başla"],
+  time_break_start: ["Pause beginnen", "Start break", "ابدأ الاستراحة", "Mola başlat"],
+  time_break_end: ["Pause beenden", "End break", "أنهِ الاستراحة", "Molayı bitir"],
+  time_end: ["Arbeit beenden", "Finish work", "أنهِ العمل", "İşi bitir"],
+  time_end_ask: ["Arbeit jetzt beenden?", "Finish work now?", "هل تريد إنهاء العمل الآن؟", "İş şimdi bitirilsin mi?"],
+  time_since: ["Du arbeitest seit", "Working since", "تعمل منذ", "Çalışma başlangıcı"],
+  time_on_break: ["Pause seit", "On break since", "في استراحة منذ", "Molada, başlangıç"],
+  time_pos: ["Deine Arbeitszeit wird in dieser Filiale an der Kasse erfasst.", "In this branch your working time is recorded at the till.", "في هذا الفرع يُسجَّل وقت عملك على الكاشير.", "Bu şubede çalışma saatin kasada kaydedilir."],
+  time_saved: ["Gespeichert.", "Saved.", "تم الحفظ.", "Kaydedildi."],
+  time_forgotten: ["Die letzte Arbeitszeit wurde nicht beendet. Die Leitung trägt das Ende nach.", "Your last shift was not ended. The manager will add the end time.", "لم يتم إنهاء وقت العمل الأخير. ستُكمل الإدارة وقت النهاية.", "Son çalışma bitirilmemiş. Bitiş saatini yönetici ekleyecek."],
+  time_last: ["Letzte 31 Tage", "Last 31 days", "آخر 31 يومًا", "Son 31 gün"],
+  time_none: ["Noch keine Arbeitszeiten.", "No working times yet.", "لا توجد أوقات عمل بعد.", "Henüz çalışma saati yok."],
+  time_break: ["Pause", "Break", "استراحة", "Mola"],
+  time_unclear: ["Ende fehlt – Leitung trägt nach", "End missing – manager will add it", "النهاية مفقودة – ستُكملها الإدارة", "Bitiş eksik – yönetici ekleyecek"],
+  time_void: ["ungültig", "invalid", "غير صالح", "geçersiz"],
+  time_changed: ["Geändert von", "Changed by", "عدّلها", "Değiştiren"],
+  time_wrong: ["Stimmt etwas nicht? Bitte die Leitung ansprechen.", "Something wrong? Please talk to the manager.", "هل هناك خطأ؟ يرجى التحدث مع الإدارة.", "Bir yanlışlık mı var? Lütfen yöneticiyle konuş."],
   // Mein Bereich (A1)
   my_area: ["Mein Bereich", "My area", "قسمي", "Alanım"],
   my_area_sub: ["Dienstplan, Aufgaben, Urlaub", "Shifts, tasks, holiday", "الدوام والمهام والإجازة", "Vardiya, görevler, izin"],
   my_shifts: ["Mein Dienstplan", "My shifts", "جدول دوامي", "Vardiyalarım"],
   my_shifts_none: ["In den nächsten 14 Tagen ist keine Schicht für dich eingetragen.", "No shift is planned for you in the next 14 days.", "لا توجد لك مناوبة خلال الأيام الـ14 القادمة.", "Önümüzdeki 14 gün için sana vardiya yazılmamış."],
-  my_shifts_off: ["Für diese Filiale ist kein Dienstplan mit der App verbunden. Bitte die Leitung fragen.", "No shift plan is connected to the app for this branch. Please ask the manager.", "لا يوجد جدول دوام مرتبط بالتطبيق لهذا الفرع. يرجى سؤال الإدارة.", "Bu şube için uygulamaya bağlı vardiya planı yok. Lütfen yöneticiye sor."],
   my_shifts_state: ["Aus der Kasse, Stand", "From the till, as of", "من نظام الكاشير، حتى", "Kasadan, tarih"],
   my_tasks_none: ["Dir ist gerade keine Aufgabe zugeteilt.", "No task is assigned to you right now.", "لا توجد مهمة مخصصة لك الآن.", "Şu anda sana atanmış görev yok."],
   my_tasks_locked: ["Deine Aufgaben sind noch gesperrt. Unter „Aufgaben“ steht, was fehlt.", "Your tasks are still locked. See “Tasks” for what is missing.", "مهامك ما زالت مقفلة. ستجد في «المهام» ما ينقصك.", "Görevlerin hâlâ kilitli. Eksikleri “Görevler” bölümünde görürsün."],

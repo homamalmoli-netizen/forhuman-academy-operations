@@ -784,3 +784,6 @@ details.card > summary { cursor: pointer; }
 .stat b { font-size: clamp(1.3rem, 6.5vw, 1.9rem); overflow-wrap: anywhere; min-width: 0; } .stats > * { min-width: 0; }
 /* Hinweise als eigener Absatz (z. B. KI-Vorprüfung) nie abschneiden */
 p.badge { white-space: normal; overflow-wrap: anywhere; }
+/* Arbeitszeit und Dienstplan */
+.time-row { border-top: 1px solid var(--line); padding: 8px 0; }
+.time-card .block { margin-top: 10px; }

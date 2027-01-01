@@ -7,6 +7,7 @@ import { workGate } from './readiness.js';
 import { berlinDate, qualification, addDays, generateTasks } from './app.js';
 import { can } from './auth.js';
 import { onVacation } from './my-area.js';
+import { plannedByAcademy } from './work-time.js';
 import { stationAccess } from './stations.js';
 import { isoWeek, isoWeekday } from './inventory.js';
 import { dailyStatus } from './daily.js';
@@ -21,7 +22,8 @@ const nightStart = (iso) => { const h = Number(new Intl.DateTimeFormat('de-DE', 
  *  Schließung = Ende in den letzten zwei Stunden, Betrieb = alle Eingeplanten. */
 export function plannedByPos(db, branchId, date, shift) {
   const rows = db.prepare('SELECT s.user_id, s.starts_at, s.ends_at FROM pos_shifts s JOIN branches b ON b.id = s.branch_id AND b.company_id = s.company_id WHERE s.branch_id = ? AND s.starts_at >= ? AND s.starts_at < ?')
-    .all(branchId, `${addDays(date, -1)}T00:00:00.000Z`, `${addDays(date, 2)}T00:00:00.000Z`).filter((r) => berlinDate(new Date(r.starts_at)) === date);
+    .all(branchId, `${addDays(date, -1)}T00:00:00.000Z`, `${addDays(date, 2)}T00:00:00.000Z`).filter((r) => berlinDate(new Date(r.starts_at)) === date)
+    .concat(plannedByAcademy(db, branchId, date)); // ohne Kasse: eigener, veröffentlichter Plan
   if (!rows.length) return [];
   const day = rows.filter((r) => !nightStart(r.starts_at)), base = shift === 'run' || !day.length ? rows : day;
   const t = (v) => Date.parse(v), first = Math.min(...base.map((r) => t(r.starts_at))), last = Math.max(...base.map((r) => t(r.ends_at))), near = 2 * 3600e3;
