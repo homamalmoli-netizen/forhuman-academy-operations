@@ -284,11 +284,21 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 | 5 KI-Fotokontrolle | fertig, KI aus | `test/ai-gateway.test.js`, `e2e/zentrale.mjs`; Freigabe nur durch einen Menschen |
 | 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Update einer gefüllten Datenbank `test/migration.test.js`; Handy und Tablet `e2e/tablet.mjs` |
 
+**Paket A4 Zeiterfassung und Dienstplan ohne Kasse (01.01.2027, Migration 44):**
+- Gilt nur für Filialen, die nicht mit der Kasse verbunden sind. Mit Kasse führt die Kasse beides; hier wird dann nichts gestempelt, nachgetragen oder geplant.
+- Mein Bereich: Arbeit und Pause beginnen und beenden, immer mit Serverzeit. Nach 16 Stunden ohne Ende gilt die Zeit als ungeklärt, die Leitung trägt nach.
+- Leitung → Arbeitszeiten: Monat je Person, nachtragen, ändern, ungültig markieren (immer mit Grund, alter Stand bleibt sichtbar, nichts wird gelöscht), Ausgabe als CSV. Nie die eigene Zeit; die einer Leitung nur der Gesellschafts-Admin oder der Betreiber.
+- Leitung → Dienstplan: Woche planen, Vorwoche als Entwurf übernehmen, veröffentlichen. Urlaub und Doppelplanung sind gesperrt. Nur Veröffentlichtes sehen Mitarbeiter und Aufgabenverteilung.
+- Hinweise zu Pausen, 10 Stunden und 11 Stunden Ruhe sind eine Hilfe, keine Rechtsprüfung.
+- Nach der Kontolöschung bleibt der Name nur bei den Arbeitszeiten (`time_holders`). **Fachlich offen:** wie lange Arbeitszeiten und Namen aufbewahrt werden; automatisch gelöscht wird davon nichts.
+- Nicht enthalten: Lohnarten, Zuschläge, Monatsabschluss, Stempeln ohne Internet, Schutz vor Stempeln außerhalb der Filiale, Übergabe ans Digital Office oder an DATEV.
+- Tests: `test/work-time.test.js`, `e2e/arbeitszeit.mjs`.
+
 **Paket A1 „Mein Bereich“ (01.01.2027, Migration 43):**
 - Eigene Seite für jede Person: Dienstplan der nächsten 14 Tage (Lesekopie aus der Kasse), eigene offene Aufgaben (gleiche Sperre wie unter „Aufgaben“), Urlaub beantragen und zurückziehen.
 - Leitung → Urlaub: genehmigen, ablehnen (Grund Pflicht), Genehmigung zurücknehmen. Nie über den eigenen Urlaub; über den einer Leitung (egal in welcher Filiale) entscheidet nur der Gesellschafts-Admin oder der Betreiber. Arbeitet jemand in mehreren Filialen, sehen alle die Tage, die Texte nur die zuständige Leitung. Ein laufender Urlaub wird gekürzt statt gelöscht.
 - Genehmigter Urlaub nimmt die Person aus der Aufgabenverteilung, außer sie ist ausdrücklich als anwesend eingetragen. Der Dienstplan in der Kasse ändert sich nicht.
-- Kein Urlaubskonto und keine Krankmeldung. Ohne Kasse gibt es noch keinen Dienstplan (Paket A4). Übergabe der Anträge ans Digital Office: noch nicht gebaut.
+- Kein Urlaubskonto und keine Krankmeldung. Ohne Kasse kommt der Dienstplan aus Paket A4. Übergabe der Anträge ans Digital Office: noch nicht gebaut.
 - Kontolöschung nach 90 Tagen entfernt die Texte; Zeitraum und Entscheidung bleiben ohne Namen. Aufbewahrung fachlich zu bestätigen.
 - Tests: `test/my-area.test.js`, `e2e/mein-bereich.mjs`.
 

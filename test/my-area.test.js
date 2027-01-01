@@ -73,7 +73,7 @@ test('Urlaub: andere Gesellschaft sieht und entscheidet nichts; die Filiale kann
 
 test('Dienstplan: nur eigene Schichten, nur aus einer aktiven Kasse, nächste 14 Tage; Urlaub nimmt aus der Verteilung', mit(async ({ db, uid, e, m, antrag }) => {
   const id = uid('demo.mitarbeiter.halle'), andere = uid('demo.schichtfuehrer.halle'), plan = async () => (await e.get(`/api/my/area?branch=${HALLE}`)).data.shift_plan;
-  assert.deepEqual([(await plan()).source, (await plan()).shifts], ['none', []]);
+  assert.deepEqual([(await plan()).source, (await plan()).shifts], ['academy', []]);
   const schicht = (u, n, pos) => db.prepare("INSERT INTO pos_shifts (company_id, branch_id, user_id, starts_at, ends_at, position, fetched_at) VALUES (1,?,?,?,?,?,'2027-01-01T08:00:00.000Z')").run(HALLE, u, `${tag(n)}T10:00:00.000Z`, `${tag(n)}T16:00:00.000Z`, pos);
   db.prepare("INSERT INTO pos_connections (company_id, base_url, key_enc, enabled, role_map, updated_at) VALUES (1,'https://kasse.example.invalid','x',1,'{}','2027-01-01T08:00:00.000Z')").run(); db.prepare('UPDATE branches SET pos_store_id = 11 WHERE id = ?').run(HALLE);
   schicht(id, 3, 'Fritteuse'); schicht(andere, 3, 'FREMD'); schicht(id, -2, 'vorbei'); schicht(id, 20, 'zu weit');
@@ -82,7 +82,7 @@ test('Dienstplan: nur eigene Schichten, nur aus einer aktiven Kasse, nächste 14
   const da = (wer) => shiftCandidates(db, HALLE, tag(3), 'run').includes(wer);
   assert.ok(da(id), 'nur beantragt zählt nicht'); await m.post(`/api/vacations/${v}/decide`, { decision: 'approved' }); assert.deepEqual([da(id), da(andere)], [false, true]);
   db.prepare("INSERT INTO shift_presence (branch_id, work_date, shift, user_id, status, source, updated_by) VALUES (?,?,'run',?,'present','manager',?)").run(HALLE, tag(3), id, id); assert.ok(da(id), 'ausdrücklich anwesend geht vor');
-  db.prepare('UPDATE pos_connections SET enabled = 0').run(); assert.deepEqual([(await plan()).source, (await plan()).shifts], ['none', []]);
+  db.prepare('UPDATE pos_connections SET enabled = 0').run(); assert.deepEqual([(await plan()).source, (await plan()).shifts], ['academy', []]);
 }));
 
 test('Aufgaben: nur die eigenen und nur mit Arbeitsfreigabe; gelöschtes Konto behält keine Urlaubstexte', mit(async ({ s, db, uid, e, m, antrag }) => {

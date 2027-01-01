@@ -1673,6 +1673,57 @@ const MIGRATIONS = [
   );
   CREATE INDEX vacation_user ON vacation_requests(user_id, from_date);
   CREATE INDEX vacation_branch ON vacation_requests(branch_id, status, from_date);`,
+  // 44: eigene Zeiterfassung und Schichtplanung für Filialen ohne Kasse (Paket A4)
+  `CREATE TABLE academy_shifts (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL CHECK (ends_at > starts_at),
+    position TEXT,
+    published INTEGER NOT NULL DEFAULT 0 CHECK (published IN (0,1)),
+    updated_by INTEGER NOT NULL REFERENCES users(id),
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX academy_shifts_branch ON academy_shifts(branch_id, starts_at);
+  CREATE INDEX academy_shifts_user ON academy_shifts(user_id, starts_at);
+  CREATE TABLE time_entries (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    started_at TEXT NOT NULL,
+    ended_at TEXT CHECK (ended_at IS NULL OR ended_at >= started_at),
+    break_minutes INTEGER CHECK (break_minutes IS NULL OR break_minutes >= 0), -- von der Leitung eingetragen; sonst gelten die gestempelten Pausen
+    source TEXT NOT NULL CHECK (source IN ('stamp','manual')),
+    state TEXT NOT NULL CHECK (state IN ('open','closed','unclear','void')),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    CHECK (state <> 'closed' OR ended_at IS NOT NULL)
+  );
+  CREATE UNIQUE INDEX time_one_open ON time_entries(user_id) WHERE state = 'open';
+  CREATE INDEX time_branch ON time_entries(branch_id, started_at);
+  CREATE INDEX time_user ON time_entries(user_id, started_at);
+  CREATE TABLE time_breaks (
+    id INTEGER PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES time_entries(id),
+    started_at TEXT NOT NULL,
+    ended_at TEXT
+  );
+  CREATE UNIQUE INDEX time_one_break ON time_breaks(entry_id) WHERE ended_at IS NULL;
+  CREATE INDEX time_breaks_entry ON time_breaks(entry_id);
+  CREATE TABLE time_changes (
+    id INTEGER PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES time_entries(id),
+    changed_by INTEGER NOT NULL REFERENCES users(id),
+    reason TEXT NOT NULL,
+    before TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE INDEX time_changes_entry ON time_changes(entry_id);
+  -- Name gelöschter Konten, nur bei ihren Arbeitszeiten
+  CREATE TABLE time_holders (user_id INTEGER PRIMARY KEY REFERENCES users(id), holder_name TEXT NOT NULL, kept_at TEXT NOT NULL);
+  CREATE TRIGGER time_changes_fix BEFORE UPDATE ON time_changes BEGIN SELECT RAISE(ABORT, 'Änderungsverlauf ist unveränderlich'); END;
+  CREATE TRIGGER time_changes_keep BEFORE DELETE ON time_changes BEGIN SELECT RAISE(ABORT, 'Änderungsverlauf ist unveränderlich'); END;
+  CREATE TRIGGER time_entries_keep BEFORE DELETE ON time_entries BEGIN SELECT RAISE(ABORT, 'Arbeitszeiten sind unveränderlich gespeichert'); END;`,
 ];
 
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */
