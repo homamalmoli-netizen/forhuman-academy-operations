@@ -501,10 +501,6 @@ body { background: var(--bg); }
 .hh-text p { margin: 0; color: #eee; font-size: 1rem; max-width: 34ch; }
 .hh-line { display: block; width: 64px; height: 4px; border-radius: 2px; background: var(--red-hi); margin-top: 14px; }
 .hh-art { display: none; }
-.ring { --p: 0; position: relative; z-index: 1; display: inline-grid; place-items: center; width: 108px; height: 108px; border-radius: 50%;
-  background: radial-gradient(closest-side, #1a1a1a 79%, transparent 80% 100%), conic-gradient(var(--gold) calc(var(--p) * 1%), rgba(255,255,255,.2) 0); text-align: center; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
-.ring b { font-size: 1.5rem; display: block; line-height: 1; }
-.ring span { font-size: .6rem; color: #f3d9a0; max-width: 72px; line-height: 1.15; }
 
 .prog-card { position: relative; z-index: 2; margin: -44px 4px 14px; background: #fff; border-radius: 20px; padding: 16px 18px; box-shadow: 0 10px 28px rgba(0,0,0,.12); }
 .pc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
@@ -790,7 +786,7 @@ p.badge { white-space: normal; overflow-wrap: anywhere; }
 
 /* ===== Design 5 (01.01.2027): gleiche Bausteine wie das Digital Office, weniger Rot, keine zerrissenen Wörter =====
    Regel: Rot füllt nur noch den Hauptknopf, den gewählten Menüpunkt und die Kopfkarte. Symbole sind rot auf hellem Grund. */
-:root { --red: #c8102e; --red-hi: #c8102e; --red-dark: #9e0c24; --bad: #c8102e; --ink: #141414; --muted: #635f5a; --bg: #f5f4f2; --line: #e4e1dc; --red-soft: #fbeef0;
+:root { --red: #c8102e; --red-hi: #c8102e; --red-dark: #9e0c24; --bad: #c8102e; --warn: #8a4b00; --ink: #141414; --muted: #635f5a; --bg: #f5f4f2; --line: #e4e1dc; --red-soft: #fbeef0;
   --soft: 0 1px 2px rgba(20,20,20,.05), 0 2px 8px rgba(20,20,20,.04); --shadow: var(--soft);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Arabic", "DejaVu Sans", Arial, sans-serif; }
 body { letter-spacing: 0; }
@@ -806,7 +802,7 @@ h1, .page-title { font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
 .done-btn { background: #1f7a4d; box-shadow: 0 2px 6px rgba(31,122,77,.25); }
 .done-btn:hover:not(:disabled) { background: #18633e; }
 :focus-visible { outline: 3px solid var(--red); outline-offset: 2px; }
-.top :focus-visible, .tabs :focus-visible, .next-card:focus-visible { outline-color: #fff; }
+.top :focus-visible, .tabs :focus-visible { outline-color: #fff; }
 
 /* Kacheln: Symbol oben, Text darunter – lange deutsche Wörter haben die ganze Breite */
 .big-btn .ico { color: var(--red); background: var(--red-soft); padding: 10px; }
@@ -846,7 +842,7 @@ h1, .page-title { font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
 /* Mein Bereich: Abschnitte klar getrennt */
 .stat::before { display: none; }
 .stat { padding: 14px 16px; }
-.stat.bad { background: #fdf3f4; border-color: #efc4cb; }
+.stat.bad { background: #fdf3f4; border-color: var(--red); }
 .stat b { font-size: clamp(1.25rem, 5.6vw, 1.7rem); }
 .mm-group h3 { text-transform: none; letter-spacing: 0; font-size: .88rem; }
 .mm-links a.on { background: var(--red); }
@@ -874,3 +870,10 @@ h1, .page-title { font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
   .tile-txt { grid-column: 1 / -1; grid-row: 2; padding: 0; }
   .tile-go { align-self: start; }
 }
+/* Aus der unabhängigen Prüfung 02.01.2027 */
+.nowrap { white-space: nowrap; }
+.manage .row { flex-wrap: wrap; }
+.prog-row .nm, .prog-row small { hyphens: manual; }
+@media (max-width: 560px) { .prog-row { grid-template-columns: auto minmax(0, 1fr) auto; } .prog-row .bar { grid-column: 2 / -1; grid-row: 2; margin: 0; } }
+@media (max-width: 380px) { .big-btn span { font-size: .86rem; letter-spacing: -.01em; } }
+@media print { .mgr-menu { display: none; } body.with-side { padding-inline-start: 0; } }

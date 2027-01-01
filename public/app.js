@@ -105,9 +105,8 @@ function shell(content, { tabs = true } = {}) {
   stopPhotoCamera();
   // nosemgrep – fremde Texte laufen durch esc(); geprüft von e2e/einschleusen.mjs
   $app.innerHTML = `${demo}${off}${head}${sync}<main id="main" tabindex="-1">${flash}${content}</main>${nav}`;
-  // Balken und Fortschrittsring per Skript setzen (die Sicherheitsrichtlinie erlaubt keine style-Attribute im HTML)
+  // Balken per Skript setzen (die Sicherheitsrichtlinie erlaubt keine style-Attribute im HTML)
   $app.querySelectorAll('[data-w]').forEach((el) => { el.style.width = Math.max(0, Math.min(100, Number(el.dataset.w) || 0)) + '%'; });
-  $app.querySelectorAll('[data-p]').forEach((el) => { el.style.setProperty('--p', Number(el.dataset.p) || 0); });
 }
 
 // Nur das Ergebnis des zuletzt gestarteten Seitenaufbaus anzeigen (verhindert, dass langsame Antworten neuere Eingaben überschreiben)
@@ -798,7 +797,7 @@ async function mDrivers() {
     ${d.vehicles.filter((v) => v.blocked).map((v) => `<form data-submit="vehicle-unblock" data-id="${v.id}" class="card form alert-row"><b>${icon('warn')} ${esc(v.label)} gesperrt</b>
       <small>${esc(v.blocked_reason || '')} · ${fmtTime(v.blocked_at)}</small><label>Wie wurde der Mangel behoben?<input name="note" required maxlength="300"></label>
       <button class="primary">Wieder freigeben</button></form>`).join('')}
-    <h2>Heute (${esc(d.date)})</h2>
+    <h2>Heute (<span class="nowrap">${esc(fmtDay(d.date, 'de'))}</span>)</h2>
     <ul class="plain">${d.checks.map((c) => `<li>${fmtTime(c.created_at)} · <b>${esc(vname(c.vehicle_id))}</b> · ${c.shift === 'early' ? 'Früh' : 'Spät'} · ${c.kind === 'start' ? 'Start' : 'Ende'} · ${esc(c.display_name)}
       ${c.fuel_level ? ` · Tank ${esc(tr('fuel_' + c.fuel_level))}` : ''}${c.safety_defect ? ' <span class="badge change">Sicherheitsmangel</span>' : ''}${c.note ? `<br><small>${esc(c.note)}</small>` : ''}
       <span class="thumbs"><a href="/api/media/${c.fuel_media_id}" target="_blank" rel="noopener">Tank</a> · <a href="/api/media/${c.interior_media_id}" target="_blank" rel="noopener">Innenraum</a></span></li>`).join('') || '<li>Noch keine Kontrolle.</li>'}</ul>
@@ -1132,10 +1131,10 @@ async function viewGoods() {
 }
 
 function stockTable(stock, manage) {
-  return `<table class="tbl"><thead><tr><th>${esc(tr('item'))}</th><th>${esc(tr('stock'))}</th><th>${esc(tr('min_stock'))}</th>${manage ? '<th></th>' : ''}</tr></thead><tbody>
+  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${esc(tr('item'))}</th><th>${esc(tr('stock'))}</th><th>${esc(tr('min_stock'))}</th>${manage ? '<th></th>' : ''}</tr></thead><tbody>
     ${stock.map((s) => `<tr class="${s.below_min ? 'low' : ''}"><td>${esc(s.name)}${s.metro_article_no ? `<br><small>METRO ${esc(s.metro_article_no)}</small>` : ''}</td><td>${s.qty} ${esc(s.unit)}${s.below_min ? ` <span class="badge warn">${esc(tr('reorder'))}</span>` : ''}</td><td>${s.min_qty}</td>
       ${manage ? `<td><form data-submit="count" data-item="${s.id}" class="inline"><input name="counted" type="number" step="0.01" min="0" placeholder="gezählt" aria-label="Gezählt"><button class="small">Inventur</button></form>
-        <form data-submit="waste" data-item="${s.id}" class="inline"><input name="quantity" type="number" step="0.01" min="0.01" placeholder="Menge" aria-label="Menge"><input name="note" placeholder="Grund" aria-label="Grund"><button class="small">${esc(tr('waste'))}</button></form></td>` : ''}</tr>`).join('')}</tbody></table>`;
+        <form data-submit="waste" data-item="${s.id}" class="inline"><input name="quantity" type="number" step="0.01" min="0.01" placeholder="Menge" aria-label="Menge"><input name="note" placeholder="Grund" aria-label="Grund"><button class="small">${esc(tr('waste'))}</button></form></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
 }
 
 async function startCameraScan() {
@@ -1653,7 +1652,7 @@ async function mControls() {
     <td>${['done', 'late_done'].includes(r.state) && !r.reviewed ? `<form data-submit="ctl-review" data-id="${r.id}" class="inline"><input name="note" placeholder="Notiz" aria-label="Notiz"><button class="small primary" value="ok">ok</button><button class="small" value="rework">Nacharbeit</button></form>` : ''} <a href="#/control/${r.id}">ansehen</a></td></tr>`;
   return `<h1>${icon('box')} Kontrolllisten</h1>
     <p class="note">Einfache Ist-Mengen-Kontrolle als persönliche Aufgabe – keine Buchungen, keine Preise, keine automatischen Bestellungen. Erinnerung: 10 Min. vorher, bei Fälligkeit und +5 Min. an die verantwortliche Person, +10 Min. an die Filialleitung. Kein automatischer Anruf.</p>
-    <h2>Heute (${esc(d.date)})</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Liste</th><th>Fällig</th><th>Status</th><th>Verantwortlich</th><th></th></tr></thead><tbody>${d.runs.map(runRow).join('') || '<tr><td colspan="5">Heute keine Kontrolle fällig.</td></tr>'}</tbody></table></div>
+    <h2>Heute (<span class="nowrap">${esc(fmtDay(d.date, 'de'))}</span>)</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Liste</th><th>Fällig</th><th>Status</th><th>Verantwortlich</th><th></th></tr></thead><tbody>${d.runs.map(runRow).join('') || '<tr><td colspan="5">Heute keine Kontrolle fällig.</td></tr>'}</tbody></table></div>
     <h2>${icon('warn')} Offene Bestandsalarme</h2>${alerts.map((a) => `<div class="card alert-row ${a.level}"><b>${a.level === 'zero' ? 'KRITISCH – 0' : a.level === 'urgent' ? 'dringend' : 'unter Minimum'}</b>
       ${esc(a.name)}: ${a.qty} ${esc(a.unit)}${a.min_qty != null ? ` / min. ${a.min_qty} · Fehlmenge ${a.shortfall}` : ' · Minimum offen'}<br><small>${esc(a.reported_name || '')} · ${fmtTime(a.created_at)}${a.ack_name ? ` · bestätigt von ${esc(a.ack_name)}` : ''}</small>
       ${a.status === 'open' ? `<button class="small primary" data-action="alert-ack" data-id="${a.id}">Bestätigen</button>` : ''}</div>`).join('') || '<p class="note">Keine offenen Alarme.</p>'}
@@ -2233,8 +2232,8 @@ async function mDayReport(arg) {
       <small>Soll: ${x.due_at ? fmtTime(x.due_at) : '–'} · Erledigt: ${x.completed_at ? fmtTime(x.completed_at) : '–'} · Fotos: ${x.photos}${x.measured_value != null ? ` · Wert ${x.measured_value} ${esc(x.unit || '')}` : ''}${x.approved_by ? ` · Freigabe ${esc(x.approved_by)} ${fmtTime(x.approved_at)}` : ''}</small></li>`;
   const prev = new Date(date + 'T12:00:00Z'); prev.setUTCDate(prev.getUTCDate() - 1);
   const next = new Date(date + 'T12:00:00Z'); next.setUTCDate(next.getUTCDate() + 1);
-  return `<h1>${icon('report')} Tagesbericht ${esc(rep.branch.name)} · ${esc(date)}</h1>
-    <div class="row"><a class="secondary" href="#/manage/dayreport/${prev.toISOString().slice(0, 10)}">${icon('back')} Vortag</a><a class="secondary" href="#/manage/dayreport/${next.toISOString().slice(0, 10)}">Folgetag</a>
+  return `<h1>${icon('report')} Tagesbericht ${esc(rep.branch.name)} · <span class="nowrap">${esc(fmtDay(date, 'de'))}</span></h1>
+    <div class="row wrap"><a class="secondary" href="#/manage/dayreport/${prev.toISOString().slice(0, 10)}">${icon('back')} Vortag</a><a class="secondary" href="#/manage/dayreport/${next.toISOString().slice(0, 10)}">Folgetag</a>
       <a class="secondary" href="/api/reports/daily.csv?${qs({ branch: S.branch, date })}" download>${icon('box')} Excel (CSV)</a><button class="secondary" data-action="print">PDF / Drucken</button></div>
     <p class="banner ${r.final ? 'ok' : ''}">${r.final ? `Abgeschlossen · Version ${r.version} · erstellt ${fmtTime(r.generated_at)}` : 'Vorläufig – der Tag ist noch nicht abgeschlossen'}</p>
     ${r.versions.length > 1 ? `<p class="note">Versionen: ${r.versions.map((v) => `<a href="#/manage/dayreport/${date}" data-action="noop">v${v.version}</a> ${fmtTime(v.generated_at)}${v.reason ? ` (${esc(v.reason)}, ${esc(v.by_name || '')})` : ''}`).join(' · ')}</p>` : ''}
@@ -2270,7 +2269,7 @@ async function mReport(arg) {
   const [shift, date] = (arg || '').split('/');
   const sh = ['open', 'run', 'close'].includes(shift) ? shift : 'open';
   const r = await get(`/api/reports/shift?${qs({ branch: S.branch, shift: sh, date })}`);
-  return `<h1>${icon('report')} Schichtbericht ${esc(r.branch)} · ${esc(r.date)}</h1>
+  return `<h1>${icon('report')} Schichtbericht ${esc(r.branch)} · <span class="nowrap">${esc(fmtDay(r.date, 'de'))}</span></h1>
     <div class="segs">${['open', 'run', 'close'].map((s) => `<a class="seg ${s === sh ? 'on' : ''}" href="#/manage/report/${s}/${r.date}">${SHIFT_DE[s]}</a>`).join('')}</div>
     <div class="stats"><article class="stat"><small>Erledigt</small><b>${r.counts.done}/${r.counts.total}</b></article><article class="stat ${r.counts.open ? 'bad' : ''}"><small>Offen</small><b>${r.counts.open}</b></article>
       <article class="stat ${r.counts.problems ? 'bad' : ''}"><small>Probleme</small><b>${r.counts.problems}</b></article><article class="stat"><small>Fotos</small><b>${r.counts.photos}</b></article></div>
