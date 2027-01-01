@@ -260,6 +260,7 @@ Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch a
 - Die Akademie unterschreibt und speichert nichts selbst: Formvorschriften, Sperren, Prüfprotokoll, Archiv und E-Mails liegen allein im Digital Office (Schnittstelle `/api/integrations/sign/v1`, Office-PR #94)
 - Aus, solange `OFFICE_SIGN_URL` (nur https) und `OFFICE_SIGN_KEY` nicht gesetzt sind; Schlüssel nur in der Server-Umgebung, nie in Datenbank, Protokoll oder Browser
 - Bei mehr als einer aktiven Gesellschaft ist das Senden gesperrt (`office_several_companies`), weil der Schlüssel nur zu einer gehört; Gesendetes bleibt sichtbar. Offen: Schlüssel je Gesellschaft
+- Vor jedem Versand prüft der Server die Zuordnung: `OFFICE_SIGN_COMPANY_ID` (Academy) ↔ `OFFICE_SIGN_TENANT_ID` = `tenantId` aus `GET /health` des Office (unveränderlich, erst ab Office-PR #125). Fehlt etwas oder passt es nicht, geht nichts hinaus; der Name entscheidet nie
 - Protokoll (audit_log) ohne Namen/E-Mail der Unterzeichner; keine Migration
 - Tests: test/office-sign.test.js (gegen nachgebaute Office-Schnittstelle, fiktive Daten)
 - Offen: braucht Office-PR #94 im Betrieb und einen dort erzeugten Schlüssel (System „academy“)
@@ -282,6 +283,34 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 | 4 HACCP | fertig | Kontrollen, Reinigung, Schädlinge, Schichtübergabe; Grenzwerte bleiben leer bis zur fachlichen Freigabe |
 | 5 KI-Fotokontrolle | fertig, KI aus | `test/ai-gateway.test.js`, `e2e/zentrale.mjs`; Freigabe nur durch einen Menschen |
 | 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Update einer gefüllten Datenbank `test/migration.test.js`; Handy und Tablet `e2e/tablet.mjs` |
+
+**Korrekturen aus der internen unabhängigen Prüfung (01.01.2027, keine Migration):**
+- Filiale einer POS-Filiale zuordnen: Ändern sich während des Abrufs bei der Kasse Gesellschaft, Schlüssel, Adresse oder Zuordnung, wird nichts gespeichert (`pos_changed`).
+- Datei-Ordner: Eine neue, leere Datenbank überschreibt nie die Kennung einer laufenden Installation.
+- Digital Office: Fehlertexte zeigen nie Schlüssel oder Adresse. Registrierung „erneut senden“ verschickt ohne Rolle keinen Code.
+- Bekannt, nicht geändert: Eine als Entwurf gespeicherte Spätschicht-Inventur lässt sich nach Mitternacht nicht mehr abgeben.
+
+**Korrekturen aus der ChatGPT-Prüfung Runde 5 (01.01.2027, Migration 42):**
+- Altbestand mit Lücken im Protokoll: Jede Spur einer anderen Gesellschaft entwertet einmalig Passwort, Anmeldungen und offene Codes (Entfernung als Gesellschafts-Admin, eigene Handlungen dort, frühere Kassen-Verknüpfung, Code oder Zurücksetzen durch eine Leitung, die heute woanders ist). Dasselbe gilt für Konten, deren Anlage nicht belegt ist oder die ohne Rolle angelegt wurden. Der Betreiber erzeugt dann einen neuen Code.
+- Gesellschafts-Admin: Recht und Protokolleintrag werden nur noch zusammen gespeichert.
+- Filialauswahl beim Vergeben von Rollen und Zugängen: immer mit Gesellschaft und Kürzel, nichts ist vorausgewählt; vor dem Vergeben einer Rolle nennt eine Rückfrage Person, Rolle, Filiale und Gesellschaft. Test: `e2e/benutzer.mjs`.
+
+**Korrekturen aus der ChatGPT-Prüfung Runde 4 (01.01.2027, Migration 41):**
+- Altbestand: Konten, die vor dem Update eine Gesellschaft verlassen oder gewechselt haben, verlieren einmalig Passwort, Anmeldungen und offene Codes. Erkannt wird das am fehlenden Gesellschaftsbezug oder am Protokoll. Der Betreiber vergibt unter Benutzer & Filialen eine Rolle und erzeugt einen neuen Code. Wer in einer Filiale war, die selbst die Gesellschaft gewechselt hat, braucht ebenfalls einmal einen neuen Code. Andere Konten behalten ihren Zugang.
+- Tagesinventur: Der Tag ist bei Entwurf und Abgabe Pflicht. Seiten aus einer älteren Fassung müssen neu geladen werden.
+
+**Korrekturen aus der ChatGPT-Prüfung Runde 3 (01.01.2027, Migration 40):**
+- Kommt ein Konto in eine andere Gesellschaft, auf welchem Weg auch immer, verfallen offene Einladungs-/Reset-Codes, Anmeldungen und das Passwort; ohne Rolle lässt sich kein Code einlösen. Das gilt auch beim Wechsel einer ganzen Filiale. Neue Codes erzeugt der Betreiber unter Benutzer & Filialen („Neuer Code“).
+- Den Datei-Ordner kennzeichnet die App nur noch bei einer neuen Installation selbst. Gibt es schon Dateien, bestätigt ihn der Betreiber einmal (Benutzer & Filialen → Datenschutz); bis dahin wird nichts gelöscht.
+- Digital Office: Auch Vorlagen, Vertragsliste, PDF und Zurückziehen nur bei nachgewiesener Zuordnung der Gesellschaft.
+- Zählungen tragen den Zuordnungsstand zur Kasse: Nach jeder Umstellung (Filiale, Adresse, Schlüssel), auch nach dem Zurückkoppeln, wird neu gezählt. Eine Seite vom Vortag wird abgelehnt.
+- Bekannte Grenze: Wird unter derselben Adresse mit demselben Schlüssel eine andere oder zurückgespielte Kasse betrieben, erkennt die Academy das nicht. Dafür müsste die Kasse eine feste Kennung liefern.
+
+**Korrekturen aus der ChatGPT-Prüfung Runde 2 (31.12.2026):** Dateien werden nur im Ordner mit gültiger Kennung gelöscht (Prüfung vor jeder Datei).
+Wechselt die POS-Filiale oder die POS-Adresse, werden wartende Zählvorschläge gestoppt (`store_changed`; war einer schon unterwegs: `store_changed_unknown`,
+bleibt sichtbar), die Leitung wird informiert und zählt neu; die Zuordnung wird zusätzlich vor jedem Versand geprüft. Die Bestandsversion ist je Kassenartikel Pflicht
+(`stock_version_missing`, auch im Entwurf). Jede Zählung nennt außerdem die Marke der POS-Filiale (`pos_mark`): Eine vor der Umkopplung geöffnete Seite wird
+abgelehnt (`pos_store_changed`), auch wenn Artikelnummer und Bestandsversion zufällig gleich sind. Keine Migration.
 
 **Fachlich offen (blockiert den echten Betrieb, nicht die Programmierung):** HACCP-Grenzwerte, Verbrauchsfristen, rechtliche
 Arbeitssperren, Datenschutz-Prüfung mit Hinweis an die Mitarbeiter, echte Medien und Herstellerunterlagen.

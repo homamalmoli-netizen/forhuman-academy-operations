@@ -282,7 +282,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   route('GET', '/api/me', (ctx) => {
     const u = needUser(ctx, { allowPasswordChange: true });
     const branches = branchIdsFor(db, u).map((id) => {
-      const b = db.prepare('SELECT id, code, name FROM branches WHERE id = ?').get(id);
+      const b = db.prepare('SELECT b.id, b.code, b.name, c.name AS company_name FROM branches b JOIN companies c ON c.id = b.company_id WHERE b.id = ?').get(id);
       return { ...b, roles: rolesIn(u, id) };
     });
     return { id: u.id, username: u.username, display_name: u.display_name, is_admin: u.is_admin, lang: u.lang, must_change_password: u.must_change_password, branches, ...(u.is_admin ? { registration_pending: db.prepare("SELECT COUNT(*) AS n FROM staff_registrations WHERE status = 'pending'").get().n } : {}) };
@@ -1128,6 +1128,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (!/^[a-z0-9._-]{3,40}$/i.test(username || '')) throw bad('username', 'Benutzername: 3–40 Zeichen a-z 0-9 . _ -');
     if (String(password || '').length < 10) throw bad('password', 'Passwort mindestens 10 Zeichen');
     if (!String(display_name || '').trim()) throw bad('display_name');
+    if (!Array.isArray(memberships)) throw bad('membership');
     if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) throw new HttpError(409, 'duplicate', 'Benutzer existiert');
     return tx(db, () => {
       const id = Number(db.prepare('INSERT INTO users (username, display_name, password_hash, must_change_password, created_by) VALUES (?,?,?,1,?)').run(username, String(display_name).slice(0, 80), hashPassword(password), a.id).lastInsertRowid);
@@ -1256,7 +1257,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     return { ok: true };
   });
 
-  registerRetained({ route, db, needAdmin, notFound, uploadDir });
+  registerRetained({ route, db, needAdmin, notFound, uploadDir, HttpError });
   registerStations({ route, db, needUser, needBranch, lang, HttpError, bad, forbidden, notFound, j, pickLang });
   registerInventory({ route, db, needUser, needBranch, HttpError, bad });
   registerDaily({ route, db, needUser, needBranch, HttpError, bad, can, notify, uploadDir, posData: () => posData });
@@ -1278,7 +1279,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerAcademyMedia({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError, audit, branchIdsFor });
   registerMaintenance({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch, notify: ctlNotify });
   registerCompanies({ route, db, needUser, needAdmin, HttpError, bad, notFound, forbidden });
-  const posApi = registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, pos });
+  const posApi = registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, pos, posData: () => posData });
   const posData = registerPosData({ route, db, needAdmin, needBranch, HttpError, bad, notFound, posApi, qualification, berlinDate });
   registerControl({ route, db, needAdmin, HttpError, notFound, setup, ai });
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });

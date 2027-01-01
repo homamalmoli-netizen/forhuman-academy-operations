@@ -2,6 +2,39 @@
 // Alle Tabellen sind relational, mit Fremdschlüsseln und eindeutigen Schlüsseln.
 import { DatabaseSync } from 'node:sqlite';
 
+// Konten, deren Zugangsdaten aus einer anderen Gesellschaft stammen können (Altbestand, Migration 41): keine bekannte Gesellschaft, oder das Protokoll
+// nennt sie in einer Filiale, die heute einer anderen Gesellschaft gehört oder selbst einmal gewechselt hat, oder als Gesellschafts-Admin woanders.
+// Jeder Weg aus einer Gesellschaft heraus steht im unveränderlichen Protokoll (Rollen, POS-Abgleich, Gesellschafts-Admin, Filialwechsel).
+// Erst alle Spuren in einem Durchgang sammeln (das Protokoll kann groß sein), dann auswerten.
+const FOREIGN_LOGIN = `CREATE TEMP TABLE spur_41 (user_id INTEGER NOT NULL, branch_id INTEGER NOT NULL);
+  INSERT INTO spur_41 SELECT DISTINCT CAST(entity_id AS INTEGER), branch_id FROM audit_log WHERE entity = 'user' AND entity_id IS NOT NULL AND branch_id IS NOT NULL;
+  INSERT INTO spur_41 SELECT json_extract(payload, '$.user_id'), branch_id FROM audit_log WHERE action = 'registration_approved' AND branch_id IS NOT NULL AND json_extract(payload, '$.user_id') IS NOT NULL;
+  INSERT INTO spur_41 SELECT CAST(a.entity_id AS INTEGER), CAST(json_extract(j.value, '$.branch_id') AS INTEGER) FROM audit_log a, json_each(CASE WHEN json_type(a.payload, '$.memberships') = 'array' THEN json_extract(a.payload, '$.memberships') ELSE '[]' END) j WHERE a.entity = 'user' AND a.action = 'create' AND a.entity_id IS NOT NULL AND json_extract(j.value, '$.branch_id') IS NOT NULL;
+  INSERT INTO spur_41 SELECT json_extract(j.value, '$.id'), json_extract(j.value, '$.branch') FROM audit_log a, json_each(a.payload, '$.role_changes') j WHERE a.action = 'pos_staff_sync' AND json_extract(j.value, '$.id') IS NOT NULL AND json_extract(j.value, '$.branch') IS NOT NULL;
+  INSERT INTO spur_41 SELECT user_id, branch_id FROM memberships;
+  CREATE TEMP TABLE gewechselt_41 AS SELECT DISTINCT CAST(entity_id AS INTEGER) AS branch_id FROM audit_log WHERE action = 'branch_company' AND json_extract(payload, '$.from') <> json_extract(payload, '$.to');
+  CREATE TEMP TABLE konten_41 AS SELECT id AS user_id FROM users WHERE is_admin = 0 AND home_company_id IS NULL
+    UNION SELECT u.id FROM spur_41 x JOIN users u ON u.id = x.user_id JOIN branches b ON b.id = x.branch_id WHERE u.is_admin = 0 AND (b.company_id <> u.home_company_id OR b.id IN (SELECT branch_id FROM gewechselt_41))
+    UNION SELECT u.id FROM audit_log a JOIN users u ON u.id = json_extract(a.payload, '$.user_id') WHERE a.action = 'company_admin_add' AND u.is_admin = 0 AND CAST(a.entity_id AS INTEGER) <> u.home_company_id`;
+
+// Ergänzung (Migration 42): Spuren, die 41 nicht ausgewertet hat. Bis dahin wurde das Recht als Gesellschafts-Admin vor dem Protokolleintrag
+// gespeichert, das Protokoll kann dort also eine Lücke haben. Darum zählt jede Spur einer anderen Gesellschaft, und ein Konto ohne belegte Herkunft
+// gilt als unbekannt: Entfernung als Gesellschafts-Admin, eigene Handlungen in einer fremden Filiale oder Gesellschaft, frühere Kassen-Verknüpfung,
+// Code/Konto/Zurücksetzen durch eine Leitung, die heute zu einer anderen Gesellschaft gehört, ohne Rolle angelegt, kein Nachweis der Anlage.
+const FOREIGN_LOGIN_GAPS = `CREATE TEMP TABLE firma_42 (user_id INTEGER NOT NULL, company_id INTEGER NOT NULL);
+  INSERT INTO firma_42 SELECT json_extract(payload, '$.user_id'), entity_id FROM audit_log WHERE action IN ('company_admin_add','company_admin_remove') AND entity_id IS NOT NULL AND json_extract(payload, '$.user_id') IS NOT NULL;
+  INSERT INTO firma_42 SELECT DISTINCT a.actor_id, b.company_id FROM audit_log a JOIN branches b ON b.id = a.branch_id WHERE a.actor_id IS NOT NULL;
+  INSERT INTO firma_42 SELECT DISTINCT actor_id, entity_id FROM audit_log WHERE entity = 'company' AND actor_id IS NOT NULL AND entity_id IS NOT NULL;
+  INSERT INTO firma_42 SELECT entity_id, json_extract(payload, '$.company_id') FROM audit_log WHERE action = 'pos_staff_unlink' AND entity_id IS NOT NULL AND json_extract(payload, '$.company_id') IS NOT NULL;
+  INSERT INTO firma_42 SELECT id, pos_company_id FROM users WHERE pos_company_id IS NOT NULL;
+  INSERT INTO firma_42 SELECT x.user_id, c.home_company_id FROM (SELECT user_id, created_by AS von FROM invites UNION SELECT id, created_by FROM users
+    UNION SELECT entity_id, actor_id FROM audit_log WHERE action = 'reset_password' AND entity = 'user' AND entity_id IS NOT NULL) x
+    JOIN users c ON c.id = x.von WHERE c.is_admin = 0 AND c.home_company_id IS NOT NULL;
+  CREATE TEMP TABLE belegt_42 AS SELECT entity_id AS user_id FROM audit_log WHERE entity = 'user' AND entity_id IS NOT NULL AND (action = 'create_account' OR (action = 'create' AND json_array_length(payload, '$.memberships') > 0))
+    UNION SELECT json_extract(payload, '$.user_id') FROM audit_log WHERE action = 'registration_approved' AND json_extract(payload, '$.user_id') IS NOT NULL
+    UNION SELECT id FROM users WHERE pos_company_id = home_company_id;
+  CREATE TEMP TABLE konten_42 AS SELECT u.id AS user_id FROM users u WHERE u.is_admin = 0 AND (EXISTS (SELECT 1 FROM firma_42 f WHERE f.user_id = u.id AND f.company_id IS NOT u.home_company_id) OR u.id NOT IN (SELECT user_id FROM belegt_42))`;
+
 const MIGRATIONS = [
   // 1: Grundschema
   `
@@ -1561,6 +1594,68 @@ const MIGRATIONS = [
   -- Ein gelöschtes Konto kommt nie zurück
   CREATE TRIGGER users_deleted_stays BEFORE UPDATE OF active ON users WHEN OLD.deleted_at IS NOT NULL AND NEW.active <> 0
   BEGIN SELECT RAISE(ABORT, 'account_deleted'); END;`,
+  // Gesellschaftswechsel eines Kontos und Umstellungen der POS-Verbindung: in der Datenbank erkannt, gilt für jeden Weg (auch künftige)
+  `ALTER TABLE users ADD COLUMN home_company_id INTEGER REFERENCES companies(id); -- letzte Gesellschaft des Kontos, bleibt auch ohne Rolle stehen
+  UPDATE users SET home_company_id = COALESCE((SELECT b.company_id FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = users.id LIMIT 1),
+    (SELECT a.company_id FROM company_admins a WHERE a.user_id = users.id LIMIT 1), pos_company_id);
+  -- Altbestand: Codes, die jemand aus einer anderen (oder nicht erkennbaren) Gesellschaft erzeugt hat, verfallen; ebenso Anmeldungen ohne Gesellschaft
+  UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND created_by NOT IN (SELECT id FROM users WHERE is_admin = 1)
+    AND NOT EXISTS (SELECT 1 FROM users t JOIN users c ON c.home_company_id = t.home_company_id WHERE t.id = invites.user_id AND c.id = invites.created_by);
+  DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE home_company_id IS NULL AND is_admin = 0);
+  -- Kommt ein Konto in eine andere Gesellschaft, verfallen offene Einladungs-/Reset-Codes, Anmeldungen und das Passwort in derselben Transaktion:
+  -- Die alte Leitung könnte es selbst gesetzt haben. Die neue Gesellschaft gibt einen neuen Code aus. Betreiberkonten bleiben angemeldet
+  CREATE TRIGGER home_membership AFTER INSERT ON memberships
+  WHEN (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT (SELECT company_id FROM branches WHERE id = NEW.branch_id)
+  BEGIN
+    UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id = NEW.user_id AND used_at IS NULL AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL;
+    DELETE FROM sessions WHERE user_id = NEW.user_id AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL AND (SELECT is_admin FROM users WHERE id = NEW.user_id) = 0;
+    UPDATE users SET password_hash = NULL WHERE id = NEW.user_id AND home_company_id IS NOT NULL AND is_admin = 0;
+    UPDATE users SET home_company_id = (SELECT company_id FROM branches WHERE id = NEW.branch_id) WHERE id = NEW.user_id;
+  END;
+  CREATE TRIGGER home_company_admin AFTER INSERT ON company_admins
+  WHEN (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NEW.company_id
+  BEGIN
+    UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id = NEW.user_id AND used_at IS NULL AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL;
+    DELETE FROM sessions WHERE user_id = NEW.user_id AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL AND (SELECT is_admin FROM users WHERE id = NEW.user_id) = 0;
+    UPDATE users SET password_hash = NULL WHERE id = NEW.user_id AND home_company_id IS NOT NULL AND is_admin = 0;
+    UPDATE users SET home_company_id = NEW.company_id WHERE id = NEW.user_id;
+  END;
+  CREATE TRIGGER home_branch_move AFTER UPDATE OF company_id ON branches WHEN OLD.company_id IS NOT NEW.company_id
+  BEGIN
+    UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (SELECT user_id FROM memberships WHERE branch_id = NEW.id);
+    DELETE FROM sessions WHERE user_id IN (SELECT m.user_id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.branch_id = NEW.id AND u.is_admin = 0);
+    UPDATE users SET password_hash = NULL WHERE is_admin = 0 AND id IN (SELECT user_id FROM memberships WHERE branch_id = NEW.id);
+    UPDATE users SET home_company_id = NEW.company_id WHERE id IN (SELECT user_id FROM memberships WHERE branch_id = NEW.id);
+  END;
+  -- Zuordnungsstand zur Kasse: zählt bei jeder Umstellung hoch und kehrt nie zurück (auch nicht beim Zurückkoppeln)
+  ALTER TABLE branches ADD COLUMN pos_rev INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE pos_count_proposals ADD COLUMN pos_rev INTEGER NOT NULL DEFAULT 0;
+  CREATE TRIGGER pos_rev_branch AFTER UPDATE OF company_id, pos_store_id ON branches
+  WHEN OLD.company_id IS NOT NEW.company_id OR OLD.pos_store_id IS NOT NEW.pos_store_id
+  BEGIN UPDATE branches SET pos_rev = pos_rev + 1 WHERE id = OLD.id; END;
+  CREATE TRIGGER pos_rev_connection AFTER UPDATE OF base_url, key_enc ON pos_connections
+  WHEN OLD.base_url IS NOT NEW.base_url OR OLD.key_enc IS NOT NEW.key_enc
+  BEGIN
+    UPDATE branches SET pos_rev = pos_rev + 1 WHERE company_id = OLD.company_id;
+    DELETE FROM pos_shifts WHERE company_id = OLD.company_id; -- Lesekopien könnten von einer anderen Kasse stammen
+    DELETE FROM pos_stock WHERE branch_id IN (SELECT id FROM branches WHERE company_id = OLD.company_id);
+  END;
+  CREATE TRIGGER pos_rev_connection_new AFTER INSERT ON pos_connections
+  BEGIN UPDATE branches SET pos_rev = pos_rev + 1 WHERE company_id = NEW.company_id; END;`,
+  // Altbestand: Wer vor Migration 40 die Gesellschaft verlassen oder gewechselt hat, könnte noch ein Passwort der alten Leitung haben.
+  // Einmalig entwerten (Passwort, Anmeldungen, alle offenen Codes); der Betreiber gibt einen neuen Code aus. Konten, die ab jetzt neu angelegt
+  // werden, sind nicht betroffen. Eigener Schritt statt Änderung an 40, damit er auch auf Datenbanken läuft, die 40 schon haben.
+  `${FOREIGN_LOGIN};
+  UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (SELECT user_id FROM konten_41);
+  DELETE FROM sessions WHERE user_id IN (SELECT user_id FROM konten_41);
+  UPDATE users SET password_hash = NULL WHERE password_hash IS NOT NULL AND id IN (SELECT user_id FROM konten_41);
+  DROP TABLE temp.spur_41; DROP TABLE temp.gewechselt_41; DROP TABLE temp.konten_41;`,
+  // Zweite Runde zum Altbestand, als eigener Schritt: läuft auch auf Datenbanken, die 41 schon haben
+  `${FOREIGN_LOGIN_GAPS};
+  UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (SELECT user_id FROM konten_42);
+  DELETE FROM sessions WHERE user_id IN (SELECT user_id FROM konten_42);
+  UPDATE users SET password_hash = NULL WHERE password_hash IS NOT NULL AND id IN (SELECT user_id FROM konten_42);
+  DROP TABLE temp.firma_42; DROP TABLE temp.belegt_42; DROP TABLE temp.konten_42;`,
 ];
 
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */

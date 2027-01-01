@@ -3,6 +3,7 @@
 // ein Gesellschafts-Admin hat Leitungsrechte nur in den Filialen seiner Gesellschaft.
 // Trennung zusätzlich in der Datenbank erzwungen (Trigger in db.js): ein Konto – eine Gesellschaft.
 import { tx, audit } from './db.js';
+import { needsCode } from './accounts.js';
 
 const KINDS = ['own', 'franchise'];
 
@@ -97,15 +98,20 @@ export function registerCompanies({ route, db, needUser, needAdmin, HttpError, b
         if (c.id !== br.company_id && branchRecords(db, br.id).length) throw new HttpError(409, 'branch_in_use', 'Wechsel nicht möglich: Zu dieser Filiale oder ihren Mitarbeitern gibt es schon Unterlagen (z. B. Nachweise, Fotos, Störungen). Sie bleiben bei der bisherigen Gesellschaft. Bitte für die neue Gesellschaft eine neue Filiale anlegen.');
         // Automatisch Angelegtes der alten Gesellschaft (Meldungen, Berichte, unbearbeitete Aufgaben) kann Namen enthalten und geht nicht mit
         if (c.id !== br.company_id) for (const t of ['notifications', ...Object.keys(TOUCHED)]) db.prepare(`DELETE FROM ${t} WHERE branch_id = ?`).run(br.id);
+        // Offene Einladungs-/Reset-Codes der Filialmitglieder verfallen: die alte Gesellschaft darf kein Konto der neuen mehr übernehmen.
+        // Hier nur wegen der Zahl im Protokoll; erzwungen wird es in der Datenbank (Trigger home_branch_move), dort enden auch die Anmeldungen.
+        const revoked = c.id === br.company_id ? 0 : Number(db.prepare("UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?)").run(br.id).changes);
         db.prepare('UPDATE branches SET company_id = ?, pos_store_id = CASE WHEN company_id = ? THEN pos_store_id ELSE NULL END WHERE id = ?').run(c.id, c.id, br.id);
         // POS-Verknüpfung der mitwechselnden Konten lösen: sonst führt sie der Abgleich der alten Gesellschaft als Konflikt und der neue legt sie doppelt an.
         // Eine POS-Sperre (pos_deactivated_at) bleibt bestehen; aufheben kann sie nur die Zentrale.
         const unlinked = db.prepare('SELECT id FROM users WHERE pos_company_id <> ? AND id IN (SELECT user_id FROM memberships WHERE branch_id = ?) ORDER BY id').all(c.id, br.id).map((r) => r.id);
         for (const id of unlinked) db.prepare('UPDATE users SET pos_company_id = NULL, pos_staff_ref = NULL, pos_lock_exempt = 0 WHERE id = ?').run(id);
-        audit(db, { actor: u.id, branch: br.id, action: 'branch_company', entity: 'branch', id: br.id, payload: { from: br.company_id, to: c.id, pos_unlinked_ids: unlinked } });
+        audit(db, { actor: u.id, branch: br.id, action: 'branch_company', entity: 'branch', id: br.id, payload: { from: br.company_id, to: c.id, pos_unlinked_ids: unlinked, invites_revoked: revoked } });
       });
     } catch (e) { throw mismatch(e, HttpError); }
-    return { ok: true, branch_id: br.id, company_id: c.id };
+    // Passwörter und Codes der Mitglieder sind verfallen (Trigger home_branch_move): so viele Personen brauchen einen neuen Code
+    const codes = c.id === br.company_id ? 0 : db.prepare('SELECT COUNT(DISTINCT m.user_id) AS n FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.branch_id = ? AND u.is_admin = 0 AND u.active = 1').get(br.id).n;
+    return { ok: true, branch_id: br.id, company_id: c.id, new_codes_needed: codes };
   });
 
   route('PUT', '/api/companies/:id/admins/:user', (ctx) => {
@@ -120,19 +126,22 @@ export function registerCompanies({ route, db, needUser, needAdmin, HttpError, b
         db.prepare('INSERT OR IGNORE INTO company_admins (company_id, user_id, created_by) VALUES (?,?,?)').run(c.id, t.id, u.id);
         // Offene Einladungs-/Reset-Codes verfallen: wer vorher einen Code erzeugt hat, darf das Konto danach nicht mehr übernehmen
         db.prepare("UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id = ? AND used_at IS NULL").run(t.id);
+        // In derselben Transaktion: Ein Recht ohne Protokolleintrag gibt es nicht
+        audit(db, { actor: u.id, action: 'company_admin_add', entity: 'company', id: c.id, payload: { user_id: t.id } });
       });
     } catch (e) { throw mismatch(e, HttpError); }
-    audit(db, { actor: u.id, action: 'company_admin_add', entity: 'company', id: c.id, payload: { user_id: t.id } });
-    return view(company(c.id), true);
+    return { ...view(company(c.id), true), ...(needsCode(db, t.id) ? { new_code_needed: true } : {}) };
   });
 
   route('DELETE', '/api/companies/:id/admins/:user', (ctx) => {
     const u = needAdmin(ctx);
     const c = company(ctx.params.id);
-    const n = db.prepare('DELETE FROM company_admins WHERE company_id = ? AND user_id = ?').run(c.id, Number(ctx.params.user)).changes;
-    // Als Gesellschafts-Admin war das Konto vor der Löschung geschützt: Die Frist gesperrter Konten beginnt erst jetzt
-    if (n) db.prepare('UPDATE users SET deactivated_at = ? WHERE id = ? AND active = 0').run(new Date().toISOString(), Number(ctx.params.user));
-    if (n) audit(db, { actor: u.id, action: 'company_admin_remove', entity: 'company', id: c.id, payload: { user_id: Number(ctx.params.user) } });
+    tx(db, () => {
+      const n = db.prepare('DELETE FROM company_admins WHERE company_id = ? AND user_id = ?').run(c.id, Number(ctx.params.user)).changes;
+      // Als Gesellschafts-Admin war das Konto vor der Löschung geschützt: Die Frist gesperrter Konten beginnt erst jetzt
+      if (n) db.prepare('UPDATE users SET deactivated_at = ? WHERE id = ? AND active = 0').run(new Date().toISOString(), Number(ctx.params.user));
+      if (n) audit(db, { actor: u.id, action: 'company_admin_remove', entity: 'company', id: c.id, payload: { user_id: Number(ctx.params.user) } });
+    });
     return view(company(c.id), true);
   });
 }

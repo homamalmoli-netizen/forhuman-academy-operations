@@ -9,7 +9,8 @@ import { tx, audit } from './db.js';
 
 const now = () => new Date().toISOString();
 const REF = /^st_[A-Za-z0-9_-]{22}$/;
-const int = (v, min = 0) => Number.isSafeInteger(v) && v >= min && v <= 2_000_000_000;
+export const STOCK_VERSION_MISSING = 'Es fehlt, auf welchem Bestand die Zählung beruht. Bitte die Seite neu laden und neu zählen.';
+export const int = (v, min = 0) => Number.isSafeInteger(v) && v >= min && v <= 2_000_000_000;
 const iso = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) && v.length <= 40 && !Number.isNaN(Date.parse(v));
 const text = (v, max) => typeof v === 'string' && v.length >= 1 && v.length <= max;
 const AREA = /^[\p{L}\p{N} .+&()/-]+$/u;
@@ -68,7 +69,31 @@ export function trainingPayload(records) {
     return { staffRef: r.staffRef, passed: r.passed, date: r.date, areas: r.areas };
   }) };
 }
+/** Marke der POS-Filiale, zu der ein gezeigter Bestand gehört. Artikelnummer und Bestandsversion können in zwei POS-Filialen zufällig gleich sein; die Marke ist es nie.
+ *  Enthält den Zuordnungsstand (pos_rev): Nach jeder Umstellung gilt eine alte Seite nicht mehr, auch nicht nach dem Zurückkoppeln – der Bestand kann sich inzwischen geändert haben. */
+export function storeMark(db, branchId) {
+  const b = db.prepare('SELECT b.company_id, b.pos_store_id, b.pos_rev, c.base_url FROM branches b JOIN pos_connections c ON c.company_id = b.company_id WHERE b.id = ?').get(branchId);
+  return b?.pos_store_id ? createHash('sha256').update(JSON.stringify([b.company_id, b.base_url, b.pos_store_id, b.pos_rev])).digest('base64url').slice(0, 22) : null;
+}
+export const STORE_CHANGED = 'Die Zuordnung zur Kasse wurde geändert oder die Seite ist veraltet. Es wurde nichts gespeichert. Bitte die Seite neu laden und neu zählen.';
 const dayPlus = (day, n) => { const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+const tellLead = (db, branchId, message, ref) => db.prepare("INSERT OR IGNORE INTO notifications (branch_id, kind, message, ref, audience) VALUES (?,'daily_inventory',?,?,'manager')").run(branchId, message, `remind:pos:${ref}`);
+/** Wartenden Zählvorschlag endgültig stoppen: Er gehört zur bisherigen POS-Filiale. War er schon einmal unterwegs, ist offen, ob er dort ankam –
+ *  das bleibt als eigener Stand sichtbar (store_changed_unknown), statt ihn als „nicht gesendet“ auszugeben. */
+function stopCount(db, row, actor = null) {
+  const unknown = !!row.tried_at;
+  if (!db.prepare("UPDATE pos_count_proposals SET status = 'rejected', error = ? WHERE id = ? AND status = 'pending'").run(unknown ? 'store_changed_unknown' : 'store_changed', row.id).changes) return;
+  tellLead(db, row.branch_id, unknown ? 'Die Zuordnung zur Kasse wurde geändert, während eine Zählung noch offen war. Es ist unklar, ob sie noch angekommen ist: Bitte in der Kasse der bisherigen POS-Filiale prüfen und dort ablehnen. Danach neu zählen.'
+    : 'Die Zuordnung zur Kasse wurde geändert. Eine wartende Zählung wurde deshalb nicht gesendet. Bitte neu zählen.', `count:${row.id}:store`);
+  audit(db, { actor, branch: row.branch_id, action: 'pos_count_stopped', entity: 'pos_count_proposal', id: row.id, payload: { unknown } });
+}
+/** Filiale bekommt eine andere (oder keine) POS-Filiale: in derselben Transaktion aufrufen wie die Änderung. */
+export function detachCounts(db, branchId, actor) {
+  for (const row of db.prepare("SELECT * FROM pos_count_proposals WHERE branch_id = ? AND status = 'pending'").all(branchId)) stopCount(db, row, actor);
+  // Gezählte Mengen der laufenden Tagesinventur gehören zum alten Bestand: -1 passt nie zu einer Bestandsversion, sie erscheinen als „neu zählen“
+  db.prepare("UPDATE daily_count_pos_lines SET stock_version = -1 WHERE count_id IN (SELECT id FROM daily_counts WHERE branch_id = ? AND work_date >= date('now', '-1 day'))").run(branchId);
+}
 
 export function registerPosData({ route, db, needAdmin, needBranch, HttpError, bad, notFound, posApi, qualification, berlinDate }) {
   const { call, conn } = posApi;
@@ -80,7 +105,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   const storeMap = (cid) => new Map(db.prepare('SELECT id, pos_store_id FROM branches WHERE company_id = ? AND active = 1 AND pos_store_id IS NOT NULL').all(cid).map((b) => [b.pos_store_id, b.id]));
   // Filiale mit POS-Zuordnung; die Gesellschaft kommt immer aus der Filiale, nie aus der Anfrage
   const posBranch = (branchId) => {
-    const b = db.prepare('SELECT id, company_id, pos_store_id FROM branches WHERE id = ? AND active = 1').get(branchId);
+    const b = db.prepare('SELECT id, company_id, pos_store_id, pos_rev FROM branches WHERE id = ? AND active = 1').get(branchId);
     if (!b?.company_id || !b.pos_store_id) throw new HttpError(409, 'pos_store_missing', 'Diese Filiale ist keiner POS-Filiale zugeordnet');
     enabled(b.company_id);
     return b;
@@ -154,24 +179,30 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   route('GET', '/api/pos/stock', (ctx) => {
     const b = needBranch(ctx, ctx.query.get('branch'), ...LEAD);
     purge();
-    const items = db.prepare('SELECT pos_item_id, name, kind, unit, quantity, counted, min_quantity, on_order, reorder_quantity, fetched_at FROM pos_stock WHERE branch_id = ? ORDER BY name, pos_item_id').all(b);
-    return { fetched_at: items[0]?.fetched_at ?? null, items: items.map(({ fetched_at: _f, counted, ...i }) => ({ ...i, counted: !!counted, below_min: i.min_quantity != null && i.quantity < i.min_quantity })) };
+    const items = db.prepare('SELECT pos_item_id, name, kind, unit, quantity, counted, stock_version, min_quantity, on_order, reorder_quantity, fetched_at FROM pos_stock WHERE branch_id = ? ORDER BY name, pos_item_id').all(b);
+    return { fetched_at: items[0]?.fetched_at ?? null, pos_mark: storeMark(db, b), items: items.map(({ fetched_at: _f, counted, ...i }) => ({ ...i, counted: !!counted, below_min: i.min_quantity != null && i.quantity < i.min_quantity })) };
   });
 
   // --- Zählung als Vorschlag ---------------------------------------------------------------
   const countView = (r) => ({ id: r.id, branch_id: r.branch_id, status: r.status, pos_id: r.pos_id, error: r.error, created_at: r.created_at, sent_at: r.sent_at, lines: JSON.parse(r.payload).lines.length });
-  const tellLead = (branchId, message, ref) => db.prepare("INSERT OR IGNORE INTO notifications (branch_id, kind, message, ref, audience) VALUES (?,'daily_inventory',?,?,'manager')").run(branchId, message, `remind:pos:${ref}`);
   // Senden. Gleiche externalId und gleicher Inhalt bei jeder Wiederholung – das POS legt nie doppelt an (Antwort `replayed`).
   async function sendCount(row, companyId) {
     const open = () => db.prepare('SELECT status FROM pos_count_proposals WHERE id = ?').get(row.id)?.status === 'pending';
     if (!open()) return; // inzwischen durch eine neue Zählung ersetzt
+    // Vor jedem Versand, gleich auf welchem Weg: Der Vorschlag muss noch zur aktuellen POS-Filiale und zum selben Zuordnungsstand gehören (Adresse, Schlüssel, Filiale)
+    const at = db.prepare('SELECT pos_store_id, pos_rev FROM branches WHERE id = ?').get(row.branch_id);
+    if (at?.pos_store_id !== JSON.parse(row.payload).storeId || at.pos_rev !== row.pos_rev) return tx(db, () => stopCount(db, db.prepare('SELECT * FROM pos_count_proposals WHERE id = ?').get(row.id)));
+    db.prepare('UPDATE pos_count_proposals SET tried_at = ? WHERE id = ?').run(now(), row.id); // vor dem Aufruf: ab hier kann er angekommen sein
     // Während des Sendens ersetzt: bleibt „ersetzt“; kam er trotzdem an, steht das dabei (dann in der Kasse ablehnen)
     const set = (status, extra = {}) => { if (open()) db.prepare('UPDATE pos_count_proposals SET status = ?, pos_id = ?, error = ?, sent_at = ?, tried_at = ? WHERE id = ?').run(status, extra.posId ?? null, extra.error ?? null, status === 'sent' ? now() : null, now(), row.id);
-      else if (status === 'sent') db.prepare("UPDATE pos_count_proposals SET status = 'sent', pos_id = ?, sent_at = ? WHERE id = ? AND error = 'replaced'").run(extra.posId, now(), row.id); };
+      else if (status === 'sent') db.prepare("UPDATE pos_count_proposals SET status = 'sent', pos_id = ?, sent_at = ? WHERE id = ? AND error = 'replaced'").run(extra.posId, now(), row.id);
+      // Während des Sendens umgekoppelt und doch angekommen: liegt jetzt in der Kasse der bisherigen POS-Filiale
+      if (status === 'sent' && db.prepare("UPDATE pos_count_proposals SET status = 'sent', error = 'store_changed', pos_id = ?, sent_at = ? WHERE id = ? AND error = 'store_changed_unknown'").run(extra.posId, now(), row.id).changes)
+        tellLead(db, row.branch_id, 'Die Zuordnung zur Kasse wurde geändert, während eine Zählung gesendet wurde. Sie ist noch in der bisherigen POS-Filiale angekommen: Bitte dort ablehnen und neu zählen.', `count:${row.id}:arrived`); };
     let r;
     try { r = await call(companyId, '/counts', { method: 'POST', body: JSON.parse(row.payload), raw: true }); }
     catch (e) { if (!(e instanceof HttpError)) throw e; set('pending', { error: e.code }); return; } // nicht erreichbar, 401/403/429/5xx: bleibt offen, später erneut senden
-    if ([400, 404, 409, 422].includes(r.status) && open()) tellLead(row.branch_id, `Die Kasse hat eine Zählung nicht angenommen (${r.status === 409 ? 'zu viele offene Zählungen oder schon vorhanden' : r.status === 404 ? 'Artikel, Filiale oder Person gilt dort nicht mehr' : 'Angaben ungültig'}). Bitte prüfen und neu zählen.`, `count:${row.id}`);
+    if ([400, 404, 409, 422].includes(r.status) && open()) tellLead(db, row.branch_id, `Die Kasse hat eine Zählung nicht angenommen (${r.status === 409 ? 'zu viele offene Zählungen oder schon vorhanden' : r.status === 404 ? 'Artikel, Filiale oder Person gilt dort nicht mehr' : 'Angaben ungültig'}). Bitte prüfen und neu zählen.`, `count:${row.id}`);
     if ((r.status === 200 || r.status === 201) && int(r.data?.id, 1)) set('sent', { posId: r.data.id });
     else if (r.status === 409) set('rejected', { error: 'pos_conflict' });      // zu viele offene Vorschläge oder Nummer schon mit anderem Inhalt vorhanden; der Bestandsvergleich folgt im POS erst beim Übernehmen
     else if (r.status === 404) set('rejected', { error: 'pos_unknown' });       // Filiale, Artikel oder Mitarbeiter-Kennung gilt im POS nicht (mehr)
@@ -185,25 +216,26 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     const ck = ctx.body.client_key;
     // Schlüssel vom Browser (je Absenden einmal erzeugt): Doppelklick oder erneutes Absenden derselben Zählung legt nichts Zweites an
     if (ck !== undefined && (typeof ck !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(ck) || ck.startsWith('daily-'))) throw bad('client_key'); // „daily-“ gehört der Tagesinventur
+    if (!ctx.body.pos_mark || ctx.body.pos_mark !== storeMark(db, b.id)) throw new HttpError(409, 'pos_store_changed', STORE_CHANGED); // gezählt am Bestand einer anderen POS-Filiale
     return proposeCount(b, me, ctx.body.lines, `ac-${b.id}-${ck ?? randomBytes(12).toString('base64url')}`);
   });
-  /** Vorschlag anlegen und senden. version je Zeile: Stand, den die zählende Person gesehen hat (sonst der aktuelle) */
+  /** Vorschlag anlegen und senden. stock_version je Zeile: Stand, den die zählende Person gesehen hat. Fehlt er, nie den aktuellen annehmen: Die Menge kann älter sein */
   async function proposeCount(b, me, lines, externalId) {
     if (!Array.isArray(lines) || !lines.length || lines.length > MAX_COUNT_LINES) throw bad('lines', `1 bis ${MAX_COUNT_LINES} Positionen`);
     const out = [];
     for (const l of lines) {
       if (!int(l?.pos_item_id, 1) || !int(l?.quantity)) throw bad('lines', 'Menge als ganze Zahl ab 0 (Grundeinheit); 0 ist gültig, leer nicht');
-      const s = db.prepare('SELECT stock_version FROM pos_stock WHERE branch_id = ? AND pos_item_id = ?').get(b.id, l.pos_item_id);
-      if (l.stock_version !== undefined && !int(l.stock_version)) throw bad('lines');
+      const s = db.prepare('SELECT 1 FROM pos_stock WHERE branch_id = ? AND pos_item_id = ?').get(b.id, l.pos_item_id);
       if (!s) throw bad('lines', 'Artikel gehört nicht zum POS-Bestand dieser Filiale – bitte Bestand neu holen');
-      out.push({ itemId: l.pos_item_id, quantity: l.quantity, stockVersion: l.stock_version ?? s.stock_version });
+      if (!int(l.stock_version)) throw new HttpError(409, 'stock_version_missing', STOCK_VERSION_MISSING);
+      out.push({ itemId: l.pos_item_id, quantity: l.quantity, stockVersion: l.stock_version });
     }
     if (new Set(out.map((l) => l.itemId)).size !== out.length) throw bad('lines', 'Jeder Artikel nur einmal');
     const twin = db.prepare('SELECT * FROM pos_count_proposals WHERE external_id = ? AND company_id = ?').get(externalId, b.company_id);
     if (twin) return countView(twin);
     const payload = countPayload({ storeId: b.pos_store_id, externalId, countedAt: now(), countedBy: me.pos_staff_ref, lines: out });
     const id = tx(db, () => {
-      const rowId = Number(db.prepare('INSERT INTO pos_count_proposals (branch_id, company_id, external_id, payload, created_by, created_at) VALUES (?,?,?,?,?,?)').run(b.id, b.company_id, payload.externalId, JSON.stringify(payload), me.id, now()).lastInsertRowid);
+      const rowId = Number(db.prepare('INSERT INTO pos_count_proposals (branch_id, company_id, external_id, payload, created_by, created_at, pos_rev) VALUES (?,?,?,?,?,?,?)').run(b.id, b.company_id, payload.externalId, JSON.stringify(payload), me.id, now(), b.pos_rev).lastInsertRowid);
       audit(db, { actor: me.id, branch: b.id, action: 'pos_count_propose', entity: 'pos_count_proposal', id: rowId, payload: { lines: out.length } });
       return rowId;
     });
@@ -214,9 +246,11 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     const row = db.prepare('SELECT * FROM pos_count_proposals WHERE id = ?').get(Number(ctx.params.id));
     if (!row || row.company_id !== companyOf(row.branch_id)) throw notFound(); // Vorschlag der früheren Gesellschaft der Filiale: für die neue nicht vorhanden
     const b = posBranch(needBranch(ctx, row.branch_id, 'shift_lead', 'manager'));
+    const get = () => db.prepare('SELECT * FROM pos_count_proposals WHERE id = ?').get(row.id), moved = (r) => { if (/^store_changed/.test(r.error || '')) throw new HttpError(409, 'pos_store_changed', 'Diese Zählung gehört zur bisherigen POS-Filiale und wird nicht mehr gesendet. Bitte neu zählen.'); return r; };
+    moved(row);
     if (row.status !== 'pending') throw new HttpError(409, 'not_pending', 'Dieser Zählvorschlag ist schon entschieden');
     await sendCount(row, b.company_id);
-    return countView(db.prepare('SELECT * FROM pos_count_proposals WHERE id = ?').get(row.id));
+    return countView(moved(get()));
   });
   route('GET', '/api/pos/counts', (ctx) => {
     const b = needBranch(ctx, ctx.query.get('branch'), ...LEAD);
@@ -312,7 +346,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   async function proposeDaily(branchId, userId, countId) {
     const code = await sendDaily(branchId, userId, countId);
     // 'pending' geht später von selbst hinaus, 'rejected' meldet sendCount – alles andere kommt nie an und braucht die Leitung
-    if (!['sent', 'pending', 'rejected'].includes(code)) tellLead(branchId, `Tagesinventur nicht an die Kasse gesendet: ${code === 'pos_not_linked' ? 'Das Konto der zählenden Person ist dort keiner Person zugeordnet' : code === 'pos_not_enabled' ? 'Die Anbindung ist ausgeschaltet' : code === 'pos_store_missing' ? 'Der Filiale ist keine POS-Filiale zugeordnet' : 'Artikel oder Angaben passen nicht mehr zum Bestand der Kasse'}. Bitte prüfen und neu zählen.`, `daily:${countId}:${now()}`);
+    if (!['sent', 'pending', 'rejected'].includes(code)) tellLead(db, branchId, `Tagesinventur nicht an die Kasse gesendet: ${code === 'pos_not_linked' ? 'Das Konto der zählenden Person ist dort keiner Person zugeordnet' : code === 'pos_not_enabled' ? 'Die Anbindung ist ausgeschaltet' : code === 'pos_store_missing' ? 'Der Filiale ist keine POS-Filiale zugeordnet' : 'Artikel oder Angaben passen nicht mehr zum Bestand der Kasse'}. Bitte prüfen und neu zählen.`, `daily:${countId}:${now()}`);
     return code;
   }
   async function sendDaily(branchId, userId, countId) {
@@ -332,5 +366,10 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   }
   /** Bestand der Gesellschaft dieser Filiale neu holen; false, wenn die Kasse nicht antwortet */
   const refreshStock = async (branchId) => { try { const cid = companyOf(branchId); enabled(cid); await syncStock(cid, null); return true; } catch { return false; } };
-  return { refreshStock, syncShifts, syncStock, pushTraining, resendCounts, dailyList, proposeDaily };
+  /** Filiale ist gekoppelt und Kassenartikel sind für die Tagesinventur gewählt: Die Zählung gehört an die Kasse */
+  const dailyExpected = (branchId) => {
+    const b = db.prepare('SELECT company_id, pos_store_id FROM branches WHERE id = ?').get(branchId);
+    return !!b?.pos_store_id && !!conn(b.company_id)?.enabled && selected(b.company_id).length > 0;
+  };
+  return { refreshStock, dailyExpected, syncShifts, syncStock, pushTraining, resendCounts, dailyList, proposeDaily };
 }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from '../server/db.js';
-import { createApp } from '../server/app.js';
+import { createApp, berlinDate } from '../server/app.js';
 import { seedBase, seedDemo } from '../server/seed.js';
 import { branchRecords } from '../server/companies.js';
 
@@ -42,6 +42,8 @@ export class Client {
     if (/^\/api\/tasks\/\d+\/complete$/.test(p) && b && b.checked === undefined) b = { ...b, checked: Array.from({ length: 30 }, (_, i) => i) };
     const st = /^\/api\/train\/modules\/(\d+)\/start$/.exec(p);
     if (st) { const m = await this.get(`/api/train/modules/${st[1]}?branch=${b.branch}`); if (m.status === 200 && m.data.unlocked) for (let i = 0; i < m.data.steps_total; i++) await this.req('POST', `/api/train/modules/${st[1]}/steps/${i}/done`, { branch: b.branch }); }
+    // Tag der Tagesinventur ist Pflicht: ältere Tests senden ihn automatisch (eigener Test prüft die Sperre mit req())
+    if (p === '/api/daily' && b && b.date === undefined) b = { ...b, date: berlinDate() };
     return this.req('POST', p, b);
   }
   patch(p, b = {}) { return this.req('PATCH', p, b); }

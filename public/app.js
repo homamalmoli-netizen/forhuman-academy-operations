@@ -96,7 +96,7 @@ function shell(content, { tabs = true } = {}) {
   const head = S.me ? `<header class="top">
       <div class="brand"><img src="/logo-192.png" alt="" width="44" height="44"><div class="wordmark"><b>FORHUMAN</b><span class="acad">ACADEMY</span><small>${esc(tr('app_name'))}</small></div></div>
       <div class="top-right">
-        ${S.me.branches.length > 1 ? `<select data-change="branch" aria-label="${esc(tr('branch'))}">${S.me.branches.map((b) => `<option value="${b.id}" ${b.id === S.branch ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<span class="pill">${icon('store')} ${esc(branchName || '')}</span>`}
+        ${S.me.branches.length > 1 ? `<select data-change="branch" aria-label="${esc(tr('branch'))}">${S.me.branches.map((b) => `<option value="${b.id}" ${b.id === S.branch ? 'selected' : ''}>${esc(S.me.branches.some((x) => x.id !== b.id && x.name === b.name) ? branchLabel(b) : b.name)}</option>`).join('')}</select>` : `<span class="pill">${icon('store')} ${esc(branchName || '')}</span>`}
         <select data-change="lang" aria-label="${esc(tr('choose_lang'))}">${Object.keys(LANG_NAMES).map((k) => `<option value="${k}" ${k === S.lang ? 'selected' : ''}>${k.toUpperCase()}</option>`).join('')}</select>
         <span class="user-chip" title="${esc(S.me.display_name || '')}"><span class="avatar">${esc(initial)}</span><span class="uname">${esc(S.me.display_name || '')}</span></span>
         <button class="icon-btn" data-action="logout" title="${esc(tr('logout'))}" aria-label="${esc(tr('logout'))}">${icon('logout')}</button>
@@ -1183,7 +1183,7 @@ async function viewDaily(shift) {
       <span class="badge ${badge}">${esc(tr('state_' + d.state))}${d.by ? ` · ${esc(d.by)} ${fmtTime(d.submitted_at)}` : ''}</span>
       <progress max="${d.items.length}" value="${filled}"></progress><small>${filled}/${d.items.length} · ${esc(tr('daily_rule'))}</small></section>
     ${d.source === 'pos' ? `<p class="note">${esc(tr('daily_pos'))}</p>` : ''}
-    <form data-submit="daily" data-shift="${sh}" data-source="${d.source}" class="form daily-form">
+    <form data-submit="daily" data-shift="${sh}" data-source="${d.source}" data-date="${esc(d.date)}" ${d.pos_mark ? `data-mark="${esc(d.pos_mark)}"` : ''} class="form daily-form">
       ${d.items.map((i) => { const head = i.category !== cat ? `<h3>${esc((cat = i.category))}</h3>` : '';
         return `${head}<div class="daily-row ${i.meat ? 'meat' : ''}"><label class="daily-name">${esc(i.name)} <small>(${esc(i.unit)})</small>${i.recount != null ? ` <small class="bad-text">${esc(tr('daily_recount'))} (${i.recount})</small>` : ''}
           <input name="c${i.item_id}" type="number" inputmode="${i.stock_version == null ? 'decimal' : 'numeric'}" step="${i.stock_version == null ? '0.01' : '1'}" min="0" value="${i.counted ?? ''}" ${i.stock_version == null ? '' : `data-version="${i.stock_version}"`} ${done ? 'disabled' : ''}></label>
@@ -1540,7 +1540,10 @@ const DSTATE = { none: ['–', ''], open: ['offen', ''], on_time: ['rechtzeitig'
 async function mDaily() {
   const [r, counts] = await Promise.all([get(`/api/daily/report?branch=${S.branch}`), get(`/api/pos/counts?branch=${S.branch}`)]);
   const CS = { pending: ['wird noch gesendet', 'warn'], sent: ['an die Kasse übergeben – übernommen wird dort', 'ok'], rejected: ['von der Kasse abgelehnt', 'change'] };
-  const CE = { pos_conflict: 'Zu viele offene Zählungen in der Kasse oder schon vorhanden', replaced: 'durch eine neue Zählung ersetzt – falls sie in der Kasse noch offen ist, dort bitte ablehnen', pos_unknown: 'Artikel, Filiale oder Person gilt in der Kasse nicht mehr', pos_invalid: 'Angaben ungültig' };
+  const CE = { pos_conflict: 'Zu viele offene Zählungen in der Kasse oder schon vorhanden', replaced: 'durch eine neue Zählung ersetzt – falls sie in der Kasse noch offen ist, dort bitte ablehnen', pos_unknown: 'Artikel, Filiale oder Person gilt in der Kasse nicht mehr', pos_invalid: 'Angaben ungültig',
+    store_changed: 'Zuordnung zur Kasse geändert – bitte neu zählen', store_changed_unknown: 'Zuordnung zur Kasse geändert: Bitte in der Kasse der bisherigen POS-Filiale prüfen und dort ablehnen, dann neu zählen' };
+  // Umgekoppelt: nicht von der Kasse abgelehnt, sondern gestoppt, unklar oder noch in der bisherigen Filiale angekommen
+  const badge = (c) => c.error === 'store_changed_unknown' ? ['unklar, ob angekommen', 'change'] : c.error === 'store_changed' ? [c.status === 'sent' ? 'in der bisherigen POS-Filiale angekommen – dort ablehnen' : 'nicht gesendet', 'change'] : CS[c.status];
   const cell = (x) => `<td><span class="badge ${DSTATE[x.state][1]}">${DSTATE[x.state][0]}</span>${x.by ? `<br><small>${esc(x.by)} · ${new Date(x.submitted_at).toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' })}</small>` : ''}</td>`;
   return `<h1>${icon('box')} Tagesinventur – wer hat rechtzeitig abgegeben?</h1>
     <table class="tbl"><thead><tr><th>Datum</th><th>Frühschicht (bis ${esc(r.deadlines.early)})</th><th>Spätschicht (bis ${esc(r.deadlines.late)})</th></tr></thead><tbody>
@@ -1550,8 +1553,8 @@ async function mDaily() {
       ${r.meat.lines.map((l) => `<tr><td>${esc(l.item)}</td><td>${l.start ?? '–'}</td><td>${l.incoming ?? '–'}</td><td><b>${l.usage ?? '–'}</b></td><td>${l.rest} ${esc(l.unit)}</td><td>${l.marinated ?? '–'}</td><td>${l.unusable ?? '–'}</td></tr>`).join('')}</tbody></table>
       <p class="note">Verbrauch = Anfangsbestand + Zugang (Wareneingang) − Restbestand − nicht verwendbare Ware.</p>` : ''}
     ${r.unusable.length ? `<h2>Nicht verwendbar (letzte Abgabe)</h2><ul class="plain">${r.unusable.map((l) => `<li>${esc(l.name)}: <b>${l.unusable} ${esc(l.unit)}</b></li>`).join('')}</ul>` : ''}
-    ${r.pos.length && isManager() ? `<h2>Heute mit Kassenartikeln gezählt</h2>${r.pos.map((p) => `<form data-submit="daily-reopen" data-shift="${p.shift}" class="card form"><p>${p.shift === 'early' ? 'Frühschicht' : 'Spätschicht'}: ${p.result === 'sent' ? 'an die Kasse übergeben' : p.result === 'pending' ? 'wird noch gesendet' : '<span class="bad-text">nicht in der Kasse angekommen</span>'}</p><p class="note">Hat die Kasse die Zählung nicht übernommen, z. B. weil inzwischen verkauft wurde? Dann neu öffnen und noch einmal zählen.</p><button class="secondary">Zählung neu öffnen</button></form>`).join('')}` : ''}
-    ${counts.length ? `<h2>Zählungen an die Kasse</h2><ul class="plain">${counts.slice(0, 14).map((c) => `<li class="card"><b>${fmtTime(c.created_at)}</b> · ${c.lines} Artikel <span class="badge ${CS[c.status][1]}">${CS[c.status][0]}</span>${CE[c.error] ? `<br><small>${CE[c.error]}</small>` : ''}${c.status === 'pending' ? `<form data-submit="pos-count-retry" data-id="${c.id}" class="inline"><button class="small secondary">Jetzt senden</button></form>` : ''}</li>`).join('')}</ul>` : ''}
+    ${r.pos.length && isManager() ? `<h2>Heute mit Kassenartikeln gezählt</h2>${r.pos.map((p) => `<form data-submit="daily-reopen" data-shift="${p.shift}" class="card form"><p>${p.shift === 'early' ? 'Frühschicht' : 'Spätschicht'}: ${p.result === 'sent' ? 'an die Kasse übergeben' : p.result === 'pending' ? 'wird noch gesendet' : p.result === 'store_changed' ? '<span class="bad-text">Zuordnung zur Kasse geändert – bitte neu zählen</span>' : '<span class="bad-text">nicht in der Kasse angekommen</span>'}</p><p class="note">Hat die Kasse die Zählung nicht übernommen, z. B. weil inzwischen verkauft wurde? Dann neu öffnen und noch einmal zählen.</p><button class="secondary">Zählung neu öffnen</button></form>`).join('')}` : ''}
+    ${counts.length ? `<h2>Zählungen an die Kasse</h2><ul class="plain">${counts.slice(0, 14).map((c) => `<li class="card"><b>${fmtTime(c.created_at)}</b> · ${c.lines} Artikel <span class="badge ${badge(c)[1]}">${badge(c)[0]}</span>${CE[c.error] ? `<br><small>${CE[c.error]}</small>` : ''}${c.status === 'pending' ? `<form data-submit="pos-count-retry" data-id="${c.id}" class="inline"><button class="small secondary">Jetzt senden</button></form>` : ''}</li>`).join('')}</ul>` : ''}
     ${isManager() ? `<h2>Fristen</h2><form data-submit="daily-settings" class="inline card"><label>Frühschicht bis<input name="early" type="time" value="${esc(r.deadlines.early)}"></label><label>Spätschicht bis<input name="late" type="time" value="${esc(r.deadlines.late)}"></label><button class="small primary">Speichern</button></form>` : ''}`;
 }
 
@@ -1783,9 +1786,9 @@ async function mStaff() {
           ${S.regPos.people.some((p) => p.locked) ? '<label class="check"><input type="checkbox" name="confirm_locked"> Es gibt ein gesperrtes Konto gleichen Namens: Das ist eine andere Person, bitte neues Konto anlegen</label>' : ''}
           ${S.regPos.people.length ? '' : '<p class="bad-text">Im POS gibt es niemanden ohne Academy-Konto. Bitte die Person zuerst im POS anlegen.</p>'}
           ${r.verified_at ? '<button class="primary">Zuordnen & Aktivierungslink senden</button>' : '<p class="note">Freigabe erst nach E-Mail-Bestätigung.</p>'}</form><button type="button" class="secondary" data-action="registration-back">Andere Filiale wählen</button><form data-submit="registration-reject" data-id="${r.id}"><button class="secondary">Antrag ablehnen</button></form>` :
-        !(S.regPos?.id === r.id) ? `<form data-submit="registration-pos" data-id="${r.id}" class="form"><label>Filiale<select name="branch" required><option value="">Bitte auswählen</option>${S.me.branches.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label><button class="primary">Weiter</button></form><form data-submit="registration-reject" data-id="${r.id}"><button class="secondary">Antrag ablehnen</button></form>` :
+        !(S.regPos?.id === r.id) ? `<form data-submit="registration-pos" data-id="${r.id}" class="form"><label>Filiale<select name="branch" required>${branchOptions(S.me.branches)}</select></label><button class="primary">Weiter</button></form><form data-submit="registration-reject" data-id="${r.id}"><button class="secondary">Antrag ablehnen</button></form>` :
         `<form data-submit="registration-approve" data-id="${r.id}" class="form"><label>Mitarbeiternummer<input name="employee_no" required pattern="[A-Za-z0-9._-]{3,40}" maxlength="40"></label>
-          <label>Filiale<select name="branch" required><option value="">Bitte auswählen</option>${S.me.branches.map(b => `<option value="${b.id}" ${b.id === S.regPos.branch ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
+          <label>Filiale<select name="branch" required>${branchOptions(S.me.branches, S.regPos.branch)}</select></label>
           <label>Rolle<select name="role"><option value="employee">Mitarbeiter</option><option value="shift_lead">Schichtführer</option><option value="trainer">Trainer</option><option value="manager">Filialleitung</option></select></label>
           ${r.verified_at ? '<button class="primary">Freigeben & Aktivierungslink senden</button>' : '<p class="note">Freigabe erst nach E-Mail-Bestätigung.</p>'}</form><button type="button" class="secondary" data-action="registration-back">Andere Filiale wählen</button>
         <form data-submit="registration-reject" data-id="${r.id}"><button class="secondary">Antrag ablehnen</button></form>`}</article>`).join('') : '<p>Keine offenen Anträge.</p>'}</section>` : '';
@@ -2445,12 +2448,13 @@ async function mSign() {
   const head = `<h1>${icon('edit')} Digitale Unterschrift</h1>`;
   if (!st.configured) return `${head}<section class="card banner-card"><b>Noch nicht verbunden</b><p class="note">Verträge werden im Digital Office unterschrieben. Zum Verbinden trägt der Betreiber am Server die Adresse des Digital Office und einen Schlüssel ein (Digital Office → Verträge → Digitale Unterschrift → „Schlüssel für andere Systeme“).</p></section>`;
   if (!st.ok) return `${head}<section class="card banner-card"><b>Digital Office antwortet nicht</b><p class="note">${esc(st.message)}</p></section>`;
+  if (!st.access) return `${head}<p class="banner">${esc(st.reason_text)}</p>`; // nicht nachgewiesene Gesellschaft: keine fremden Verträge laden
   const [{ templates }, { envelopes }] = await Promise.all([get('/api/office-sign/templates'), get('/api/office-sign/envelopes')]);
   const d = S.signDraft || {}; // Eingaben bleiben bei Fehler und Vorlagenwechsel erhalten
   const tpl = templates.find((t) => t.id === (d.templateId || S.signTpl)) || templates[0];
   const ST = { entwurf: ['Entwurf', 'change'], versendet: ['wartet auf Unterschrift', 'warn'], unterschrieben: ['unterschrieben', 'ok'], abgelehnt: ['abgelehnt', 'change'], zurueckgezogen: ['zurückgezogen', 'change'] };
   return `${head}<p class="note">Verbunden mit dem Digital Office${st.company ? ` (${esc(st.company)})` : ''}. Ob ein Vertrag elektronisch unterschrieben werden darf, prüft das Digital Office – unzulässige Fälle werden dort gesperrt.</p>
-    ${st.locked ? '<p class="banner">Senden gesperrt: Es gibt mehrere Gesellschaften, die Verbindung zum Digital Office gilt aber nur für eine. Bitte neue Verträge direkt im Digital Office senden.</p>' : tpl ? `<form data-submit="office-sign-send" class="form card"><h2>Vertrag zur Unterschrift senden</h2>
+    ${st.locked ? `<p class="banner">${esc(st.reason_text)}</p>` : tpl ? `<form data-submit="office-sign-send" class="form card"><h2>Vertrag zur Unterschrift senden</h2>
       <label>Vorlage<select name="templateId" data-change="office-sign-tpl">${templates.map((t) => `<option value="${esc(t.id)}" ${t.id === tpl.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
       ${(tpl.fields || []).map((f) => `<label>${esc(f.label || f.key)}<input name="v_${esc(f.key)}" maxlength="4000" value="${esc(d['v_' + f.key] || '')}"></label>`).join('')}
       <label>Name der Person, die unterschreibt<input name="name" required minlength="2" maxlength="200" autocomplete="off" value="${esc(d.name || '')}"></label>
@@ -2483,18 +2487,24 @@ function controlSection(d) {
     <form data-submit="control-refresh" class="form"><button class="secondary">Stand neu laden</button></form>`;
 }
 
+// Filialname allein ist nicht eindeutig: Gesellschaft und Kürzel gehören bei jeder Zuordnung dazu, und nie ist eine Filiale vorausgewählt
+const branchLabel = (b) => `${b.name} · ${b.company_name} (${b.code})`;
+const branchOptions = (list, chosen = null) => `<option value="">Bitte auswählen</option>${list.map((b) => `<option value="${b.id}" ${b.id === chosen ? 'selected' : ''}>${esc(branchLabel(b))}</option>`).join('')}`;
+
 async function mUsers() {
+  const inv = S.lastInvite; S.lastInvite = null;
   const [users, branches, settings, companies, posConns, control, kept] = await Promise.all([get('/api/admin/users'), get('/api/branches'), get('/api/admin/settings'), get('/api/companies'), get('/api/pos/connections'), get('/api/control/couplings'), get('/api/admin/retained')]);
   S.pos = S.pos || { stores: {}, preview: {}, invites: null };
   const roleName = { employee: 'Mitarbeiter', shift_lead: 'Schichtführer', trainer: 'Trainer', manager: 'Filialleitung' };
   const when = (t) => (t ? new Date(t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '–');
   const kindName = { own: 'Eigene Gesellschaft', franchise: 'Franchisenehmer' };
-  const bn = Object.fromEntries(branches.map((b) => [b.id, b.name]));
-  return `<h1>${icon('user')} Benutzer & Filialen</h1><table class="tbl"><thead><tr><th>Name</th><th>Benutzer</th><th>Rollen</th></tr></thead><tbody>
-    ${users.map((u) => `<tr><td>${esc(u.display_name)}${u.pos_company_id ? ` <button class="small" data-action="pos-unlink" data-id="${u.id}" data-name="${esc(u.display_name)}">POS-Verknüpfung lösen</button>` : ''}</td><td>${esc(u.username)}</td><td>${u.is_admin ? 'Admin' : u.memberships.map((m) => `${esc(bn[m.branch_id])}: ${esc(m.role)}`).join(', ')}</td></tr>`).join('')}</tbody></table>
+  const bn = Object.fromEntries(branches.map((b) => [b.id, branchLabel(b)]));
+  return `<h1>${icon('user')} Benutzer & Filialen</h1>${inv ? `<section class="card invite-card"><h2>${icon('lock')} Einladungscode für ${esc(inv.name || inv.username || '')}</h2><p class="invite-code">${esc(inv.invite_code)}</p>
+      <p class="note">Benutzer: <b>${esc(inv.username || '')}</b> · gültig bis ${fmtTime(inv.expires_at)}. Persönlich übergeben. Anmeldung: Startseite → „Mit Einladungscode anmelden“. Der Code wird nicht noch einmal angezeigt.</p></section>` : ''}<table class="tbl"><thead><tr><th>Name</th><th>Benutzer</th><th>Rollen</th></tr></thead><tbody>
+    ${users.map((u) => `<tr><td>${esc(u.display_name)}${u.pos_company_id ? ` <button class="small" data-action="pos-unlink" data-id="${u.id}" data-name="${esc(`${u.display_name} (${u.username})`)}">POS-Verknüpfung lösen</button>` : ''}${!u.is_admin && u.active && (u.memberships.length || companies.some((c) => (c.admins || []).some((x) => x.id === u.id))) ? ` <button class="small" data-action="staff-reset" data-id="${u.id}" data-name="${esc(`${u.display_name} (${u.username})`)}">Neuer Code</button>` : ''}</td><td>${esc(u.username)}</td><td>${u.is_admin ? 'Admin' : u.memberships.map((m) => `${esc(bn[m.branch_id])}: ${esc(m.role)}`).join(', ')}${!u.is_admin && u.active && !u.memberships.length && !companies.some((c) => (c.admins || []).some((x) => x.id === u.id)) ? `<form data-submit="user-role" data-id="${u.id}" data-name="${esc(`${u.display_name} (${u.username})`)}" class="form"><small>Keine Rolle</small><select name="branch_id" aria-label="Filiale" data-change="role-target" required>${branchOptions(branches)}</select><small data-target></small><select name="role" aria-label="Rolle"><option value="employee">Mitarbeiter</option><option value="shift_lead">Schichtführer</option><option value="trainer">Trainer</option><option value="manager">Filialleitung</option></select><button class="small">Rolle vergeben</button></form>` : ''}</td></tr>`).join('')}</tbody></table>
     <h2>Neuer Benutzer</h2><form data-submit="user-new" class="form"><div class="grid2"><label>Anzeigename<input name="display_name" required></label><label>Benutzername<input name="username" required pattern="[A-Za-z0-9._-]{3,40}"></label>
       <label>Startpasswort (min. 10 Zeichen)<input name="password" type="password" required minlength="10" autocomplete="new-password"></label>
-      <label>Filiale<select name="branch_id">${branches.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>
+      <label>Filiale<select name="branch_id" required>${branchOptions(branches)}</select></label>
       <label>Rolle<select name="role"><option value="employee">Mitarbeiter</option><option value="shift_lead">Schichtführer</option><option value="trainer">Trainer</option><option value="manager">Filialleitung</option></select></label></div>
       ${posConns.some((c) => c.enabled) ? '<p class="note">Bei aktiver POS-Anbindung werden Mitarbeiter im POS angelegt.</p><label class="check"><input type="checkbox" name="emergency"> Notfallkonto trotz POS-Anbindung anlegen</label>' : ''}
       <button class="primary">${icon('add')} Anlegen</button></form>
@@ -2502,11 +2512,13 @@ async function mUsers() {
       <label>Nachweise gelöschter Konten aufbewahren (Tage ab der Sperre, 90–7300)<input name="evidence_retention_days" type="number" min="90" max="7300" value="${esc(settings.evidence_retention_days ?? '')}" placeholder="noch nicht festgelegt"></label>
       <p class="note">Belehrungen, Hygieneschulung und Führerscheinprüfung bleiben nach der Kontolöschung getrennt gespeichert. Welche Frist gilt, bitte mit Steuerberatung oder Rechtsberatung klären. Ohne Angabe wird nichts davon gelöscht.</p>
       <button class="primary">Speichern</button></form>
+    ${kept.folder.state === 'unconfirmed' ? `<div class="banner" id="upload-folder"><b>Datei-Ordner einmalig bestätigen</b><p>Ordner auf dem Server: <code>${esc(kept.folder.path)}</code><br>${kept.folder.found} von ${kept.folder.known} bekannten Dateien liegen dort. ${kept.folder.waiting} Löschungen warten.</p>
+      ${!kept.folder.found ? '<p class="bad-text">Hier liegt keine bekannte Datei. Bitte am Server prüfen, ob der richtige Datenträger eingehängt ist.</p>' : `${kept.folder.found < kept.folder.known ? `<p class="bad-text">${kept.folder.known - kept.folder.found} Dateien fehlen. Bitte zuerst am Server prüfen. Nur bestätigen, wenn sie sicher schon früher verloren gingen.</p>` : ''}<p>Bestätigen Sie nur, wenn das der richtige Ordner ist und keine Kopie oder Sicherung.</p><button class="small" data-action="folder-confirm" data-path="${esc(kept.folder.path)}" data-known="${kept.folder.known}" data-found="${kept.folder.found}">Ordner bestätigen</button>`}</div>` : kept.folder.state === 'wrong' ? '<p class="bad-text">Der Datei-Ordner passt nicht zu dieser Installation. Dateien werden nicht gelöscht. Bitte am Server prüfen, ob der Datenträger eingehängt ist.</p>' : ''}
     ${kept.failed_files ? `<p class="bad-text">${kept.failed_files} Dateien konnten noch nicht gelöscht werden. Es wird stündlich erneut versucht.</p>` : ''}
     ${kept.people.length ? `<h3>Aufbewahrte Nachweise</h3>${kept.people.map((p) => `<form data-submit="retained-delete" data-id="${p.user_id}" data-name="${esc(p.name)}" class="card form"><p><b>${esc(p.name)}</b> · gesperrt ${when(p.locked_at)} · ${p.delete_after ? `wird gelöscht ab ${when(p.delete_after)}` : 'keine Frist festgelegt'}</p>
       <ul class="plain">${p.certificates.map((c) => `<li>${esc({ ifsg43: '§43-Belehrung', metro_hygiene: 'METRO-Hygieneschulung', ifsg_followup: 'Folgebelehrung' }[c.type] || 'Sonstiger Nachweis')} · ${esc(c.issued_on || '–')}${c.media_id ? ` · <a href="/api/media/${c.media_id}" target="_blank" rel="noopener">Datei</a>` : ''}</li>`).join('')}${p.licence_checked_on ? `<li>Führerschein geprüft · ${esc(p.licence_checked_on)}</li>` : ''}</ul><button class="secondary">Vorzeitig löschen</button></form>`).join('')}` : ''}
     <h2>Neue Filiale</h2><form data-submit="branch-new" class="form"><div class="grid2"><label>Kürzel<input name="code" required pattern="[a-z0-9-]{2,30}"></label><label>Name<input name="name" required></label>
-      <label>Gesellschaft<select name="company_id" required>${companies.filter((c) => c.active).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label></div><button class="primary">${icon('add')} Anlegen</button></form>
+      <label>Gesellschaft<select name="company_id" required><option value="">Bitte auswählen</option>${companies.filter((c) => c.active).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label></div><button class="primary">${icon('add')} Anlegen</button></form>
     <h2 id="companies">Gesellschaften & Franchisenehmer</h2>
     <p class="note">Jede Filiale gehört zu genau einer Gesellschaft. Ein Konto hat nur in einer Gesellschaft Rollen; wer in zwei Gesellschaften arbeitet, braucht zwei Konten. Der Betreiber sieht alle.</p>
     ${companies.map((c) => `<section class="card company-card" data-company="${c.id}"><h3>${esc(c.name)} <span class="badge ${c.active ? 'ok' : 'warn'}">${esc(kindName[c.kind])}${c.active ? '' : ' · deaktiviert'}</span></h3>
@@ -2515,8 +2527,8 @@ async function mUsers() {
       <form data-submit="company-update" data-id="${c.id}" class="form"><div class="grid2"><label>Name<input name="name" required minlength="2" maxlength="120" value="${esc(c.name)}"></label>
         <label>Art<select name="kind">${Object.entries(kindName).map(([k, v]) => `<option value="${k}" ${k === c.kind ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label></div><button class="secondary">Speichern</button></form>
       <form data-submit="company-admin-add" data-id="${c.id}" class="form"><label>Admin hinzufügen<select name="user_id" required><option value="">– Person wählen –</option>${users.filter((u) => !u.is_admin && u.active && !c.admins.some((a) => a.id === u.id)).map((u) => `<option value="${u.id}">${esc(u.display_name)} (${esc(u.username)})</option>`).join('')}</select></label><button class="secondary">${icon('add')} Hinzufügen</button></form></section>`).join('')}
-    <form data-submit="branch-company" class="form card"><h3>Filiale einer Gesellschaft zuordnen</h3><div class="grid2"><label>Filiale<select name="branch_id">${branches.map((b) => `<option value="${b.id}">${esc(b.name)} (${esc(b.company_name)})</option>`).join('')}</select></label>
-      <label>Gesellschaft<select name="company_id">${companies.filter((c) => c.active).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label></div><button class="primary">Zuordnen</button></form>
+    <form data-submit="branch-company" class="form card"><h3>Filiale einer Gesellschaft zuordnen</h3><div class="grid2"><label>Filiale<select name="branch_id" required>${branchOptions(branches)}</select></label>
+      <label>Gesellschaft<select name="company_id" required><option value="">Bitte auswählen</option>${companies.filter((c) => c.active).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label></div><button class="primary">Zuordnen</button></form>
     <form data-submit="company-new" class="form card"><h3>Neue Gesellschaft</h3><div class="grid2"><label>Name<input name="name" required minlength="2" maxlength="120"></label>
       <label>Art<select name="kind">${Object.entries(kindName).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label></div><button class="primary">${icon('add')} Anlegen</button></form>
     ${controlSection(control)}
@@ -2624,6 +2636,7 @@ document.addEventListener('click', async (ev) => {
     if (A === 'set-lang') { setLang(el.dataset.lang); return route(); }
     if (A === 'demo') { await post('/api/demo/session', { persona: el.dataset.persona }); await loadMe(); S.branch = S.me.branches[0]?.id; localStorage.setItem('fh_branch', S.branch); location.hash = el.dataset.persona.startsWith('employee') ? '#/shift' : '#/manage/dashboard'; return route(); }
     if (A === 'speak-lang') { const old = S.lang; S.lang = el.dataset.lang; speak(el.dataset.text); S.lang = old; return; }
+    if (A === 'folder-confirm') { const known = Number(el.dataset.known), found = Number(el.dataset.found), miss = known - found; if (!confirm(`Ist das sicher der richtige Ordner und keine Kopie?\n${el.dataset.path}`) || (miss && !confirm(`Es fehlen ${miss} Dateien. Trotzdem bestätigen?`))) return; await post('/api/admin/upload-folder/confirm', { path: el.dataset.path, known, found, ...(miss ? { missing_ok: miss } : {}) }); S.flash = { type: 'ok', text: 'Ordner bestätigt.' }; return route(); }
     if (A === 'office-sign-withdraw') { if (!confirm('Diesen Vertrag zurückziehen? Der Link zum Unterschreiben wird ungültig.')) return; await post('/api/office-sign/withdraw', { id: el.dataset.id }); S.flash = { type: 'ok', text: 'Zurückgezogen.' }; return route(); }
     if (A === 'std-approve') { await post(`/api/quality/standards/${el.dataset.id}/approve`); S.flash = { type: 'ok', text: 'Freigegeben.' }; return route(); }
     if (A === 'switch-branch') { S.branch = Number(el.dataset.id); try { localStorage.setItem('fh_branch', S.branch); } catch {} }
@@ -2672,7 +2685,7 @@ document.addEventListener('click', async (ev) => {
     if (A === 'final-start') { const r = await post('/api/train/final/start', { branch: S.branch, lang: S.lang }); location.hash = `#/final/exam/${r.attempt_id}`; return; }
     if (A === 'train-start') { const r = await post(`/api/train/modules/${el.dataset.id}/start`, { branch: S.branch, lang: S.lang }); location.hash = `#/texam/${r.attempt_id}`; return; }
     if (A === 'health-upload') { const f = document.getElementById('health-upload'); if (f) { f.elements.type.value = el.dataset.type; f.scrollIntoView({ behavior: 'smooth', block: 'start' }); f.elements.issued_on.focus({ preventScroll: true }); } return; }
-    if (A === 'staff-reset') { const r = await post(`/api/staff/${el.dataset.id}/reset`); S.lastInvite = { name: el.dataset.name, ...r }; S.flash = { type: 'ok', text: 'Neuer Code erstellt – altes Passwort ist ungültig.' }; return route(); }
+    if (A === 'staff-reset') { if (!confirm(`Neuen Code für ${el.dataset.name} erzeugen? Das bisherige Passwort gilt dann nicht mehr.`)) return; const r = await post(`/api/staff/${el.dataset.id}/reset`); S.lastInvite = { name: el.dataset.name, ...r }; S.flash = { type: 'ok', text: 'Neuer Code erstellt – altes Passwort ist ungültig.' }; return route(); }
     if (A === 'staff-active') { await post(`/api/staff/${el.dataset.id}/active`, { active: el.dataset.val === '1' }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (A === 'pos-unlink') { if (!confirm(`POS-Verknüpfung von ${el.dataset.name} lösen? Konto und Rollen bleiben, aber der POS-Abgleich ändert und sperrt es nicht mehr.`)) return; await post(`/api/pos/staff/${el.dataset.id}/unlink`); if (S.pos) S.pos.preview = {}; S.flash = { type: 'ok', text: 'POS-Verknüpfung gelöst' }; return route(); }
     if (A === 'presence') { await post('/api/presence', { branch: S.branch, shift: S.shift }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
@@ -2708,6 +2721,7 @@ document.addEventListener('change', async (ev) => {
   const C = el.dataset.change;
   if (C === 'office-sign-tpl') { S.signDraft = Object.fromEntries(new FormData(el.form)); S.signTpl = el.value; return route(); }
   try {
+    if (C === 'role-target') { el.form.querySelector('[data-target]').textContent = el.value ? el.selectedOptions[0].text.trim() : ''; return; } // lange Namen sind im Feld abgeschnitten
     if (C === 'lang') { setLang(el.value); return route(); }
     if (C === 'branch') { S.branch = Number(el.value); localStorage.setItem('fh_branch', S.branch); return route(); }
     if (C === 'ctl-assign') { await post(`/api/controls/runs/${el.dataset.id}/assign`, { user_id: Number(el.value) }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
@@ -2715,7 +2729,7 @@ document.addEventListener('change', async (ev) => {
     if (C === 'staff-role') {
       const row = el.closest('[data-user]');
       const roles = [...row.querySelectorAll('input[data-change=staff-role]:checked')].map((x) => x.value);
-      await api('PUT', `/api/staff/${row.dataset.user}/roles`, { branch: S.branch, roles }); S.flash = { type: 'ok', text: tr('saved') }; return route();
+      const r = await api('PUT', `/api/staff/${row.dataset.user}/roles`, { branch: S.branch, roles }); S.flash = { type: 'ok', text: tr('saved') + (r.new_code_needed ? ' Die Person braucht einen neuen Code: Bitte hier „Passwort zurücksetzen“ antippen.' : '') }; return route();
     }
     if (C === 'tpl-zone') { await api('PATCH', `/api/templates/${el.dataset.id}`, { zone: el.value }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (C === 'tpl-product') { await api('PATCH', `/api/templates/${el.dataset.id}`, { cleaning_product_id: el.value }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
@@ -3042,7 +3056,7 @@ document.addEventListener('submit', async (ev) => {
       }
       case 'media-edit': await api('PATCH', `/api/admin/media/${form.dataset.id}`, { title: fd.title, source: fd.source, replaces_id: fd.replaces_id }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'media-review': await post(`/api/admin/media/${form.dataset.id}/review`, { approve: submitter?.value === 'approve', no_people: !!fd.no_people, note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
-      case 'user-new': await post('/api/admin/users', { username: fd.username, display_name: fd.display_name, password: fd.password, memberships: [{ branch_id: Number(fd.branch_id), role: fd.role }], ...(fd.emergency ? { emergency: true } : {}) }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'user-new': await post('/api/admin/users', { username: fd.username, display_name: fd.display_name, password: fd.password, memberships: [{ branch_id: Number(fd.branch_id), role: fd.role }], ...(fd.emergency ? { emergency: true } : {}) }); S.flash = { type: 'ok', text: `${tr('saved')} ${fd.username}: ${form.elements.branch_id.selectedOptions[0].text.trim()}` }; break;
       case 'inventory': {
         const lines = Object.entries(fd).filter(([k, v]) => k.startsWith('c') && v !== '').map(([k, v]) => ({ item_id: Number(k.slice(1)), counted: v }));
         await api('PUT', '/api/inventory/lines', { branch: S.branch, lines });
@@ -3053,7 +3067,7 @@ document.addEventListener('submit', async (ev) => {
       case 'daily': {
         const ids = [...new Set(Object.keys(fd).filter((k) => /^[cmu]\d+$/.test(k)).map((k) => Number(k.slice(1))))];
         const lines = ids.filter((id) => fd['c' + id] !== '' && fd['c' + id] != null).map((id) => ({ item_id: id, counted: fd['c' + id], marinated: fd['m' + id] ?? '', unusable: fd['u' + id] ?? '', ...(form.elements['c' + id]?.dataset.version ? { stock_version: Number(form.elements['c' + id].dataset.version) } : {}) }));
-        const r = await post('/api/daily', { branch: S.branch, shift: form.dataset.shift, source: form.dataset.source, lines, submit: submitter?.value === 'submit' });
+        const r = await post('/api/daily', { branch: S.branch, shift: form.dataset.shift, source: form.dataset.source, date: form.dataset.date, pos_mark: form.dataset.mark, lines, submit: submitter?.value === 'submit' });
         S.flash = r.count_id && r.on_time != null ? { type: r.on_time ? 'ok' : 'error', text: tr(r.on_time ? 'daily_ontime' : 'daily_late') } : { type: 'ok', text: tr('saved') };
         if (r.pos) S.flash.text += ' ' + tr({ sent: 'daily_pos_sent', pending: 'daily_pos_pending', rejected: 'daily_pos_rejected', pos_not_linked: 'daily_pos_unlinked' }[r.pos] || 'daily_pos_failed');
         if (r.pos && !['sent', 'pending'].includes(r.pos)) S.flash.type = 'error';
@@ -3113,8 +3127,9 @@ document.addEventListener('submit', async (ev) => {
       case 'branch-new': await post('/api/admin/branches', fd); await loadMe(); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'company-new': await post('/api/companies', { name: fd.name, kind: fd.kind }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'company-update': await api('PATCH', `/api/companies/${form.dataset.id}`, { name: fd.name, kind: fd.kind }); S.flash = { type: 'ok', text: tr('saved') }; break;
-      case 'branch-company': await api('PUT', `/api/branches/${Number(fd.branch_id)}/company`, { company_id: Number(fd.company_id) }); await loadMe(); S.flash = { type: 'ok', text: tr('saved') }; break;
-      case 'company-admin-add': await api('PUT', `/api/companies/${form.dataset.id}/admins/${Number(fd.user_id)}`); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'user-role': { const text = (n) => form.elements[n].selectedOptions[0].text.trim(), ziel = `${form.dataset.name}: ${text('role')} in ${text('branch_id')}`; if (!confirm(`Rolle vergeben?\n\n${ziel}`)) return; const r = await api('PUT', `/api/staff/${form.dataset.id}/roles`, { branch: Number(fd.branch_id), roles: ['shift_lead', 'trainer'].includes(fd.role) ? [fd.role, 'employee'] : [fd.role] }); S.flash = { type: 'ok', text: `${tr('saved')} ${ziel}.` + (r.new_code_needed ? ' Die Person braucht einen neuen Code: „Neuer Code“ antippen.' : '') }; break; }
+      case 'branch-company': { const r = await api('PUT', `/api/branches/${Number(fd.branch_id)}/company`, { company_id: Number(fd.company_id) }); await loadMe(); S.flash = { type: 'ok', text: tr('saved') + (r.new_codes_needed ? ` ${r.new_codes_needed} Personen brauchen einen neuen Code (Benutzer & Filialen → „Neuer Code“).` : '') }; break; }
+      case 'company-admin-add': { const r = await api('PUT', `/api/companies/${form.dataset.id}/admins/${Number(fd.user_id)}`); S.flash = { type: 'ok', text: tr('saved') + (r.new_code_needed ? ' Die Person braucht einen neuen Code (Benutzer & Filialen → „Neuer Code“).' : '') }; break; }
       case 'company-admin-remove': await api('DELETE', `/api/companies/${form.dataset.id}/admins/${form.dataset.user}`); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'control-code': { const r = await post(`/api/control/couplings/${form.dataset.id}/code`); S.controlCode = { company: Number(form.dataset.id), ...r }; break; }
       case 'control-uncouple': await api('DELETE', `/api/control/couplings/${form.dataset.id}`); S.controlCode = null; S.flash = { type: 'ok', text: 'Kopplung gelöst. Bitte auch in der Zentrale lösen.' }; break;

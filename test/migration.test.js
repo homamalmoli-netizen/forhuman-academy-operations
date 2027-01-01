@@ -46,3 +46,17 @@ test('zwei Prozesse starten gleichzeitig beim Update: beide laufen, Schema ist e
   assert.deepEqual(await Promise.all([start(), start(), start()]), Array(3).fill({ code: 0, err: '' }));
   const db = openDb(file); assert.equal(db.prepare('SELECT COUNT(*) n FROM schema_version').get().n, 1); assert.equal(db.prepare('SELECT COUNT(*) n FROM memberships').get().n, 3); db.close();
 });
+
+test('Gesellschaftswechsel vor dem Update: Codes der alten Leitung verfallen, Codes der eigenen Leitung und des Betreibers bleiben', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fh-home-')), file = join(dir, 'a.db'); let db = openDb(file, { upTo: 39 });
+  db.exec(`INSERT INTO companies (id, name) VALUES (2, 'B (fiktiv)'); INSERT INTO branches (id, code, name, company_id) VALUES (901, 'x-a', 'A', 1), (902, 'x-b', 'B', 2);
+    INSERT INTO users (id, username, display_name, is_admin) VALUES (901, 'x.betreiber', 'F', 1), (902, 'x.leitung.a', 'F', 0), (903, 'x.gewechselt', 'F', 0), (904, 'x.bleibt', 'F', 0), (905, 'x.ohne', 'F', 0);
+    INSERT INTO memberships (user_id, branch_id, role) VALUES (902, 901, 'manager'), (903, 902, 'employee'), (904, 901, 'employee');
+    INSERT INTO invites (user_id, code_hash, purpose, created_by, expires_at) VALUES (903, 'a', 'reset', 902, '2999-01-01'), (903, 'b', 'reset', 901, '2999-01-01'), (904, 'c', 'invite', 902, '2999-01-01'), (905, 'd', 'invite', 902, '2999-01-01');
+    INSERT INTO audit_log (actor_id, branch_id, action, entity, entity_id) VALUES (902, 901, 'create_account', 'user', 904);`);
+  db.close(); db = openDb(file, { upTo: 40 });
+  assert.deepEqual(db.prepare('SELECT code_hash c FROM invites WHERE used_at IS NULL ORDER BY c').all().map((r) => r.c), ['b', 'c']);
+  assert.deepEqual(db.prepare('SELECT home_company_id h FROM users WHERE id BETWEEN 902 AND 905 ORDER BY id').all().map((r) => r.h), [1, 2, 1, null]); db.close();
+  // Migration 41/42: Wer schon gewechselt hat, braucht in jedem Fall einen ganz neuen Code; das belegte Konto behält seinen
+  db = openDb(file); assert.deepEqual(db.prepare('SELECT code_hash c FROM invites WHERE used_at IS NULL ORDER BY c').all().map((r) => r.c), ['c']); db.close();
+});

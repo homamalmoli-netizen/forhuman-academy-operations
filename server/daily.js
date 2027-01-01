@@ -3,7 +3,7 @@ import {photoConfig,approvedPhotos} from './photo-controls.js';
 import { tx, audit } from './db.js';
 import { berlinDate } from './app.js';
 import { branchSetting } from './inventory.js';
-import { unitFactor } from './pos-data.js';
+import { unitFactor, int, storeMark, STOCK_VERSION_MISSING, STORE_CHANGED } from './pos-data.js';
 import { HANDBOOK, HANDBOOK_VERSION, ONBOARDING_AREAS, ONBOARDING_STATEMENT, PEST_AREAS, PEST_GUIDE } from './handbook.js';
 
 export const DAILY_SHIFTS = ['early', 'late'];
@@ -96,7 +96,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     const pos = posList(branchId, st);
     if (pos) {
       const got = new Map(st.count_id ? db.prepare('SELECT * FROM daily_count_pos_lines WHERE count_id = ?').all(st.count_id).map((l) => [l.pos_item_id, l]) : []);
-      return { date, shift, ...st, source: 'pos', items: pos.map((i) => ({ item_id: i.pos_item_id, name: i.name, unit: i.unit, category: i.kind || 'Artikel aus der Kasse', meat: !!i.meat_item_id, stock_version: i.stock_version,
+      return { date, shift, ...st, source: 'pos', pos_mark: storeMark(db, branchId), items: pos.map((i) => ({ item_id: i.pos_item_id, name: i.name, unit: i.unit, category: i.kind || 'Artikel aus der Kasse', meat: !!i.meat_item_id, stock_version: i.stock_version,
         // Bestand hat sich seit dem Zwischenspeichern geändert: alte Menge nur zeigen, nie mit dem neuen Stand verschicken
         ...((l) => (l && !isDone(st) && l.stock_version !== i.stock_version ? { counted: null, marinated: null, unusable: null, recount: l.counted } : { counted: l?.counted ?? null, marinated: l?.marinated ?? null, unusable: l?.unusable ?? null }))(got.get(i.pos_item_id)) })) };
     }
@@ -112,12 +112,17 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     const shift = ctx.body.shift;
     if (!DAILY_SHIFTS.includes(shift)) throw bad('shift');
     const date = berlinDate();
+    // Seite vom Vortag noch offen: Ihre Mengen sind keine Zählung von heute. Der Tag ist Pflicht (Entwurf und Abgabe, beide Listen):
+    // Fehlt er, stammt die Seite aus einer älteren Fassung, und es ist offen, von welchem Tag
+    if (ctx.body.date !== date) throw new HttpError(409, 'daily_day_changed', 'Diese Seite ist von einem anderen Tag oder veraltet. Es wurde nichts gespeichert. Bitte die Seite neu laden und neu zählen.');
     const st = dailyStatus(db, branchId, date)[shift];
     if (isDone(st)) throw new HttpError(409, 'daily_done', 'Diese Tagesinventur ist bereits abgeschlossen');
     const pos = posList(branchId, st);
     // Zwischen Öffnen und Speichern wurde die Liste umgestellt: nie Mengen einem falschen Artikel zuordnen
     if (ctx.body.source !== undefined && ctx.body.source !== (pos ? 'pos' : 'academy')) throw new HttpError(409, 'daily_list_changed', 'Die Artikelliste wurde gerade umgestellt. Bitte die Seite neu laden.');
     if (pos && ctx.body.source === undefined) throw new HttpError(409, 'daily_list_changed', 'Bitte die Seite neu laden: Es gilt jetzt die Artikelliste der Kasse.');
+    // Seite vor einer Umkopplung geöffnet: Die Mengen gehören zur bisherigen POS-Filiale, auch wenn Artikelnummer und Bestandsversion zufällig passen
+    if (pos && (!ctx.body.pos_mark || ctx.body.pos_mark !== storeMark(db, branchId))) throw new HttpError(409, 'pos_store_changed', STORE_CHANGED);
     const items = pos ? pos.map((i) => ({ id: i.pos_item_id, name: i.name, unit: i.unit, meat: i.meat_item_id ? 1 : 0, meat_item_id: i.meat_item_id ?? null, stock_version: i.stock_version })) : dailyItems(db);
     const given = new Map((Array.isArray(ctx.body.lines) ? ctx.body.lines : []).filter((l) => l.counted !== '' && l.counted != null).map((l) => [Number(l.item_id), l]));
     const num = (v) => (v === '' || v == null ? null : Number(v));
@@ -130,6 +135,8 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
       const missing = items.filter((i) => !given.has(i.id));
       if (missing.length) throw bad('daily_incomplete', `Noch nicht eingetragen: ${missing.map((m) => m.name).join(', ')}`);
     }
+    // Ohne die gesehene Bestandsversion ist offen, wie alt die Menge ist: nie still die aktuelle annehmen, auch nicht im Entwurf
+    if (pos && items.some((i) => given.has(i.id) && !int(given.get(i.id).stock_version))) throw new HttpError(409, 'stock_version_missing', STOCK_VERSION_MISSING);
     let submittedAt = null;
     const out = tx(db, () => {
       let id = st.count_id;
@@ -142,7 +149,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
         const l = given.get(i.id); if (!l) continue;
         if (pos) {
           // Stand des Bestands, den die zählende Person gesehen hat: Ändert er sich danach, lehnt das POS ab statt still zu überschreiben
-          upPos.run(id, i.id, i.name, i.unit, Number(l.counted), num(l.unusable), Number.isSafeInteger(l.stock_version) && l.stock_version >= 0 ? l.stock_version : i.stock_version, u.id, i.meat_item_id, i.meat ? num(l.marinated) : null);
+          upPos.run(id, i.id, i.name, i.unit, Number(l.counted), num(l.unusable), l.stock_version, u.id, i.meat_item_id, i.meat ? num(l.marinated) : null);
           continue;
         }
         up.run(id, i.id, Number(l.counted), i.meat ? num(l.marinated) : null, num(l.unusable), u.id);
@@ -161,6 +168,11 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
       submittedAt = now.toISOString();
       return { ok: true, on_time: onTime, count_id: id };
     });
+    // Gezählt nach der Liste der Academy, obwohl Kassenartikel gewählt sind (Bestand der Kasse fehlte beim Beginn der Zählung): gilt hier, geht aber nicht an die Kasse – nie still
+    if (!pos && submit && posData().dailyExpected(branchId)) {
+      notify(db, branchId, 'daily_inventory', 'Die Tagesinventur ging nicht an die Kasse: Der Bestand der Kasse fehlte beim Zählen. In der Academy ist sie abgeschlossen. Bitte den Bestand neu holen und die Kassenartikel bei Bedarf direkt in der Kasse zählen.', `daily:${out.count_id}`);
+      return { ...out, pos: 'no_stock' };
+    }
     if (!pos || !submit) return out;
     const result = await posData().proposeDaily(branchId, u.id, out.count_id);
     db.prepare('UPDATE daily_counts SET pos_result = ? WHERE id = ? AND submitted_at = ?').run(result, out.count_id, submittedAt); // nicht, wenn die Leitung inzwischen neu geöffnet hat
@@ -179,7 +191,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     tx(db, () => {
       db.prepare("UPDATE daily_counts SET status = 'draft', submitted_by = NULL, submitted_at = NULL, on_time = NULL, pos_result = NULL, kept_on_time = ? WHERE id = ?").run(c.on_time ? 1 : 0, c.id);
       db.prepare("UPDATE pos_count_proposals SET status = 'rejected', error = 'replaced' WHERE branch_id = ? AND status = 'pending' AND external_id LIKE ?").run(branchId, `ac-${branchId}-daily-${date}-${shift}-%`);
-      db.prepare("UPDATE pos_count_proposals SET error = 'replaced' WHERE branch_id = ? AND status = 'sent' AND external_id LIKE ?").run(branchId, `ac-${branchId}-daily-${date}-${shift}-%`);
+      db.prepare("UPDATE pos_count_proposals SET error = 'replaced' WHERE branch_id = ? AND status = 'sent' AND error IS NOT 'store_changed' AND external_id LIKE ?").run(branchId, `ac-${branchId}-daily-${date}-${shift}-%`);
       audit(db, { actor: u.id, branch: branchId, action: 'daily_reopen', entity: 'daily_count', id: c.id, payload: { date, shift, submitted_by: c.submitted_by, submitted_at: c.submitted_at, on_time: c.on_time, pos_result: c.pos_result } });
     });
     return { ok: true, fresh_stock: fresh };
@@ -200,7 +212,7 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
       UNION ALL SELECT name, unit, unusable FROM daily_count_pos_lines WHERE count_id = ? AND unusable > 0`).all(last.id, last.id) : [];
     // heute abgegebene Kassenzählungen: Ausgang und Möglichkeit, sie neu zu öffnen
     // Der Ausgang kann sich nach der Abgabe noch ändern (später gesendet oder abgelehnt): Stand des letzten Vorschlags geht vor
-    const pos = db.prepare("SELECT shift, COALESCE(CASE WHEN pos_result IN ('sent','pending','rejected') THEN (SELECT p.status FROM pos_count_proposals p WHERE p.branch_id = c.branch_id AND p.external_id LIKE 'ac-' || c.branch_id || '-daily-' || c.work_date || '-' || c.shift || '-%' ORDER BY p.id DESC LIMIT 1) END, pos_result) AS result FROM daily_counts c WHERE branch_id = ? AND work_date = ? AND status = 'submitted' AND EXISTS (SELECT 1 FROM daily_count_pos_lines l WHERE l.count_id = c.id)").all(branchId, today);
+    const pos = db.prepare("SELECT shift, COALESCE(CASE WHEN pos_result IN ('sent','pending','rejected') THEN (SELECT CASE WHEN p.error LIKE 'store_changed%' THEN 'store_changed' ELSE p.status END FROM pos_count_proposals p WHERE p.branch_id = c.branch_id AND p.external_id LIKE 'ac-' || c.branch_id || '-daily-' || c.work_date || '-' || c.shift || '-%' ORDER BY p.id DESC LIMIT 1) END, pos_result) AS result FROM daily_counts c WHERE branch_id = ? AND work_date = ? AND status = 'submitted' AND EXISTS (SELECT 1 FROM daily_count_pos_lines l WHERE l.count_id = c.id)").all(branchId, today);
     return { deadlines: { early: deadlineFor(db, branchId, 'early'), late: deadlineFor(db, branchId, 'late') }, days, unusable, pos,
       meat: last ? { date: last.work_date, shift: last.shift, lines: meatReport(db, branchId, last) } : null };
   });

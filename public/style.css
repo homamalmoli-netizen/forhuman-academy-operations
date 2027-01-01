@@ -422,6 +422,7 @@ a.task-row { border-width: 2px; border-color: var(--warn); }
 .warn-banner { display: flex; gap: 8px; align-items: center; text-decoration: none; color: #8a1c1c; background: #fde8e9; border: 2px solid var(--bad); font-weight: 700; }
 .tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .tbl tr.late td { background: #fff4f4; }
+form[data-submit=user-role] { min-width: 15rem; max-width: 20rem; overflow-wrap: anywhere; } /* die Tabelle scrollt seitlich */
 .tbl.ops td, .tbl.ops th { white-space: nowrap; text-align: center; }
 .tbl.ops td:first-child, .tbl.ops th:first-child { text-align: start; }
 .person summary { cursor: pointer; padding: 4px 0; }

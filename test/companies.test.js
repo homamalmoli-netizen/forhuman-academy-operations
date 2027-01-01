@@ -1,9 +1,17 @@
 // Gesellschaften / Franchise-Trennung (Hauptauftrag #20, Abschnitt 2). Nur fiktive Daten.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, emptyBranch, HALLE, LEUNA } from './helpers.js';
+import { startServer, emptyBranch, Client, HALLE, LEUNA } from './helpers.js';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openDb, audit } from '../server/db.js';
+import { hashPassword } from '../server/auth.js';
+import { seedBase } from '../server/seed.js';
 import { branchRecords } from '../server/companies.js';
-import { berlinDate, addDays, generateTasks } from '../server/app.js';
+import { berlinDate, addDays, generateTasks, createApp } from '../server/app.js';
 import { runReminders } from '../server/inventory.js';
 import { runControlReminders } from '../server/controls.js';
 import { runDailyReports } from '../server/reports.js';
@@ -331,5 +339,149 @@ test('Konto mit Unterlagen aus einer Gesellschaft bekommt in einer anderen keine
     const a = await admin.req('PUT', `/api/companies/${cid}/admins/${emp}`); assert.deepEqual([a.status, a.data.error], [409, 'account_other_company']);
     assert.equal((await roles(emp, HALLE, ['employee'])).status, 200, 'zurück in die eigene Gesellschaft geht');
     const neu = loginAs(srv, 'ohne.unterlagen', 'Ohne Unterlagen (fiktiv)'); assert.equal((await roles(neu.id, LEUNA, ['employee'])).status, 200);
+  } finally { await srv.close(); }
+});
+
+test('Filialwechsel entwertet offene Einladungen der Filialmitglieder; andere Filialen und gleicher Wert bleiben unberührt', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin');
+    const cid = (await admin.post('/api/companies', { name: 'Franchise Test GmbH (fiktiv)', kind: 'franchise' })).data.id;
+    trainerOutOfLeuna(srv.db);
+    const invite = async (branch, username) => (await admin.post('/api/staff', { branch, role: 'employee', username, display_name: 'Fiktiv' })).data;
+    const leuna = await invite(LEUNA, 'neu.leuna'), halle = await invite(HALLE, 'neu.halle');
+    const open = (id) => srv.db.prepare('SELECT COUNT(*) AS n FROM invites WHERE user_id = ? AND used_at IS NULL').get(id).n;
+    assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: 1 })).status, 200);
+    assert.equal(open(leuna.user_id), 1, 'kein Wechsel, Code bleibt gültig');
+    assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 200);
+    assert.equal(open(leuna.user_id), 0);
+    assert.equal(open(halle.user_id), 1);
+    const redeem = (code) => srv.client().post('/api/invite/redeem', { code, password: 'fiktives-passwort-1' });
+    assert.equal((await redeem(leuna.invite_code)).data.error, 'invalid_code');
+    assert.equal((await redeem(halle.invite_code)).status, 200);
+    const log = srv.db.prepare("SELECT payload FROM audit_log WHERE action = 'branch_company' ORDER BY id DESC LIMIT 1").get();
+    assert.equal(JSON.parse(log.payload).invites_revoked, 1);
+  } finally { await srv.close(); }
+});
+
+// --- ChatGPT-Prüfung Runde 3: Gesellschaftswechsel über Rollen statt über die Filiale
+test('Wechsel der Gesellschaft über Rollen: Einladung, Reset-Code und Anmeldung der alten Gesellschaft gelten nicht mehr', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin'), leitung = await srv.client().as('manager_halle');
+    const cid = (await admin.post('/api/companies', { name: 'Gesellschaft B (fiktiv)', kind: 'franchise' })).data.id, fil = (await admin.post('/api/admin/branches', { code: 'b-filiale', name: 'B (fiktiv)', company_id: cid })).data.id;
+    const rollen = (id, branch, roles) => admin.req('PUT', `/api/staff/${id}/roles`, { branch, roles }), redeem = (code) => srv.client().post('/api/invite/redeem', { code, password: 'fiktives-passwort-1' });
+    const offen = (id) => srv.db.prepare('SELECT COUNT(*) n FROM invites WHERE user_id = ? AND used_at IS NULL').get(id).n, neu = async (username) => (await leitung.post('/api/staff', { branch: HALLE, role: 'employee', username, display_name: 'Fiktiv' })).data;
+    // Einladung: Rolle in A weg, Rolle in B dazu
+    const a = await neu('wechsel.einladung'); assert.equal((await rollen(a.user_id, HALLE, [])).status, 200);
+    assert.equal((await redeem(a.invite_code)).data.error, 'invalid_code', 'zwischen den Gesellschaften'); assert.equal((await rollen(a.user_id, fil, ['employee'])).status, 200);
+    assert.equal(offen(a.user_id), 0); assert.equal((await redeem(a.invite_code)).data.error, 'invalid_code');
+    // Reset-Code der alten Leitung und laufende Anmeldung
+    const b = await neu('wechsel.reset'), reset = (await leitung.post(`/api/staff/${b.user_id}/reset`)).data, tok = (id) => srv.db.prepare('SELECT COUNT(*) n FROM sessions WHERE user_id = ?').get(id).n;
+    await rollen(b.user_id, HALLE, []); await rollen(b.user_id, fil, ['employee']); assert.equal((await redeem(reset.invite_code)).data.error, 'invalid_code');
+    const c = await neu('wechsel.sitzung'); assert.equal((await redeem(c.invite_code)).status, 200); assert.equal(tok(c.user_id), 1); await rollen(c.user_id, HALLE, []); await rollen(c.user_id, fil, ['employee']); assert.equal(tok(c.user_id), 0, 'neu anmelden');
+    assert.equal((await srv.client().post('/api/login', { username: 'wechsel.sitzung', password: 'fiktives-passwort-1' })).status, 401, 'auch das Passwort aus der alten Gesellschaft gilt nicht mehr');
+    // neuer Code der neuen Gesellschaft gilt
+    const d = (await admin.post(`/api/staff/${b.user_id}/reset`)).data; assert.equal((await redeem(d.invite_code)).status, 200);
+    // Gegenprobe: Rollenwechsel in derselben Gesellschaft entwertet nichts
+    const e = await neu('bleibt.hier'); await rollen(e.user_id, HALLE, ['shift_lead', 'employee']); assert.equal(offen(e.user_id), 1); await rollen(e.user_id, HALLE, []); await rollen(e.user_id, LEUNA, ['employee']); assert.equal((await redeem(e.invite_code)).status, 200); await rollen(e.user_id, LEUNA, ['shift_lead']); assert.equal(tok(e.user_id), 1); assert.equal((await srv.client().post('/api/login', { username: 'bleibt.hier', password: 'fiktives-passwort-1' })).status, 200);
+    // A → B → A: der alte Code lebt nicht wieder auf
+    const f = await neu('hin.zurueck'); await rollen(f.user_id, HALLE, []); await rollen(f.user_id, fil, ['employee']); await rollen(f.user_id, fil, []); await rollen(f.user_id, HALLE, ['employee']); assert.equal((await redeem(f.invite_code)).data.error, 'invalid_code');
+  } finally { await srv.close(); }
+});
+test('Filiale wechselt die Gesellschaft: Anmeldungen ihrer Mitglieder enden, andere bleiben', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin'); trainerOutOfLeuna(srv.db); const cid = (await admin.post('/api/companies', { name: 'Gesellschaft C (fiktiv)', kind: 'franchise' })).data.id;
+    const anlegen = async (branch, username) => { const i = (await admin.post('/api/staff', { branch, role: 'employee', username, display_name: 'Fiktiv' })).data, c = srv.client(); assert.equal((await c.post('/api/invite/redeem', { code: i.invite_code, password: 'fiktives-passwort-1' })).status, 200); return c; };
+    const l = await anlegen(LEUNA, 'sitzung.leuna'), h = await anlegen(HALLE, 'sitzung.halle'), w = await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid }); assert.equal(w.status, 200); assert.ok(w.data.new_codes_needed >= 1);
+    const login = async (username) => (await srv.client().post('/api/login', { username, password: 'fiktives-passwort-1' })).status; assert.deepEqual([await login('sitzung.leuna'), await login('sitzung.halle')], [401, 200], 'Passwort der alten Gesellschaft verfällt');
+    // Gesellschafts-Admin aus einer anderen Gesellschaft: braucht einen neuen Code, der Betreiber kann ihn erzeugen
+    const hid = srv.db.prepare("SELECT id FROM users WHERE username = 'sitzung.halle'").get().id; await admin.req('PUT', `/api/staff/${hid}/roles`, { branch: HALLE, roles: [] }); const g = await admin.req('PUT', `/api/companies/${cid}/admins/${hid}`); assert.deepEqual([g.status, g.data.new_code_needed, await login('sitzung.halle')], [200, true, 401]);
+    const neu = (await admin.post(`/api/staff/${hid}/reset`)).data; assert.equal((await srv.client().post('/api/invite/redeem', { code: neu.invite_code, password: 'fiktives-passwort-2' })).status, 200);
+    assert.deepEqual([(await l.get('/api/staff?branch=2')).status, (await h.get('/api/staff?branch=1')).status], [401, 401]);
+  } finally { await srv.close(); }
+});
+
+// --- ChatGPT-Prüfung Runde 4: Wechsel, die vor dem Update (Schema 39) begonnen haben
+test('Altbestand: Passwort, Anmeldung und Codes aus der alten Gesellschaft gelten nach dem Update nicht mehr; unbeteiligte Konten behalten ihren Zugang', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fh-alt-')), file = join(dir, 'a.db'), pw = 'fiktives-passwort-1', h = hashPassword(pw); let db = openDb(file, { upTo: 39 }); seedBase(db);
+  db.prepare("INSERT INTO companies (id, name) VALUES (2, 'B (fiktiv)')").run(); db.prepare("INSERT INTO branches (id, code, name, company_id) VALUES (901, 'alt-b', 'B (fiktiv)', 2), (902, 'alt-w', 'Gewechselt (fiktiv)', 2)").run();
+  const konto = (id, name, admin = 0) => { db.prepare('INSERT INTO users (id, username, display_name, password_hash, is_admin) VALUES (?,?,?,?,?)').run(id, name, 'Fiktiv', h, admin); db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?,?,'2999-01-01T00:00:00.000Z')").run(createHash('sha256').update(`tok-${id}`).digest('hex'), id); db.prepare("INSERT INTO invites (user_id, code_hash, purpose, created_by, expires_at) VALUES (?,?,'reset',9001,'2999-01-01')").run(id, `c${id}`); };
+  const rolle = (id, b) => db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,'employee')").run(id, b), log = (action, entity, id, branch, payload) => audit(db, { actor: 9001, branch, action, entity, id, payload });
+  konto(9001, 'alt.betreiber', 1);
+  konto(9002, 'alt.ohne'); log('set_roles', 'user', 9002, HALLE, { roles: [] });                                                     // Rolle in A weg, noch nirgends
+  konto(9003, 'alt.gewechselt'); log('set_roles', 'user', 9003, HALLE, { roles: [] }); rolle(9003, 901); log('set_roles', 'user', 9003, 901, { roles: ['employee'] }); // A → B schon vollzogen
+  konto(9004, 'alt.pos'); log('pos_staff_sync', 'company', 1, null, { role_changes: [{ id: 9004, branch: HALLE, from: 'employee', to: null }] }); rolle(9004, 901);
+  konto(9005, 'alt.leitung'); log('company_admin_add', 'company', 1, null, { user_id: 9005 }); rolle(9005, 901);
+  konto(9006, 'alt.filiale'); rolle(9006, 902); log('branch_company', 'branch', 902, 902, { from: 1, to: 2 });
+  konto(9007, 'bleibt.a'); rolle(9007, HALLE); log('create_account', 'user', 9007, HALLE, {}); log('set_roles', 'user', 9007, LEUNA, { roles: [] });
+  konto(9008, 'bleibt.b'); rolle(9008, 901); log('create', 'user', 9008, null, { memberships: [{ branch_id: 901, role: 'employee' }] });
+  const ids = [9002, 9003, 9004, 9005, 9006], zugang = () => db.prepare('SELECT id, password_hash IS NOT NULL AS pw, (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id) AS s, (SELECT COUNT(*) FROM invites i WHERE i.user_id = u.id AND i.used_at IS NULL) AS c FROM users u WHERE id BETWEEN 9001 AND 9008 ORDER BY id').all().map((r) => [r.id, r.pw, r.s, r.c]);
+  // Zwischenstand 40 (lief evtl. schon irgendwo), dann die Folgemigration
+  db.close(); db = openDb(file, { upTo: 40 }); db.close(); db = openDb(file);
+  assert.deepEqual(zugang(), [9001, 9002, 9003, 9004, 9005, 9006, 9007, 9008].map((i) => (ids.includes(i) ? [i, 0, 0, 0] : [i, 1, 1, 1]))); db.close();
+  // und über die Schnittstelle, wie in der Gegenprobe
+  db = openDb(file); const app = createApp({ db, demo: false, uploadDir: mkdtempSync(join(tmpdir(), 'fh-alt-u-')), publicDir: join(process.cwd(), 'public'), sharedDir: join(process.cwd(), 'shared'), log: () => {} }), server = createServer(app); await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const neu = () => new Client(`http://127.0.0.1:${server.address().port}`), login = async (username, password = pw) => { const c = neu(); return [(await c.post('/api/login', { username, password })).status, c]; };
+    const [st, admin] = await login('alt.betreiber'); assert.equal(st, 200); assert.equal((await login('alt.ohne'))[0], 401); assert.equal((await admin.post('/api/staff/9002/reset')).data.error, 'role_first');
+    const z = await admin.req('PUT', '/api/staff/9002/roles', { branch: 901, roles: ['employee'] }); assert.deepEqual([z.status, z.data.new_code_needed], [200, true]); for (const n of ['alt.ohne', 'alt.gewechselt']) assert.equal((await login(n))[0], 401);
+    const code = (await admin.post('/api/staff/9002/reset')).data.invite_code; assert.equal((await neu().post('/api/invite/redeem', { code, password: 'fiktives-passwort-2' })).status, 200); assert.equal((await login('alt.ohne', 'fiktives-passwort-2'))[0], 200);
+    for (const n of ['bleibt.a', 'bleibt.b']) assert.equal((await login(n))[0], 200);
+    // neu angelegtes Konto ohne Filiale, danach zugeordnet: behält sein Startpasswort
+    const k = (await admin.post('/api/admin/users', { username: 'ganz.neu', display_name: 'Fiktiv', password: 'start-passwort-1', memberships: [] })).data.id, r = await admin.req('PUT', `/api/staff/${k}/roles`, { branch: HALLE, roles: ['employee'] }); assert.deepEqual([r.status, r.data.new_code_needed], [200, undefined]); assert.equal((await login('ganz.neu', 'start-passwort-1'))[0], 200);
+  } finally { await new Promise((r) => server.close(r)); db.close(); }
+});
+
+// --- ChatGPT-Prüfung Runde 5: Altbestand mit lückenhaftem Protokoll (vor Migration 42 wurde das Recht vor dem Protokolleintrag gespeichert)
+test('Altbestand mit lückenhaftem Protokoll: jede Spur einer anderen Gesellschaft entwertet den alten Zugang, lückenlose Konten behalten ihn', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fh-alt5-')), file = join(dir, 'a.db'), pw = 'fiktives-passwort-1', h = hashPassword(pw); let db = openDb(file, { upTo: 39 }); seedBase(db);
+  db.prepare("INSERT INTO companies (id, name) VALUES (2, 'B (fiktiv)')").run(); db.prepare("INSERT INTO branches (id, code, name, company_id) VALUES (901, 'alt-b', 'B (fiktiv)', 2)").run();
+  const log = (action, entity, id, branch, payload, actor = 9001) => audit(db, { actor, branch, action, entity, id, payload });
+  const konto = (id, name, admin = 0) => { db.prepare('INSERT INTO users (id, username, display_name, password_hash, is_admin) VALUES (?,?,?,?,?)').run(id, name, 'Fiktiv', h, admin); db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?,?,'2999-01-01T00:00:00.000Z')").run(createHash('sha256').update(`tok-${id}`).digest('hex'), id); db.prepare("INSERT INTO invites (user_id, code_hash, purpose, created_by, expires_at) VALUES (?,?,'reset',9001,'2999-01-01')").run(id, `c${id}`); };
+  // in B angelegt und dort mit Rolle; ohne weitere Spur ein unauffälliges Konto
+  const inB = (id, name) => { konto(id, name); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (?,901,'employee')").run(id); log('create_account', 'user', id, 901, { role: 'employee' }); };
+  konto(9001, 'luecke.betreiber', 1);
+  konto(9090, 'luecke.leitung.a'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9090,?,'manager')").run(HALLE); log('create', 'user', 9090, null, { memberships: [{ branch_id: HALLE, role: 'manager' }] });
+  inB(9101, 'luecke.nur.entfernt'); log('company_admin_remove', 'company', 1, null, { user_id: 9101 });       // Befund: nur die Entfernung steht im Protokoll
+  inB(9102, 'luecke.hat.gehandelt'); log('presence', 'user', 9090, HALLE, {}, 9102);                          // hat selbst in A gearbeitet
+  inB(9103, 'luecke.hat.verwaltet'); log('pos_staff_sync', 'company', 1, null, {}, 9103);                     // hat Gesellschaft A verwaltet
+  inB(9104, 'luecke.pos.geloest'); log('pos_staff_unlink', 'user', 9104, null, { company_id: 1 });            // war mit der Kasse von A verknüpft
+  inB(9105, 'luecke.pos.fremd'); db.prepare('UPDATE users SET pos_company_id = 1 WHERE id = 9105').run();
+  inB(9106, 'luecke.code.aus.a'); db.prepare('UPDATE invites SET created_by = 9090 WHERE user_id = 9106').run(); // Code kam von der Leitung in A
+  inB(9107, 'luecke.reset.aus.a'); log('reset_password', 'user', 9107, null, {}, 9090);
+  konto(9108, 'luecke.ohne.herkunft'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9108,901,'employee')").run(); log('set_roles', 'user', 9108, 901, { roles: ['employee'] }); // keine Spur, woher das Konto kommt
+  konto(9109, 'luecke.ohne.rolle.angelegt'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9109,901,'employee')").run(); log('create', 'user', 9109, null, { memberships: [] });
+  inB(9110, 'luecke.angelegt.von.a'); db.prepare('UPDATE users SET created_by = 9090 WHERE id = 9110').run();
+  log('create', 'user', 9001, null, { memberships: '' }); // alte Schnittstelle nahm auch Nicht-Listen an: darf das Update nicht stoppen
+  inB(9111, 'bleibt.angelegt'); log('company_admin_add', 'company', 2, null, { user_id: 9111 }); log('company_admin_remove', 'company', 2, null, { user_id: 9111 }); log('presence', 'user', 9111, 901, {}, 9111); log('login', 'user', 9111, null, {}, 9111);
+  konto(9112, 'bleibt.pos'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9112,901,'employee')").run(); db.prepare("UPDATE users SET pos_company_id = 2, pos_staff_ref = 'ref-fiktiv' WHERE id = 9112").run();
+  konto(9113, 'bleibt.registriert'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9113,901,'employee')").run(); log('registration_approved', 'staff_registration', 5, 901, { user_id: 9113, role: 'employee' });
+  const zugang = () => db.prepare('SELECT id, password_hash IS NOT NULL AS pw, (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id) AS s, (SELECT COUNT(*) FROM invites i WHERE i.user_id = u.id AND i.used_at IS NULL) AS c FROM users u WHERE id BETWEEN 9001 AND 9199 ORDER BY id').all().map((r) => [r.id, r.pw, r.s, r.c]);
+  // Stand 41 lief evtl. schon; danach die Folgemigration
+  db.close(); db = openDb(file, { upTo: 41 }); db.close(); db = openDb(file);
+  const weg = [9101, 9102, 9103, 9104, 9105, 9106, 9107, 9108, 9109, 9110], bleibt = [9001, 9090, 9111, 9112, 9113];
+  assert.deepEqual(zugang(), [...weg, ...bleibt].sort((a, b) => a - b).map((i) => (weg.includes(i) ? [i, 0, 0, 0] : [i, 1, 1, 1])));
+  const app = createApp({ db, demo: false, uploadDir: mkdtempSync(join(tmpdir(), 'fh-alt5-u-')), publicDir: join(process.cwd(), 'public'), sharedDir: join(process.cwd(), 'shared'), log: () => {} }), server = createServer(app); await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`, login = async (username) => (await new Client(base).post('/api/login', { username, password: pw })).status;
+    for (const n of ['luecke.nur.entfernt', 'luecke.hat.gehandelt', 'luecke.ohne.herkunft']) assert.equal(await login(n), 401, n);
+    for (const n of ['bleibt.angelegt', 'bleibt.pos', 'bleibt.registriert', 'luecke.leitung.a']) assert.equal(await login(n), 200, n);
+  } finally { await new Promise((r) => server.close(r)); }
+  // zweiter Start ändert nichts mehr
+  const vorher = zugang(); db.close(); db = openDb(file); assert.deepEqual(zugang(), vorher); db.close();
+});
+
+test('Gesellschafts-Admin: Recht und Protokolleintrag werden nur zusammen gespeichert', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin'), uid = srv.db.prepare("SELECT id FROM users WHERE username = 'demo.mitarbeiter.halle'").get().id, ist = () => srv.db.prepare('SELECT COUNT(*) AS n FROM company_admins WHERE user_id = ?').get(uid).n;
+    const stoer = (a) => srv.db.exec(`CREATE TEMP TRIGGER stoer BEFORE INSERT ON main.audit_log WHEN NEW.action = '${a}' BEGIN SELECT RAISE(ABORT, 'Test: Protokoll nicht schreibbar'); END`), frei = () => srv.db.exec('DROP TRIGGER temp.stoer');
+    for (const memberships of ['', 'x', {}]) assert.equal((await admin.post('/api/admin/users', { username: 'keine.liste', display_name: 'Fiktiv', password: 'start-passwort-1', memberships })).status, 400);
+    stoer('company_admin_add'); assert.equal((await admin.req('PUT', `/api/companies/1/admins/${uid}`)).status, 500); assert.equal(ist(), 0); frei();
+    assert.equal((await admin.req('PUT', `/api/companies/1/admins/${uid}`)).status, 200); assert.equal(ist(), 1);
+    stoer('company_admin_remove'); assert.equal((await admin.req('DELETE', `/api/companies/1/admins/${uid}`)).status, 500); assert.equal(ist(), 1); frei();
+    assert.equal((await admin.req('DELETE', `/api/companies/1/admins/${uid}`)).status, 200); assert.equal(ist(), 0);
   } finally { await srv.close(); }
 });

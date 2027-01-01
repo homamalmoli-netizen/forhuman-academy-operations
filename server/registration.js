@@ -180,6 +180,7 @@ export function registerSelfRegistration({ route, db, needAdmin, HttpError, bad,
     const delivery = tx(db, () => {
       const r = getRow(Number(ctx.params.id));
       if (!r || r.status !== 'approved' || !db.prepare('SELECT 1 FROM users WHERE id = ? AND password_hash IS NULL AND active = 1').get(r.user_id)) throw new HttpError(409, 'not_pending', 'Kein offener Zugang');
+      if (!db.prepare('SELECT 1 FROM memberships WHERE user_id = ? UNION SELECT 1 FROM company_admins WHERE user_id = ?').get(r.user_id, r.user_id)) throw new HttpError(409, 'role_first', 'Dieses Konto hat keine Rolle. Bitte zuerst eine Rolle vergeben.'); // der Code ließe sich nicht einlösen
       if (r.delivery_state === 'sending' && Date.now() - Date.parse(r.delivered_at) < 15000) throw new HttpError(409, 'sending', 'Versand läuft');
       audit(db, { actor: admin.id, action: 'registration_invite_resent', entity: 'staff_registration', id: r.id });
       return activation(r, admin.id);

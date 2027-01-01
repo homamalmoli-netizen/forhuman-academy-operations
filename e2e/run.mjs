@@ -1262,7 +1262,7 @@ try {
     await ad.click('form[data-submit=company-new] button');
     await ad.locator('.company-card', { hasText: 'Franchise Test GmbH (fiktiv)' }).waitFor();
     assert.equal(await ad.locator('.company-card').count(), 2);
-    await ad.selectOption('form[data-submit=branch-company] select[name=branch_id]', { label: 'Leuna (Gesellschaft 1)' });
+    await ad.selectOption('form[data-submit=branch-company] select[name=branch_id]', { label: 'Leuna · Gesellschaft 1 (leuna)' });
     await ad.selectOption('form[data-submit=branch-company] select[name=company_id]', { label: 'Franchise Test GmbH (fiktiv)' });
     await ad.click('form[data-submit=branch-company] button');
     await ad.locator('.flash.error', { hasText: 'zwei Gesellschaften' }).waitFor();
