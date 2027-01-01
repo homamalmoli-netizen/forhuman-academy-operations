@@ -6,6 +6,7 @@
 // Die leere Kontozeile bleibt, weil HACCP-, Reinigungs- und Prüfnachweise auf sie verweisen: Dort steht danach „Gelöschtes Konto“.
 // Betreiber und Gesellschafts-Admins werden nie automatisch gelöscht. Wer vor Ablauf wieder freigegeben wird, bleibt unberührt.
 import { tx, audit } from './db.js';
+import { dropVacationNotes } from './my-area.js';
 import { queueFile, runFileDeletions, uploadDirState, confirmUploadDir } from './file-deletion.js';
 
 export const RETAIN_KEY = 'evidence_retention_days';
@@ -57,6 +58,7 @@ export function deleteExpiredAccounts(db, uploadDir, now = new Date()) {
         removeName(db, id, display_name);
         for (const table of ['sessions', 'invites', 'memberships', 'staff_registrations']) db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
         db.prepare('DELETE FROM notifications WHERE user_id = ?').run(id);
+        for (const v of db.prepare("SELECT id FROM vacation_requests WHERE user_id = ? AND status = 'requested'").all(id)) { db.prepare("UPDATE vacation_requests SET status = 'withdrawn', decided_at = ? WHERE id = ?").run(now.toISOString(), v.id); dropVacationNotes(db, v.id); }
         db.prepare('UPDATE vacation_requests SET note = NULL, decision_note = NULL WHERE user_id = ?').run(id); // die Tage bleiben, ohne Namen und Texte
         db.prepare('UPDATE metro_assignments SET cancelled_at = ? WHERE user_id = ? AND cancelled_at IS NULL').run(now.toISOString(), id);
         let username = `geloescht-${id}`;

@@ -97,3 +97,32 @@ test('Aufgaben: nur die eigenen und nur mit Arbeitsfreigabe; gelöschtes Konto b
   assert.equal(deleteExpiredAccounts(db, s.uploadDir, new Date(Date.now() + 91 * 86_400_000)), 1);
   assert.deepEqual({ ...db.prepare('SELECT note, from_date f FROM vacation_requests WHERE user_id = ?').get(id) }, { note: null, f: tag(5) });
 }));
+
+test('Mehrere Filialen: Leitung bleibt Leitung, Urlaub ist überall sichtbar, wo die Person arbeitet, und immer jemand zuständig', mit(async ({ db, uid, e, m, ml, admin, antrag }) => {
+  const id = uid('demo.mitarbeiter.halle'), chefin = uid('demo.leitung.halle'), rolle = (u, b, r) => db.prepare('INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(u, b, r);
+  const ja = (c, x, mehr) => c.post(`/api/vacations/${x}/decide`, { decision: 'approved', ...mehr }), liste = async (c, b) => (await c.get(`/api/vacations?branch=${b}`)).data.requests;
+  // Die Leitung Halle ist in Leuna nur Mitarbeiterin: Über Leuna beantragt, darf die gleichrangige Leitung trotzdem nicht entscheiden
+  db.prepare('DELETE FROM memberships WHERE user_id = ? AND branch_id = ?').run(chefin, LEUNA); rolle(chefin, LEUNA, 'employee');
+  const umweg = (await antrag(m, 5, 6, { branch: LEUNA })).data.id; assert.equal((await ja(ml, umweg)).data.error, 'vacation_not_yours'); assert.equal((await ja(admin, umweg)).status, 200);
+  // Mitarbeiter in beiden Filialen: Schicht in Leuna warnt auch in Halle, Leuna sieht den Urlaub ohne Texte und wird informiert
+  rolle(id, LEUNA, 'employee');
+  db.prepare("INSERT INTO pos_shifts (company_id, branch_id, user_id, starts_at, ends_at, position, fetched_at) VALUES (1,?,?,?,?,'x','2027-01-01T08:00:00.000Z')").run(LEUNA, id, `${tag(9)}T20:00:00.000Z`, `${tag(10)}T03:00:00.000Z`);
+  const v = (await antrag(e, 10, 12, { note: 'nur für Halle' })).data.id, h = (await liste(m, HALLE)).find((x) => x.id === v), l = (await liste(ml, LEUNA)).find((x) => x.id === v);
+  assert.deepEqual([h.planned_shifts, h.can_decide, h.note], [1, true, 'nur für Halle'], 'Nachtschicht in den ersten Urlaubstag zählt'); assert.deepEqual([l.can_decide, l.note], [false, null]);
+  assert.equal((await ja(ml, v)).status, 403); assert.equal((await ja(m, v, { reason: 'intern' })).status, 200); assert.equal((await liste(ml, LEUNA)).find((x) => x.id === v).decision_note, null);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE branch_id = ? AND ref = ? AND audience = 'manager'").get(LEUNA, `vacation:${v}:info`).n, 1);
+  // Person verlässt Halle: jetzt ist Leuna zuständig, Halle nicht mehr; die Meldung kommt dort an, wo die Person arbeitet
+  db.prepare('DELETE FROM memberships WHERE user_id = ? AND branch_id = ?').run(id, HALLE);
+  assert.equal((await m.post(`/api/vacations/${v}/cancel`, { reason: 'x' })).status, 403); assert.equal((await ml.post(`/api/vacations/${v}/cancel`, { reason: 'Engpass' })).status, 200);
+  assert.match((await e.get(`/api/controls/mine?branch=${LEUNA}`)).data.reminders.map((r) => r.message).join(), /zurückgenommen/); assert.equal(db.prepare('SELECT COUNT(*) n FROM notifications WHERE ref = ?').get(`vacation:${v}:info`).n, 0);
+}));
+
+test('Laufender Urlaub wird gekürzt, Vergangenes nicht mehr genehmigt, Zurückgezogenes ohne Text, Löschung schließt offene Anträge', mit(async ({ s, db, uid, e, m, antrag }) => {
+  const id = uid('demo.mitarbeiter.halle'), row = (x) => ({ ...db.prepare('SELECT status, from_date f, to_date t, note n FROM vacation_requests WHERE id = ?').get(x) }), setze = (x, f, t) => db.prepare('UPDATE vacation_requests SET from_date = ?, to_date = ? WHERE id = ?').run(tag(f), tag(t), x);
+  const a = (await antrag(e, 1, 6)).data.id; await m.post(`/api/vacations/${a}/decide`, { decision: 'approved' }); setze(a, -2, 3);
+  assert.equal((await m.post(`/api/vacations/${a}/cancel`, { reason: 'Engpass' })).data.status, 'shortened'); assert.deepEqual(row(a), { status: 'approved', f: tag(-2), t: tag(-1), n: null });
+  const b = (await antrag(e, 10, 11, { note: 'weg damit' })).data.id; setze(b, -5, -4); assert.equal((await m.post(`/api/vacations/${b}/decide`, { decision: 'approved' })).data.error, 'vacation_over');
+  await e.post(`/api/my/vacations/${b}/withdraw`); assert.deepEqual([row(b).status, row(b).n], ['withdrawn', null]);
+  const c = (await antrag(e, 20, 21)).data.id; await m.post(`/api/staff/${id}/active`, { active: false }); deleteExpiredAccounts(db, s.uploadDir, new Date(Date.now() + 91 * 86_400_000));
+  assert.equal(row(c).status, 'withdrawn'); assert.equal(db.prepare('SELECT COUNT(*) n FROM notifications WHERE ref = ?').get(`vacation:${c}`).n, 0);
+}));

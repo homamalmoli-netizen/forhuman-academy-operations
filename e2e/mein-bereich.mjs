@@ -29,6 +29,9 @@ try {
   await antraege.first().locator('button[value=approved]').click(); await m.waitForFunction(() => !document.querySelector('form[data-submit=vacation-decide]')); assert.deepEqual(stand(), ['rejected', 'approved']); assert.ok(fragen.at(-1).startsWith('Genehmigen?'));
   await e.goto(`${srv.base}/?x=2#/me`); await e.locator('.vac-row').first().waitFor(); const text = await e.locator('main').innerText(); assert.match(text, /genehmigt/); assert.match(text, /Zu wenig Personal \(fiktiv\)/);
   await e.locator('select[data-change=lang]').selectOption('ar'); await e.waitForFunction(() => document.documentElement.dir === 'rtl' && document.body.innerText.includes('تمت الموافقة')); await e.screenshot({ path: 'docs/screenshots/102-mein-bereich-ar-mobile.png', fullPage: true });
+  // Gemeinsames Gerät: Ein fehlgeschlagener Antrag darf nach dem Abmelden nicht bei der nächsten Person im Formular stehen
+  await form.locator('[name=from]').fill(tag(40)); await form.locator('[name=to]').fill(tag(39)); await form.locator('[name=note]').fill('PRIVAT A (fiktiv)'); await form.evaluate((f) => { f.noValidate = true; }); await form.locator('button').click(); await e.locator('.flash.error').first().waitFor();
+  await e.click('[data-action=logout]'); await e.locator('[data-persona=shift_lead_halle]').click(); await e.locator('header.top').waitFor(); await e.evaluate(() => { location.hash = '#/me'; }); await form.waitFor(); assert.deepEqual([await form.locator('[name=note]').inputValue(), await form.locator('[name=from]').inputValue()], ['', '']);
   assert.deepEqual(errors, []);
   console.log('✅ Mein Bereich: Dienstplan, Urlaub beantragen, ablehnen mit Grund, genehmigen; Deutsch und Arabisch');
 } finally { await browser?.close(); await srv.close(); }

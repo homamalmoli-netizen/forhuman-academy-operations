@@ -1,5 +1,6 @@
 // Persönlicher Bereich (Paket A1): eigener Dienstplan, eigene offene Aufgaben, Urlaubsanträge.
 // Jede Person sieht nur sich selbst. Über Urlaub entscheidet die Filialleitung; über den einer Leitung nur der Gesellschafts-Admin oder der Betreiber, nie die Person selbst.
+// Zuständig ist die Filiale des Antrags; arbeitet die Person dort nicht mehr, eine ihrer jetzigen Filialen. Alle ihre Filialen sehen die Tage, die Texte nur wer entscheidet.
 // Der Dienstplan ist eine Lesekopie aus der Kasse; ohne Kasse gibt es hier (noch) keinen Plan. Kein Urlaubskonto: Anspruch und Resttage rechnet die App nicht aus.
 import { tx, audit } from './db.js';
 import { can, branchIdsFor } from './auth.js';
@@ -15,15 +16,22 @@ const now = () => new Date().toISOString();
 /** Genehmigter Urlaub an diesem Tag? (für die Aufgabenverteilung) */
 export const onVacation = (db, userId, date) => !!db.prepare("SELECT 1 FROM vacation_requests WHERE user_id = ? AND status = 'approved' AND from_date <= ? AND to_date >= ?").get(userId, date, date);
 
+/** Alle Meldungen zu einem Antrag entfernen */
+export const dropVacationNotes = (db, id) => db.prepare('DELETE FROM notifications WHERE ref IN (?, ?, ?)').run(`vacation:${id}`, `vacation:${id}:result`, `vacation:${id}:info`);
+
 export function registerMyArea({ route, db, needUser, needBranch, lang, HttpError, bad, notFound, notify }) {
   const note = (v, field) => { const t = String(v ?? '').trim(); if (t.length > 300) throw bad(field, 'Höchstens 300 Zeichen'); return t || null; };
   const mineView = (v) => ({ id: v.id, branch: v.branch_name, from: v.from_date, to: v.to_date, days: days(v.from_date, v.to_date), note: v.note, status: v.status, decision_note: v.decision_note, decided_at: v.decided_at, created_at: v.created_at });
   const SELECT = 'SELECT v.*, b.name AS branch_name, b.company_id, u.display_name AS name, u.active AS user_active, d.display_name AS decided_name FROM vacation_requests v JOIN branches b ON b.id = v.branch_id JOIN users u ON u.id = v.user_id LEFT JOIN users d ON d.id = v.decided_by';
   const isCompanyAdmin = (userId, companyId) => !!db.prepare('SELECT 1 FROM company_admins WHERE user_id = ? AND company_id = ?').get(userId, companyId);
-  const isLead = (userId, branchId, companyId) => isCompanyAdmin(userId, companyId) || !!db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND branch_id = ? AND role = 'manager'").get(userId, branchId);
-  const mayDecide = (u, v) => v.user_id !== u.id && can(u, v.branch_id, 'manager', 'admin')
-    && (u.is_admin || !isLead(v.user_id, v.branch_id, v.company_id) || ((u.company_ids || []).includes(v.company_id) && !isCompanyAdmin(v.user_id, v.company_id)));
-  const dropNotes = (v) => db.prepare('DELETE FROM notifications WHERE ref IN (?, ?) AND branch_id = ?').run(`vacation:${v.id}`, `vacation:${v.id}:result`, v.branch_id);
+  const branchesOf = (userId) => db.prepare('SELECT DISTINCT branch_id AS b FROM memberships WHERE user_id = ?').all(userId).map((x) => x.b);
+  // Leitung in irgendeiner Filiale zählt: Sonst ließe sich der Antrag über eine Filiale stellen, in der die Person nur mitarbeitet
+  const isLead = (userId, companyId) => isCompanyAdmin(userId, companyId) || !!db.prepare("SELECT 1 FROM memberships WHERE user_id = ? AND role = 'manager'").get(userId);
+  const responsible = (v) => { const now = branchesOf(v.user_id); return now.includes(v.branch_id) || !now.length ? [v.branch_id] : now; };
+  const maySee = (u, v) => [v.branch_id, ...branchesOf(v.user_id)].some((b) => can(u, b, 'manager', 'admin'));
+  const mayDecide = (u, v) => v.user_id !== u.id && (u.is_admin || ((u.company_ids || []).includes(v.company_id) && !isCompanyAdmin(v.user_id, v.company_id))
+    || (!isLead(v.user_id, v.company_id) && responsible(v).some((b) => can(u, b, 'manager'))));
+  const dropNotes = (v) => dropVacationNotes(db, v.id);
 
   route('GET', '/api/my/area', (ctx) => {
     const u = needUser(ctx), branch = needBranch(ctx, ctx.query.get('branch')), L = lang(ctx), today = berlinDate();
@@ -73,7 +81,7 @@ export function registerMyArea({ route, db, needUser, needBranch, lang, HttpErro
       const v = db.prepare('SELECT * FROM vacation_requests WHERE id = ? AND user_id = ?').get(id, u.id);
       if (!v) throw notFound();
       if (v.status !== 'requested') throw new HttpError(409, 'vacation_decided', 'Über diesen Antrag ist schon entschieden. Bitte mit der Leitung sprechen.');
-      db.prepare("UPDATE vacation_requests SET status = 'withdrawn', decided_at = ? WHERE id = ?").run(now(), id);
+      db.prepare("UPDATE vacation_requests SET status = 'withdrawn', note = NULL, decided_at = ? WHERE id = ?").run(now(), id);
       dropNotes(v);
       audit(db, { actor: u.id, branch: v.branch_id, action: 'vacation_withdraw', entity: 'vacation', id });
       return { ok: true };
@@ -83,25 +91,28 @@ export function registerMyArea({ route, db, needUser, needBranch, lang, HttpErro
   // --- Leitung --------------------------------------------------------------------------
   route('GET', '/api/vacations', (ctx) => {
     const branch = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin'), u = ctx.user, today = berlinDate();
-    const off = db.prepare("SELECT COUNT(DISTINCT user_id) AS n FROM vacation_requests WHERE branch_id = ? AND user_id <> ? AND status = 'approved' AND from_date <= ? AND to_date >= ?");
-    const plan = db.prepare('SELECT starts_at FROM pos_shifts WHERE user_id = ? AND branch_id = ?');
-    const rows = db.prepare(`${SELECT} WHERE v.branch_id = ? AND (v.status = 'requested' OR v.to_date >= ?) ORDER BY CASE v.status WHEN 'requested' THEN 0 ELSE 1 END, v.from_date, v.id`).all(branch, addDays(today, -90));
-    return { today, requests: rows.map((v) => ({ ...mineView(v), name: v.name, decided_by: v.decided_name, can_decide: mayDecide(u, v),
+    const off = db.prepare("SELECT COUNT(DISTINCT user_id) AS n FROM vacation_requests WHERE (branch_id = ? OR user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?)) AND user_id <> ? AND status = 'approved' AND from_date <= ? AND to_date >= ?");
+    const plan = db.prepare('SELECT starts_at, ends_at FROM pos_shifts WHERE user_id = ?'); // alle Filialen: Urlaub gilt überall
+    const until = db.prepare('SELECT MAX(starts_at) AS m FROM pos_shifts WHERE branch_id = ?').get(branch).m, planUntil = until ? berlinDate(new Date(until)) : null;
+    const rows = db.prepare(`${SELECT} WHERE (v.branch_id = ? OR (v.status <> 'withdrawn' AND v.user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?))) AND (v.status = 'requested' OR v.to_date >= ?) ORDER BY CASE v.status WHEN 'requested' THEN 0 ELSE 1 END, v.from_date, v.id`).all(branch, branch, addDays(today, -90));
+    const last = (iso) => berlinDate(new Date(Date.parse(iso) - 1)); // Ende genau um Mitternacht gehört noch zum Vortag
+    return { today, requests: rows.map((v) => { const ok = mayDecide(u, v); return { ...mineView(v), ...(ok ? {} : { note: null, decision_note: null }), name: v.name, decided_by: v.decided_name, can_decide: ok,
       // Wer fehlt in der Zeit noch, und ist die Person schon eingeplant?
-      ...(v.status === 'requested' ? { others_off: off.get(branch, v.user_id, v.to_date, v.from_date).n,
-        planned_shifts: plan.all(v.user_id, branch).filter((s) => { const d = berlinDate(new Date(s.starts_at)); return d >= v.from_date && d <= v.to_date; }).length } : {}) })) };
+      ...(v.status === 'requested' ? { others_off: off.get(branch, branch, v.user_id, v.to_date, v.from_date).n, plan_complete: !!planUntil && planUntil >= v.to_date,
+        planned_shifts: plan.all(v.user_id).filter((s) => berlinDate(new Date(s.starts_at)) <= v.to_date && last(s.ends_at) >= v.from_date).length } : {}) }; }) };
   });
 
   const range = (v) => [v.from_date, v.to_date].map((d) => d.split('-').reverse().join('.')).join(' – ');
   const change = (ctx, work) => tx(db, () => {
     const u = needUser(ctx), v = db.prepare(`${SELECT} WHERE v.id = ?`).get(Number(ctx.params.id));
-    if (!v || !can(u, v.branch_id, 'manager', 'admin')) throw notFound(); // fremde Nummern verraten nichts
-    if (!mayDecide(u, v)) throw new HttpError(403, 'vacation_not_yours', v.user_id === u.id ? 'Über den eigenen Urlaub entscheidet jemand anderes.' : 'Über den Urlaub einer Leitung entscheidet der Betreiber oder der Admin der Gesellschaft.');
-    const [status, reason, text] = work(v);
-    db.prepare('UPDATE vacation_requests SET status = ?, decision_note = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(status, reason, u.id, now(), v.id);
+    if (!v || !maySee(u, v)) throw notFound(); // fremde Nummern verraten nichts
+    if (!mayDecide(u, v)) throw new HttpError(403, 'vacation_not_yours', v.user_id === u.id ? 'Über den eigenen Urlaub entscheidet jemand anderes.' : isLead(v.user_id, v.company_id) ? 'Über den Urlaub einer Leitung entscheidet der Betreiber oder der Admin der Gesellschaft.' : 'Über diesen Urlaub entscheidet die Leitung der anderen Filiale.');
+    const [status, reason, text, to = v.to_date] = work(v), home = responsible(v)[0];
+    db.prepare('UPDATE vacation_requests SET status = ?, to_date = ?, decision_note = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(status === 'shortened' ? 'approved' : status, to, reason, u.id, now(), v.id);
     dropNotes(v);
-    audit(db, { actor: u.id, branch: v.branch_id, action: `vacation_${status}`, entity: 'vacation', id: v.id, payload: { from: v.from_date, to: v.to_date } });
-    notify(db, v.branch_id, 'vacation', text, `vacation:${v.id}:result`, v.user_id, 'staff');
+    audit(db, { actor: u.id, branch: v.branch_id, action: `vacation_${status}`, entity: 'vacation', id: v.id, payload: { from: v.from_date, to } });
+    notify(db, home, 'vacation', text, `vacation:${v.id}:result`, v.user_id, 'staff'); // dort, wo die Person heute arbeitet
+    if (status === 'approved') for (const b of branchesOf(v.user_id)) if (b !== home) notify(db, b, 'vacation', 'Eine Person aus dieser Filiale hat genehmigten Urlaub – siehe Leitung → Urlaub.', `vacation:${v.id}:info`, null, 'manager');
     return { ok: true, status };
   });
   route('POST', '/api/vacations/:id/decide', (ctx) => change(ctx, (v) => {
@@ -109,6 +120,7 @@ export function registerMyArea({ route, db, needUser, needBranch, lang, HttpErro
     if (!['approved', 'rejected'].includes(decision)) throw bad('decision');
     if (v.status !== 'requested') throw new HttpError(409, 'vacation_decided', 'Dieser Antrag ist schon entschieden oder zurückgezogen. Bitte die Seite neu laden.');
     if (decision === 'rejected' && !reason) throw bad('reason', 'Bitte einen Grund angeben');
+    if (decision === 'approved' && v.to_date < berlinDate()) throw new HttpError(409, 'vacation_over', 'Diese Tage sind schon vorbei. Der Antrag kann nur abgelehnt werden.');
     if (decision === 'approved' && !v.user_active) throw new HttpError(409, 'vacation_inactive', 'Dieses Konto ist gesperrt. Der Antrag kann nur abgelehnt werden.');
     return [decision, reason, decision === 'approved' ? `Urlaub genehmigt: ${range(v)}` : `Urlaub abgelehnt: ${range(v)}. Der Grund steht in „Mein Bereich“.`];
   }));
@@ -118,6 +130,8 @@ export function registerMyArea({ route, db, needUser, needBranch, lang, HttpErro
     if (v.status !== 'approved') throw new HttpError(409, 'vacation_not_approved', 'Dieser Urlaub ist nicht (mehr) genehmigt. Bitte die Seite neu laden.');
     if (v.to_date < berlinDate()) throw new HttpError(409, 'vacation_over', 'Dieser Urlaub ist schon vorbei.');
     if (!reason) throw bad('reason', 'Bitte einen Grund angeben');
+    // Schon begonnen: Die genommenen Tage bleiben, der Urlaub endet gestern
+    if (v.from_date < berlinDate()) { const end = addDays(berlinDate(), -1); return ['shortened', reason, `Urlaub gekürzt: ${range({ ...v, to_date: end })}. Der Grund steht in „Mein Bereich“.`, end]; }
     return ['cancelled', reason, `Urlaub zurückgenommen: ${range(v)}. Der Grund steht in „Mein Bereich“.`];
   }));
 }

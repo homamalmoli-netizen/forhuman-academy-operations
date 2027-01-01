@@ -286,7 +286,7 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 
 **Paket A1 „Mein Bereich“ (01.01.2027, Migration 43):**
 - Eigene Seite für jede Person: Dienstplan der nächsten 14 Tage (Lesekopie aus der Kasse), eigene offene Aufgaben (gleiche Sperre wie unter „Aufgaben“), Urlaub beantragen und zurückziehen.
-- Leitung → Urlaub: genehmigen, ablehnen (Grund Pflicht), Genehmigung zurücknehmen. Nie über den eigenen Urlaub; über den einer Leitung entscheidet nur der Gesellschafts-Admin oder der Betreiber.
+- Leitung → Urlaub: genehmigen, ablehnen (Grund Pflicht), Genehmigung zurücknehmen. Nie über den eigenen Urlaub; über den einer Leitung (egal in welcher Filiale) entscheidet nur der Gesellschafts-Admin oder der Betreiber. Arbeitet jemand in mehreren Filialen, sehen alle die Tage, die Texte nur die zuständige Leitung. Ein laufender Urlaub wird gekürzt statt gelöscht.
 - Genehmigter Urlaub nimmt die Person aus der Aufgabenverteilung, außer sie ist ausdrücklich als anwesend eingetragen. Der Dienstplan in der Kasse ändert sich nicht.
 - Kein Urlaubskonto und keine Krankmeldung. Ohne Kasse gibt es noch keinen Dienstplan (Paket A4). Übergabe der Anträge ans Digital Office: noch nicht gebaut.
 - Kontolöschung nach 90 Tagen entfernt die Texte; Zeitraum und Entscheidung bleiben ohne Namen. Aufbewahrung fachlich zu bestätigen.
