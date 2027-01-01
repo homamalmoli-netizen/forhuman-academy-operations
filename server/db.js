@@ -5,16 +5,17 @@ import { DatabaseSync } from 'node:sqlite';
 // Konten, deren Zugangsdaten aus einer anderen Gesellschaft stammen können (Altbestand, Migration 41): keine bekannte Gesellschaft, oder das Protokoll
 // nennt sie in einer Filiale, die heute einer anderen Gesellschaft gehört oder selbst einmal gewechselt hat, oder als Gesellschafts-Admin woanders.
 // Jeder Weg aus einer Gesellschaft heraus steht im unveränderlichen Protokoll (Rollen, POS-Abgleich, Gesellschafts-Admin, Filialwechsel).
-const FOREIGN_LOGIN = `SELECT u.id FROM users u WHERE u.is_admin = 0 AND (u.home_company_id IS NULL
-    OR EXISTS (SELECT 1 FROM (
-        SELECT a.branch_id AS branch FROM audit_log a WHERE a.entity = 'user' AND CAST(a.entity_id AS INTEGER) = u.id
-        UNION SELECT a.branch_id FROM audit_log a WHERE a.action = 'registration_approved' AND json_extract(a.payload, '$.user_id') = u.id
-        UNION SELECT json_extract(j.value, '$.branch_id') FROM audit_log a, json_each(a.payload, '$.memberships') j WHERE a.entity = 'user' AND a.action = 'create' AND CAST(a.entity_id AS INTEGER) = u.id
-        UNION SELECT json_extract(j.value, '$.branch') FROM audit_log a, json_each(a.payload, '$.role_changes') j WHERE a.action = 'pos_staff_sync' AND json_extract(j.value, '$.id') = u.id
-        UNION SELECT m.branch_id FROM memberships m WHERE m.user_id = u.id
-      ) x JOIN branches b ON b.id = CAST(x.branch AS INTEGER)
-      WHERE b.company_id <> u.home_company_id OR EXISTS (SELECT 1 FROM audit_log w WHERE w.action = 'branch_company' AND CAST(w.entity_id AS INTEGER) = b.id AND json_extract(w.payload, '$.from') <> json_extract(w.payload, '$.to')))
-    OR EXISTS (SELECT 1 FROM audit_log a WHERE a.action = 'company_admin_add' AND CAST(a.entity_id AS INTEGER) <> u.home_company_id AND json_extract(a.payload, '$.user_id') = u.id))`;
+// Erst alle Spuren in einem Durchgang sammeln (das Protokoll kann groß sein), dann auswerten.
+const FOREIGN_LOGIN = `CREATE TEMP TABLE spur_41 (user_id INTEGER NOT NULL, branch_id INTEGER NOT NULL);
+  INSERT INTO spur_41 SELECT DISTINCT CAST(entity_id AS INTEGER), branch_id FROM audit_log WHERE entity = 'user' AND entity_id IS NOT NULL AND branch_id IS NOT NULL;
+  INSERT INTO spur_41 SELECT json_extract(payload, '$.user_id'), branch_id FROM audit_log WHERE action = 'registration_approved' AND branch_id IS NOT NULL AND json_extract(payload, '$.user_id') IS NOT NULL;
+  INSERT INTO spur_41 SELECT CAST(a.entity_id AS INTEGER), CAST(json_extract(j.value, '$.branch_id') AS INTEGER) FROM audit_log a, json_each(a.payload, '$.memberships') j WHERE a.entity = 'user' AND a.action = 'create' AND a.entity_id IS NOT NULL AND json_extract(j.value, '$.branch_id') IS NOT NULL;
+  INSERT INTO spur_41 SELECT json_extract(j.value, '$.id'), json_extract(j.value, '$.branch') FROM audit_log a, json_each(a.payload, '$.role_changes') j WHERE a.action = 'pos_staff_sync' AND json_extract(j.value, '$.id') IS NOT NULL AND json_extract(j.value, '$.branch') IS NOT NULL;
+  INSERT INTO spur_41 SELECT user_id, branch_id FROM memberships;
+  CREATE TEMP TABLE gewechselt_41 AS SELECT DISTINCT CAST(entity_id AS INTEGER) AS branch_id FROM audit_log WHERE action = 'branch_company' AND json_extract(payload, '$.from') <> json_extract(payload, '$.to');
+  CREATE TEMP TABLE konten_41 AS SELECT id AS user_id FROM users WHERE is_admin = 0 AND home_company_id IS NULL
+    UNION SELECT u.id FROM spur_41 x JOIN users u ON u.id = x.user_id JOIN branches b ON b.id = x.branch_id WHERE u.is_admin = 0 AND (b.company_id <> u.home_company_id OR b.id IN (SELECT branch_id FROM gewechselt_41))
+    UNION SELECT u.id FROM audit_log a JOIN users u ON u.id = json_extract(a.payload, '$.user_id') WHERE a.action = 'company_admin_add' AND u.is_admin = 0 AND CAST(a.entity_id AS INTEGER) <> u.home_company_id`;
 
 const MIGRATIONS = [
   // 1: Grundschema
@@ -1626,9 +1627,11 @@ const MIGRATIONS = [
   // Altbestand: Wer vor Migration 40 die Gesellschaft verlassen oder gewechselt hat, könnte noch ein Passwort der alten Leitung haben.
   // Einmalig entwerten (Passwort, Anmeldungen, alle offenen Codes); der Betreiber gibt einen neuen Code aus. Konten, die ab jetzt neu angelegt
   // werden, sind nicht betroffen. Eigener Schritt statt Änderung an 40, damit er auch auf Datenbanken läuft, die 40 schon haben.
-  `UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (${FOREIGN_LOGIN});
-  DELETE FROM sessions WHERE user_id IN (${FOREIGN_LOGIN});
-  UPDATE users SET password_hash = NULL WHERE password_hash IS NOT NULL AND id IN (${FOREIGN_LOGIN});`,
+  `${FOREIGN_LOGIN};
+  UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (SELECT user_id FROM konten_41);
+  DELETE FROM sessions WHERE user_id IN (SELECT user_id FROM konten_41);
+  UPDATE users SET password_hash = NULL WHERE password_hash IS NOT NULL AND id IN (SELECT user_id FROM konten_41);
+  DROP TABLE temp.spur_41; DROP TABLE temp.gewechselt_41; DROP TABLE temp.konten_41;`,
 ];
 
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */

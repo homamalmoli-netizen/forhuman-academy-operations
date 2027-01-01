@@ -285,7 +285,7 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 | 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Update einer gefüllten Datenbank `test/migration.test.js`; Handy und Tablet `e2e/tablet.mjs` |
 
 **Korrekturen aus der ChatGPT-Prüfung Runde 4 (01.01.2027, Migration 41):**
-- Altbestand: Konten, die vor dem Update eine Gesellschaft verlassen oder gewechselt haben, verlieren einmalig Passwort, Anmeldungen und offene Codes. Erkannt wird das am fehlenden Gesellschaftsbezug oder am Protokoll. Der Betreiber vergibt eine Rolle und erzeugt einen neuen Code. Andere Konten behalten ihren Zugang.
+- Altbestand: Konten, die vor dem Update eine Gesellschaft verlassen oder gewechselt haben, verlieren einmalig Passwort, Anmeldungen und offene Codes. Erkannt wird das am fehlenden Gesellschaftsbezug oder am Protokoll. Der Betreiber vergibt unter Benutzer & Filialen eine Rolle und erzeugt einen neuen Code. Wer in einer Filiale war, die selbst die Gesellschaft gewechselt hat, braucht ebenfalls einmal einen neuen Code. Andere Konten behalten ihren Zugang.
 - Tagesinventur: Der Tag ist bei Entwurf und Abgabe Pflicht. Seiten aus einer älteren Fassung müssen neu geladen werden.
 
 **Korrekturen aus der ChatGPT-Prüfung Runde 3 (01.01.2027, Migration 40):**
