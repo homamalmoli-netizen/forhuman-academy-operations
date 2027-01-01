@@ -20,6 +20,7 @@ import { registerSelfRegistration } from './registration.js';
 import { registerMetro } from './metro.js';
 import { registerMyArea } from './my-area.js';
 import { registerWorkTime } from './work-time.js';
+import { registerComplaints } from './complaints.js';
 import { registerAccounts, certStatus, assertStaffNotInPos } from './accounts.js';
 import { registerTraining } from './training.js';
 import { registerControls, seedControls, berlinToUtc } from './controls.js';
@@ -1272,6 +1273,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   const { notify: ctlNotify } = registerControls({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch });
   registerMyArea({ route, db, needUser, needBranch, lang, HttpError, bad, notFound, notify: ctlNotify });
   registerWorkTime({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, SEC_HEADERS });
+  registerComplaints({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify });
   registerStock({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, SEC_HEADERS });
   registerPurchasing({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError });
   registerReadiness({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify });

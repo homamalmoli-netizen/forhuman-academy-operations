@@ -1724,6 +1724,30 @@ const MIGRATIONS = [
   CREATE TRIGGER time_changes_fix BEFORE UPDATE ON time_changes BEGIN SELECT RAISE(ABORT, 'Änderungsverlauf ist unveränderlich'); END;
   CREATE TRIGGER time_changes_keep BEFORE DELETE ON time_changes BEGIN SELECT RAISE(ABORT, 'Änderungsverlauf ist unveränderlich'); END;
   CREATE TRIGGER time_entries_keep BEFORE DELETE ON time_entries BEGIN SELECT RAISE(ABORT, 'Arbeitszeiten sind unveränderlich gespeichert'); END;`,
+  // 45: Beschwerden (Paket A5)
+  `CREATE TABLE complaints (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    category TEXT NOT NULL CHECK (category IN ('work','team','lead','pay','safety','other')),
+    level TEXT NOT NULL CHECK (level IN ('branch','company','operator')), -- wer lesen darf
+    status TEXT NOT NULL CHECK (status IN ('open','in_progress','closed')),
+    seen_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX complaints_user ON complaints(user_id);
+  CREATE INDEX complaints_branch ON complaints(branch_id, status);
+  CREATE TABLE complaint_messages (
+    id INTEGER PRIMARY KEY,
+    complaint_id INTEGER NOT NULL REFERENCES complaints(id),
+    author_id INTEGER NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL CHECK (kind IN ('text','closed','raised')),
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE INDEX complaint_messages_thread ON complaint_messages(complaint_id);
+  CREATE TRIGGER complaint_messages_fix BEFORE UPDATE ON complaint_messages BEGIN SELECT RAISE(ABORT, 'Nachrichten sind unveränderlich'); END;`,
 ];
 
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */

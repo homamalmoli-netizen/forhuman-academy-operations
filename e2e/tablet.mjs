@@ -5,8 +5,8 @@ import { mkdirSync } from 'node:fs';
 import { startServer } from '../test/helpers.js';
 const require = createRequire(process.env.PLAYWRIGHT_MODULE || '/opt/npm-tools/node_modules/');
 const { chromium } = require('playwright');
-const EMPLOYEE = ['me', 'shift', 'tasks', 'more', 'daily/early', 'inventory', 'cleaning', 'oil', 'marinade', 'photocontrols', 'pest', 'pestpoints', 'train', 'final', 'handbook', 'problem/', 'controls', 'receive', 'waste', 'quality', 'timer'];
-const MANAGE = ['plan', 'time', 'vacation', 'ops', 'dayreport', 'dashboard', 'positions', 'observe', 'stations', 'staff', 'certs', 'staffing', 'week', 'daily', 'onboarding', 'problems', 'haccp', 'inspect', 'pestctl', 'photocontrols', 'devices', 'waste', 'prices', 'retrain', 'report', 'templates', 'products', 'readiness', 'chem', 'controls', 'reorder', 'lager', 'academy', 'drivers', 'training', 'stock', 'oil', 'audit', 'standards', 'recipes', 'sops', 'media', 'materials', 'missing', 'users', 'sign'].map((x) => `manage/${x}`);
+const EMPLOYEE = ['complaints', 'complaints/1', 'me', 'shift', 'tasks', 'more', 'daily/early', 'inventory', 'cleaning', 'oil', 'marinade', 'photocontrols', 'pest', 'pestpoints', 'train', 'final', 'handbook', 'problem/', 'controls', 'receive', 'waste', 'quality', 'timer'];
+const MANAGE = ['complaints', 'plan', 'time', 'vacation', 'ops', 'dayreport', 'dashboard', 'positions', 'observe', 'stations', 'staff', 'certs', 'staffing', 'week', 'daily', 'onboarding', 'problems', 'haccp', 'inspect', 'pestctl', 'photocontrols', 'devices', 'waste', 'prices', 'retrain', 'report', 'templates', 'products', 'readiness', 'chem', 'controls', 'reorder', 'lager', 'academy', 'drivers', 'training', 'stock', 'oil', 'audit', 'standards', 'recipes', 'sops', 'media', 'materials', 'missing', 'users', 'sign'].map((x) => `manage/${x}`);
 const srv = await startServer(); let browser;
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', args: ['--no-sandbox'] });

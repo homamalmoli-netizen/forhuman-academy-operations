@@ -284,6 +284,14 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 | 5 KI-Fotokontrolle | fertig, KI aus | `test/ai-gateway.test.js`, `e2e/zentrale.mjs`; Freigabe nur durch einen Menschen |
 | 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Update einer gefüllten Datenbank `test/migration.test.js`; Handy und Tablet `e2e/tablet.mjs` |
 
+**Paket A5 Beschwerden (01./02.01.2027, Migration 45):**
+- Mitarbeiter wählen Thema und Leserkreis und sehen die Namen der Lesenden vorher: Leitung der Filiale (mit Gesellschafts-Admin), nur Gesellschafts-Admins, oder nur der Betreiber. Geht es um die Leitung, steht die Filiale nicht zur Auswahl. Leitungen melden nach oben, Gesellschafts-Admins nur an den Betreiber.
+- Lesen kann nur der gewählte Kreis; auch der Betreiber sieht nur, was an ihn geht. Fällt ein Kreis weg, liest die nächste Stufe. Die Person kann die Sache an eine höhere Stelle geben, die bisherige verliert dann den Zugang.
+- Hinweise gehen nur an die Lesenden und nennen keinen Inhalt. Das Protokoll nennt weder Filiale noch Person. Nachrichten sind unveränderlich.
+- **Nicht anonym** und nicht verschlüsselt: Wer den Server verwaltet, kann die Datenbank lesen. Das steht auch in der App.
+- **Fachlich offen:** Aufbewahrungsfrist (nach der Kontolöschung bleiben die Texte ohne Kontonamen), Datenschutz-Hinweis, ob das Hinweisgeberschutzgesetz eine eigene Meldestelle verlangt.
+- Tests: `test/complaints.test.js`, `e2e/beschwerde.mjs`.
+
 **Paket A4 Zeiterfassung und Dienstplan ohne Kasse (01.01.2027, Migration 44):**
 - Gilt nur für Filialen, die nicht mit der Kasse verbunden sind. Mit Kasse führt die Kasse beides; hier wird dann nichts gestempelt, nachgetragen oder geplant.
 - Mein Bereich: Arbeit und Pause beginnen und beenden, immer mit Serverzeit. Nach 16 Stunden ohne Ende gilt die Zeit als ungeklärt, die Leitung trägt nach.
