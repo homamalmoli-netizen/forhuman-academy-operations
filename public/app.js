@@ -87,7 +87,7 @@ function shell(content, { tabs = true } = {}) {
   const nav = tabs && S.me ? `<nav class="tabs" aria-label="Navigation">
       <div class="side-brand"><img src="/logo-512.png" alt="ForHuman" width="112" height="112"></div>
       ${tab('#/home', 'home', tr('tab_home'))}${tab('#/shift', 'clip', tr('tab_tasks'))}${tab('#/academy', 'school', tr('tab_academy'))}
-      ${side('#/train', 'list', tr('train_areas'))}${side('#/train/certs', 'award', tr('certificates'))}${side('#/handbook', 'book', tr('handbook'))}${side('#/help', 'help', tr('help_title'))}
+      ${side('#/me', 'user', tr('my_area'))}${side('#/train', 'list', tr('train_areas'))}${side('#/train/certs', 'award', tr('certificates'))}${side('#/handbook', 'book', tr('handbook'))}${side('#/help', 'help', tr('help_title'))}
       ${tab('#/more', 'apps', tr('tab_more'))}
       ${isManager() || isTrainer() || isShiftLead() ? tab('#/manage', 'settings', tr('tab_manage')) : ''}
       <a class="side-cert" href="#/train/certs">${icon('award')}<span>${esc(tr('my_certificates'))}</span>${icon('chev', 'rtl-flip')}</a></nav>` : '';
@@ -445,6 +445,7 @@ async function viewHome() {
       <span class="nc-body"><small>${esc(tr('next_lesson'))}</small><b>${nx ? esc(nx.area.title) : esc(tr('all_certified'))}</b>${nx ? `<span>${nx.level.level} · ${esc(nx.level.label)}</span>` : ''}
       <span class="nc-btn">${esc(tr('start_lesson'))} ${icon('chev', 'rtl-flip')}</span></span></a>
     <div class="tile-grid">
+      ${tile('#/me', 'user', tr('my_area'), tr('my_area_sub'))}
       ${tile('#/train', 'school', tr('tab_academy'), tr('tile_academy_sub'))}
       ${tile('#/welcome', 'shield', tr('health_title'), metro?.assignment ? tr('metro_' + metro.assignment.state) : tr('metro_resources'), '', metro?.assignment && metro.assignment.state !== 'complete' ? 1 : 0)}
       ${tile('#/tasks/daily', 'clip', tr('tab_tasks'), daily ? `${daily.length - tOpen} ${tr('tasks_done_of')} ${daily.length}` : tr('academy_first'), '', tOpen)}
@@ -1324,9 +1325,44 @@ function viewMore() {
   const __seq = renderSeq;
   const b = (href, ic, label) => `<a class="big-btn" href="${href}">${icon(ic)}<span>${esc(label)}</span></a>`;
   render(__seq, `<h1 class="page-title">${icon('dash')} ${esc(tr('tab_more'))}</h1><div class="persona-grid more-grid">
-    ${b('#/goods', 'scan', tr('tab_goods'))}${b('#/daily/early', 'sun', tr('daily_inventory') + ' ' + tr('early_shift'))}${b('#/daily/late', 'moon', tr('daily_inventory') + ' ' + tr('late_shift'))}
+    ${b('#/me', 'user', tr('my_area'))}${b('#/goods', 'scan', tr('tab_goods'))}${b('#/daily/early', 'sun', tr('daily_inventory') + ' ' + tr('early_shift'))}${b('#/daily/late', 'moon', tr('daily_inventory') + ' ' + tr('late_shift'))}
     ${b('#/inventory', 'box', tr('inventory'))}${b('#/oil', 'oil', tr('tab_oil'))}${b('#/marinade', 'prep', tr('marinade'))}${b('#/pest', 'bug', tr('pest_check'))}${b('#/photocontrols', 'camera', tr('pc_title'))}
     ${b('#/controls', 'box', tr('control_lists'))}${b('#/problem/', 'warn', tr('btn_problem'))}${b('#/drive', 'car', tr('drive_title'))}${b('#/drafts', 'cloud', tr('drafts_title'))}</div>`);
+}
+
+// --- Mein Bereich (A1): eigener Dienstplan, eigene Aufgaben, Urlaub -------------------------------
+const VAC_CLS = { requested: 'warn', approved: 'ok', rejected: 'change', withdrawn: '', cancelled: 'change' };
+const fmtDay = (d, lang = S.lang) => new Date(`${d}T12:00:00Z`).toLocaleDateString(SPEECH[lang] || 'de-DE', { timeZone: 'Europe/Berlin', weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', numberingSystem: 'latn', calendar: 'gregory' });
+const fmtClock = (iso) => new Date(iso).toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' });
+const vacRange = (v, lang) => `<bdi>${esc(fmtDay(v.from, lang))}</bdi>${v.to === v.from ? '' : ` – <bdi>${esc(fmtDay(v.to, lang))}</bdi>`}`;
+async function viewMyArea() {
+  const __seq = renderSeq;
+  let d;
+  try { d = await get(`/api/my/area?${qs({ branch: S.branch, lang: S.lang })}`); } catch (e) { return render(__seq, errorBox(e)); }
+  const p = d.shift_plan, several = S.me.branches.length > 1, draft = S.vacDraft || {}; S.vacDraft = null;
+  const shifts = p.shifts.length ? `${p.shifts.map((s) => `<article class="card"><b>${esc(fmtDay(s.date))}</b><br><bdi>${fmtClock(s.starts_at)} – ${fmtClock(s.ends_at)}</bdi>${s.position ? ` · ${esc(s.position)}` : ''}${several ? `<br><small>${esc(s.branch)}</small>` : ''}</article>`).join('')}<p class="note">${esc(tr('my_shifts_state'))} <bdi>${fmtTime(p.fetched_at)}</bdi></p>`
+    : `<p class="note">${esc(tr(p.source === 'pos' ? 'my_shifts_none' : 'my_shifts_off'))}</p>`;
+  const tasks = `${d.tasks.locked ? `<p class="banner">${esc(tr('my_tasks_locked'))}</p>` : ''}${d.tasks.open.length ? `<ul class="plain my-list">${d.tasks.open.map((t) => `<li><a class="ctl-row" href="#/task/${t.id}">${icon(t.icon || 'clip')} <b>${esc(t.title)}</b><span>${esc(tr('shift_' + t.shift))}</span>${t.rework ? `<span class="badge change">${esc(tr('task_rework'))}</span>` : t.overdue ? `<span class="badge warn">${esc(tr('task_late'))}</span>` : ''}</a></li>`).join('')}</ul>` : d.tasks.locked ? '' : `<p class="note">${esc(tr('my_tasks_none'))}</p>`}
+    <p><a href="#/shift">${esc(tr('my_tasks_all'))} →</a></p>`;
+  const v = d.vacation;
+  const form = v.can_request ? `<form data-submit="vacation-new" class="form card"><h3>${esc(tr('vac_new'))}</h3>
+      <label>${esc(tr('vac_from'))}<input name="from" type="date" required min="${d.today}" value="${esc(draft.from || '')}"></label><label>${esc(tr('vac_to'))}<input name="to" type="date" required min="${d.today}" value="${esc(draft.to || '')}"></label>
+      <label>${esc(tr('vac_note'))}<textarea name="note" maxlength="300" rows="2">${esc(draft.note || '')}</textarea></label><p class="note">${esc(tr('vac_note_hint'))}</p><button class="primary">${esc(tr('vac_send'))}</button></form>` : '';
+  const list = v.requests.length ? v.requests.map((x) => `<article class="card vac-row"><p><b>${vacRange(x)}</b> · ${x.days} ${esc(tr('vac_days'))} <span class="badge ${VAC_CLS[x.status]}">${esc(tr('vac_' + x.status))}</span></p>${several ? `<small>${esc(x.branch)}</small>` : ''}
+      ${x.note ? `<p class="note">${esc(x.note)}</p>` : ''}${x.decision_note ? `<p>${esc(tr('vac_reason'))}: ${esc(x.decision_note)}</p>` : ''}${x.status === 'requested' ? `<button class="small secondary" data-action="vacation-withdraw" data-id="${x.id}">${esc(tr('vac_withdraw'))}</button>` : ''}</article>`).join('') : `<p class="note">${esc(tr('vac_none'))}</p>`;
+  render(__seq, `<h1 class="page-title">${icon('user')} ${esc(tr('my_area'))}</h1><h2>${icon('history')} ${esc(tr('my_shifts'))}</h2>${shifts}<h2>${icon('clip')} ${esc(tr('my_tasks'))}</h2>${tasks}<h2 id="vacation">${icon('sun')} ${esc(tr('vacation'))}</h2>${form}${list}`);
+}
+/** Leitung: Urlaubsanträge dieser Filiale */
+async function mVacation() {
+  const { requests } = await get(`/api/vacations?branch=${S.branch}`), ST = { approved: 'genehmigt', rejected: 'abgelehnt', withdrawn: 'zurückgezogen', cancelled: 'zurückgenommen' };
+  const head = (v) => `<p><b>${esc(v.name)}</b> · ${vacRange(v, 'de')} · ${v.days} Kalendertage</p>${v.note ? `<p class="note">${esc(v.note)}</p>` : ''}`;
+  const open = requests.filter((v) => v.status === 'requested'), rest = requests.filter((v) => v.status !== 'requested');
+  return `<h1>${icon('sun')} Urlaub</h1><p class="note">Anspruch und Resttage rechnet die App nicht aus. Genehmigter Urlaub ändert den Dienstplan in der Kasse nicht, die Person bekommt aber keine Aufgaben mehr zugeteilt.</p>
+    <h2>Offene Anträge (${open.length})</h2>${open.map((v) => `<form data-submit="vacation-decide" data-id="${v.id}" data-who="${esc(`${v.name}: ${fmtDay(v.from, 'de')} – ${fmtDay(v.to, 'de')}`)}" class="card form">${head(v)}
+      <p>${v.others_off ? `<b class="bad-text">${v.others_off} ${v.others_off === 1 ? 'andere Person hat' : 'andere Personen haben'} in dieser Zeit Urlaub.</b>` : 'In dieser Zeit hat sonst niemand genehmigten Urlaub.'}${v.planned_shifts ? ` <b class="bad-text">Schon für ${v.planned_shifts} ${v.planned_shifts === 1 ? 'Schicht' : 'Schichten'} eingeplant: Bitte den Dienstplan in der Kasse ändern.</b>` : ''}</p>
+      ${v.can_decide ? `<label>Grund (bei Ablehnung Pflicht)<input name="reason" maxlength="300"></label><div class="grid2"><button class="primary" value="approved">Genehmigen</button><button class="secondary" value="rejected">Ablehnen</button></div>` : '<p class="note">Darüber entscheidet der Betreiber oder der Admin der Gesellschaft.</p>'}</form>`).join('') || '<p class="note">Keine offenen Anträge.</p>'}
+    <h2>Entschieden</h2>${rest.map((v) => `<article class="card">${head(v)}<p><span class="badge ${VAC_CLS[v.status]}">${ST[v.status]}</span>${v.decided_by ? ` ${esc(v.decided_by)}` : ''} · ${fmtTime(v.decided_at)}</p>${v.decision_note ? `<p>Grund: ${esc(v.decision_note)}</p>` : ''}
+      ${v.status === 'approved' && v.can_decide ? `<details><summary>Genehmigung zurücknehmen</summary><form data-submit="vacation-cancel" data-id="${v.id}" class="form"><label>Grund<input name="reason" required maxlength="300"></label><button class="secondary">Zurücknehmen</button></form></details>` : ''}</article>`).join('') || '<p class="note">Noch nichts entschieden.</p>'}`;
 }
 
 // --- Reinigungsplan ------------------------------------------------------------------------
@@ -1476,14 +1512,14 @@ async function viewOil() {
 // --- Leitung ----------------------------------------------------------------------------
 function manageNav(active) {
   const items = [['ops', 'dash', 'Betreiber-Übersicht'], ['dayreport', 'report', 'Tagesbericht'], ['dashboard', 'dash', 'Übersicht'], ['positions', 'store', 'Positionsplan'], ['observe', 'eye', 'Stationscheck'], ['stations', 'star', 'Stationen & Stufen'],
-    ['staff', 'lock', 'Mitarbeiter & Zugänge' + (S.me.registration_pending ? ' (' + S.me.registration_pending + ')' : '')], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Störungen'], ['haccp', 'thermo', 'HACCP & Sperren'], ['inspect', 'shield', 'Inspektion'], ['pestctl', 'bug', 'Schädlingskontrolle'], ['photocontrols','camera',tr('pc_title')], ['devices', 'settings', 'Wartung & Geräte'], ['waste', 'trash', 'Warenverlust'], ['prices', 'box', 'Einkaufspreise'], ['retrain', 'school', 'Nachschulung'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
+    ['staff', 'lock', 'Mitarbeiter & Zugänge' + (S.me.registration_pending ? ' (' + S.me.registration_pending + ')' : '')], ['certs', 'shield', 'Nachweise (§43/METRO)'], ['vacation', 'sun', 'Urlaub'], ['staffing', 'user', 'Besetzung & Verteilung'], ['week', 'report', 'Wochenbericht'], ['daily', 'box', 'Tagesinventur'], ['onboarding', 'shield', 'Einarbeitung'], ['problems', 'warn', 'Störungen'], ['haccp', 'thermo', 'HACCP & Sperren'], ['inspect', 'shield', 'Inspektion'], ['pestctl', 'bug', 'Schädlingskontrolle'], ['photocontrols','camera',tr('pc_title')], ['devices', 'settings', 'Wartung & Geräte'], ['waste', 'trash', 'Warenverlust'], ['prices', 'box', 'Einkaufspreise'], ['retrain', 'school', 'Nachschulung'], ['report', 'report', 'Schichtbericht'], ['templates', 'list', 'Aufgaben-Vorlagen'], ['products', 'history', 'Haltezeiten'],
     ['readiness', 'shield', 'Einarbeitung & Hygiene'], ['chem', 'spray', 'Reinigungsmittel'], ['controls', 'box', 'Kontrolllisten'], ['reorder', 'box', 'Nachbestellliste'], ['lager', 'report', 'Lagerbestand & Reichweite'], ['academy', 'school', 'Schulungsbereiche'], ['drivers', 'car', 'Fahrer & Fahrzeuge'], ['training', 'school', 'Schulung & Freigaben'], ['stock', 'box', 'Bestand & Codes'], ['oil', 'oil', 'Öl-Grenzwerte'], ['audit', 'history', 'Protokoll']];
   if (S.me.is_admin) items.push(['standards', 'star', 'Sollvorgaben Produkte'], ['recipes', 'prep', 'Rezepturen (Marinaden)'], ['sops', 'book', 'Anleitungen (SOP)'], ['media', 'camera', 'Medien (Fotos & Videos)'], ['materials', 'clean', 'Material'], ['missing', 'warn', 'Fehlende Unterlagen'], ['users', 'user', 'Benutzer & Filialen'], ['sign', 'edit', 'Digitale Unterschrift']);
   const allowed = { dashboard: true, staffing: isShiftLead(), week: isShiftLead(), daily: isShiftLead(), onboarding: isTrainer(), positions: isShiftLead(), observe: isTrainer(), stations: isShiftLead() || isTrainer(), training: isTrainer() || isManager() };
   const visible = items.filter(([k]) => isManager() || allowed[k]);
   const GROUPS = [
     ['Überblick', 'dash', ['ops', 'dashboard', 'dayreport', 'report', 'week', 'problems', 'audit']],
-    ['Team & Schulung', 'user', ['staff', 'staffing', 'positions', 'observe', 'stations', 'onboarding', 'readiness', 'training', 'retrain', 'academy', 'certs', 'drivers']],
+    ['Team & Schulung', 'user', ['staff', 'vacation', 'staffing', 'positions', 'observe', 'stations', 'onboarding', 'readiness', 'training', 'retrain', 'academy', 'certs', 'drivers']],
     ['Aufgaben & Inhalte', 'list', ['templates', 'sops', 'media', 'materials', 'standards', 'recipes', 'products', 'missing']],
     ['Ware & Bestellung', 'box', ['daily', 'controls', 'reorder', 'lager', 'stock', 'prices', 'waste']],
     ['Hygiene & Geräte', 'shield', ['haccp', 'pestctl', 'photocontrols', 'inspect', 'chem', 'devices', 'oil']],
@@ -1503,7 +1539,7 @@ function manageNav(active) {
 async function viewManage(sub = 'dashboard', arg) {
   const __seq = renderSeq;
   try {
-    const fn = { photocontrols: photoControlList, haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, lager: mLager, order: mOrder, tpl: mTpl, materials: mMaterials, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers, sign: mSign }[sub] || mDashboard;
+    const fn = { vacation: mVacation, photocontrols: photoControlList, haccp: mHaccp, inspect: mInspect, inspection: mInspection, pestctl: mPestCtl, standards: mStandards, devices: mDevices, device: mDevice, waste: mWaste, prices: mPrices, lager: mLager, order: mOrder, tpl: mTpl, materials: mMaterials, ops: mOps, dayreport: mDayReport, retrain: mRetrain, dashboard: mDashboard, drivers: mDrivers, readiness: mReadiness, chem: mChem, controls: mControls, reorder: mReorder, academy: mAcademy, staff: mStaff, certs: mCerts, staffing: mStaffing, week: mWeek, recipes: mRecipes, daily: mDaily, onboarding: mOnboarding, positions: mPositions, observe: mObserve, stations: mStations, products: mProducts, problems: mProblems, report: mReport, templates: mTemplates, training: mTraining, stock: mStock, oil: mOil, audit: mAudit, sops: mSops, media: mMedia, missing: mMissing, users: mUsers, sign: mSign }[sub] || mDashboard;
     const html = await fn(arg);
     render(__seq, `${manageNav(sub)}<div class="manage">${html}</div>`);
   } catch (e) { render(__seq, `${manageNav(sub)}${errorBox(e)}`); }
@@ -2576,6 +2612,7 @@ async function route() {
   if (!S.branch) return shell('<section class="card">Keiner Filiale zugeordnet. Bitte Betreiber kontaktieren.</section>', { tabs: false });
   switch (a) {
     case 'home': return viewHome();
+    case 'me': return viewMyArea();
     case 'academy': return viewAcademy();
     case 'tasks': return viewTaskList(b);
     case 'myproblems': return viewMyProblems();
@@ -2687,6 +2724,7 @@ document.addEventListener('click', async (ev) => {
     if (A === 'health-upload') { const f = document.getElementById('health-upload'); if (f) { f.elements.type.value = el.dataset.type; f.scrollIntoView({ behavior: 'smooth', block: 'start' }); f.elements.issued_on.focus({ preventScroll: true }); } return; }
     if (A === 'staff-reset') { if (!confirm(`Neuen Code für ${el.dataset.name} erzeugen? Das bisherige Passwort gilt dann nicht mehr.`)) return; const r = await post(`/api/staff/${el.dataset.id}/reset`); S.lastInvite = { name: el.dataset.name, ...r }; S.flash = { type: 'ok', text: 'Neuer Code erstellt – altes Passwort ist ungültig.' }; return route(); }
     if (A === 'staff-active') { await post(`/api/staff/${el.dataset.id}/active`, { active: el.dataset.val === '1' }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
+    if (A === 'vacation-withdraw') { if (!confirm(tr('vac_withdraw_ask'))) return; await post(`/api/my/vacations/${el.dataset.id}/withdraw`); S.flash = { type: 'ok', text: tr('vac_withdrawn') }; return route(); }
     if (A === 'pos-unlink') { if (!confirm(`POS-Verknüpfung von ${el.dataset.name} lösen? Konto und Rollen bleiben, aber der POS-Abgleich ändert und sperrt es nicht mehr.`)) return; await post(`/api/pos/staff/${el.dataset.id}/unlink`); if (S.pos) S.pos.preview = {}; S.flash = { type: 'ok', text: 'POS-Verknüpfung gelöst' }; return route(); }
     if (A === 'presence') { await post('/api/presence', { branch: S.branch, shift: S.shift }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (A === 'task-start') { await post(`/api/tasks/${el.dataset.id}/start`); return route(); }
@@ -3056,6 +3094,9 @@ document.addEventListener('submit', async (ev) => {
       }
       case 'media-edit': await api('PATCH', `/api/admin/media/${form.dataset.id}`, { title: fd.title, source: fd.source, replaces_id: fd.replaces_id }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'media-review': await post(`/api/admin/media/${form.dataset.id}/review`, { approve: submitter?.value === 'approve', no_people: !!fd.no_people, note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
+      case 'vacation-new': { S.vacDraft = fd; await post('/api/my/vacations', { branch: S.branch, from: fd.from, to: fd.to, note: fd.note }); S.vacDraft = null; S.flash = { type: 'ok', text: tr('vac_sent') }; break; }
+      case 'vacation-decide': { const decision = submitter?.value; if (!['approved', 'rejected'].includes(decision)) return; if (!confirm(`${decision === 'approved' ? 'Genehmigen' : 'Ablehnen'}?\n\n${form.dataset.who}`)) return; await post(`/api/vacations/${form.dataset.id}/decide`, { decision, reason: fd.reason }); S.flash = { type: 'ok', text: decision === 'approved' ? 'Urlaub genehmigt.' : 'Urlaub abgelehnt.' }; break; }
+      case 'vacation-cancel': await post(`/api/vacations/${form.dataset.id}/cancel`, { reason: fd.reason }); S.flash = { type: 'ok', text: 'Genehmigung zurückgenommen.' }; break;
       case 'user-new': await post('/api/admin/users', { username: fd.username, display_name: fd.display_name, password: fd.password, memberships: [{ branch_id: Number(fd.branch_id), role: fd.role }], ...(fd.emergency ? { emergency: true } : {}) }); S.flash = { type: 'ok', text: `${tr('saved')} ${fd.username}: ${form.elements.branch_id.selectedOptions[0].text.trim()}` }; break;
       case 'inventory': {
         const lines = Object.entries(fd).filter(([k, v]) => k.startsWith('c') && v !== '').map(([k, v]) => ({ item_id: Number(k.slice(1)), counted: v }));

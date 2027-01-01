@@ -18,6 +18,7 @@ import { registerOil, oilStatus, ensureOilTemplates, oilChangeDue } from './oil.
 import { registerAssign, autoAssign, shiftCandidates } from './assign.js';
 import { registerSelfRegistration } from './registration.js';
 import { registerMetro } from './metro.js';
+import { registerMyArea } from './my-area.js';
 import { registerAccounts, certStatus, assertStaffNotInPos } from './accounts.js';
 import { registerTraining } from './training.js';
 import { registerControls, seedControls, berlinToUtc } from './controls.js';
@@ -1268,6 +1269,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerAccounts({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound, notify });
   registerTraining({ route, db, needUser, needBranch, needAdmin, HttpError, bad, notFound });
   const { notify: ctlNotify } = registerControls({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch });
+  registerMyArea({ route, db, needUser, needBranch, lang, HttpError, bad, notFound, notify: ctlNotify });
   registerStock({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, SEC_HEADERS });
   registerPurchasing({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError });
   registerReadiness({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify });

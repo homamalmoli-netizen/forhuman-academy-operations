@@ -1656,6 +1656,23 @@ const MIGRATIONS = [
   DELETE FROM sessions WHERE user_id IN (SELECT user_id FROM konten_42);
   UPDATE users SET password_hash = NULL WHERE password_hash IS NOT NULL AND id IN (SELECT user_id FROM konten_42);
   DROP TABLE temp.firma_42; DROP TABLE temp.belegt_42; DROP TABLE temp.konten_42;`,
+  // 43: Urlaubsanträge (Paket A1)
+  `CREATE TABLE vacation_requests (
+    id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    from_date TEXT NOT NULL,
+    to_date TEXT NOT NULL CHECK (to_date >= from_date),
+    note TEXT,
+    status TEXT NOT NULL DEFAULT 'requested' CHECK (status IN ('requested','approved','rejected','withdrawn','cancelled')),
+    decision_note TEXT,
+    decided_by INTEGER REFERENCES users(id),
+    decided_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    CHECK (decided_by IS NULL OR decided_by <> user_id)
+  );
+  CREATE INDEX vacation_user ON vacation_requests(user_id, from_date);
+  CREATE INDEX vacation_branch ON vacation_requests(branch_id, status, from_date);`,
 ];
 
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */

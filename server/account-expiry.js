@@ -57,6 +57,7 @@ export function deleteExpiredAccounts(db, uploadDir, now = new Date()) {
         removeName(db, id, display_name);
         for (const table of ['sessions', 'invites', 'memberships', 'staff_registrations']) db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id);
         db.prepare('DELETE FROM notifications WHERE user_id = ?').run(id);
+        db.prepare('UPDATE vacation_requests SET note = NULL, decision_note = NULL WHERE user_id = ?').run(id); // die Tage bleiben, ohne Namen und Texte
         db.prepare('UPDATE metro_assignments SET cancelled_at = ? WHERE user_id = ? AND cancelled_at IS NULL').run(now.toISOString(), id);
         let username = `geloescht-${id}`;
         for (let n = 2; db.prepare('SELECT 1 FROM users WHERE username = ? COLLATE NOCASE AND id <> ?').get(username, id); n++) username = `geloescht-${id}-${n}`;
