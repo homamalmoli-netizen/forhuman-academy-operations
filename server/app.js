@@ -1128,6 +1128,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     if (!/^[a-z0-9._-]{3,40}$/i.test(username || '')) throw bad('username', 'Benutzername: 3–40 Zeichen a-z 0-9 . _ -');
     if (String(password || '').length < 10) throw bad('password', 'Passwort mindestens 10 Zeichen');
     if (!String(display_name || '').trim()) throw bad('display_name');
+    if (!Array.isArray(memberships)) throw bad('membership');
     if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) throw new HttpError(409, 'duplicate', 'Benutzer existiert');
     return tx(db, () => {
       const id = Number(db.prepare('INSERT INTO users (username, display_name, password_hash, must_change_password, created_by) VALUES (?,?,?,1,?)').run(username, String(display_name).slice(0, 80), hashPassword(password), a.id).lastInsertRowid);

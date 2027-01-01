@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 const FOREIGN_LOGIN = `CREATE TEMP TABLE spur_41 (user_id INTEGER NOT NULL, branch_id INTEGER NOT NULL);
   INSERT INTO spur_41 SELECT DISTINCT CAST(entity_id AS INTEGER), branch_id FROM audit_log WHERE entity = 'user' AND entity_id IS NOT NULL AND branch_id IS NOT NULL;
   INSERT INTO spur_41 SELECT json_extract(payload, '$.user_id'), branch_id FROM audit_log WHERE action = 'registration_approved' AND branch_id IS NOT NULL AND json_extract(payload, '$.user_id') IS NOT NULL;
-  INSERT INTO spur_41 SELECT CAST(a.entity_id AS INTEGER), CAST(json_extract(j.value, '$.branch_id') AS INTEGER) FROM audit_log a, json_each(a.payload, '$.memberships') j WHERE a.entity = 'user' AND a.action = 'create' AND a.entity_id IS NOT NULL AND json_extract(j.value, '$.branch_id') IS NOT NULL;
+  INSERT INTO spur_41 SELECT CAST(a.entity_id AS INTEGER), CAST(json_extract(j.value, '$.branch_id') AS INTEGER) FROM audit_log a, json_each(CASE WHEN json_type(a.payload, '$.memberships') = 'array' THEN json_extract(a.payload, '$.memberships') ELSE '[]' END) j WHERE a.entity = 'user' AND a.action = 'create' AND a.entity_id IS NOT NULL AND json_extract(j.value, '$.branch_id') IS NOT NULL;
   INSERT INTO spur_41 SELECT json_extract(j.value, '$.id'), json_extract(j.value, '$.branch') FROM audit_log a, json_each(a.payload, '$.role_changes') j WHERE a.action = 'pos_staff_sync' AND json_extract(j.value, '$.id') IS NOT NULL AND json_extract(j.value, '$.branch') IS NOT NULL;
   INSERT INTO spur_41 SELECT user_id, branch_id FROM memberships;
   CREATE TEMP TABLE gewechselt_41 AS SELECT DISTINCT CAST(entity_id AS INTEGER) AS branch_id FROM audit_log WHERE action = 'branch_company' AND json_extract(payload, '$.from') <> json_extract(payload, '$.to');

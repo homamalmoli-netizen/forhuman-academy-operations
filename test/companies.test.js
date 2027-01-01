@@ -453,13 +453,15 @@ test('Altbestand mit lückenhaftem Protokoll: jede Spur einer anderen Gesellscha
   inB(9107, 'luecke.reset.aus.a'); log('reset_password', 'user', 9107, null, {}, 9090);
   konto(9108, 'luecke.ohne.herkunft'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9108,901,'employee')").run(); log('set_roles', 'user', 9108, 901, { roles: ['employee'] }); // keine Spur, woher das Konto kommt
   konto(9109, 'luecke.ohne.rolle.angelegt'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9109,901,'employee')").run(); log('create', 'user', 9109, null, { memberships: [] });
+  inB(9110, 'luecke.angelegt.von.a'); db.prepare('UPDATE users SET created_by = 9090 WHERE id = 9110').run();
+  log('create', 'user', 9001, null, { memberships: '' }); // alte Schnittstelle nahm auch Nicht-Listen an: darf das Update nicht stoppen
   inB(9111, 'bleibt.angelegt'); log('company_admin_add', 'company', 2, null, { user_id: 9111 }); log('company_admin_remove', 'company', 2, null, { user_id: 9111 }); log('presence', 'user', 9111, 901, {}, 9111); log('login', 'user', 9111, null, {}, 9111);
   konto(9112, 'bleibt.pos'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9112,901,'employee')").run(); db.prepare("UPDATE users SET pos_company_id = 2, pos_staff_ref = 'ref-fiktiv' WHERE id = 9112").run();
   konto(9113, 'bleibt.registriert'); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (9113,901,'employee')").run(); log('registration_approved', 'staff_registration', 5, 901, { user_id: 9113, role: 'employee' });
   const zugang = () => db.prepare('SELECT id, password_hash IS NOT NULL AS pw, (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id) AS s, (SELECT COUNT(*) FROM invites i WHERE i.user_id = u.id AND i.used_at IS NULL) AS c FROM users u WHERE id BETWEEN 9001 AND 9199 ORDER BY id').all().map((r) => [r.id, r.pw, r.s, r.c]);
   // Stand 41 lief evtl. schon; danach die Folgemigration
   db.close(); db = openDb(file, { upTo: 41 }); db.close(); db = openDb(file);
-  const weg = [9101, 9102, 9103, 9104, 9105, 9106, 9107, 9108, 9109], bleibt = [9001, 9090, 9111, 9112, 9113];
+  const weg = [9101, 9102, 9103, 9104, 9105, 9106, 9107, 9108, 9109, 9110], bleibt = [9001, 9090, 9111, 9112, 9113];
   assert.deepEqual(zugang(), [...weg, ...bleibt].sort((a, b) => a - b).map((i) => (weg.includes(i) ? [i, 0, 0, 0] : [i, 1, 1, 1])));
   const app = createApp({ db, demo: false, uploadDir: mkdtempSync(join(tmpdir(), 'fh-alt5-u-')), publicDir: join(process.cwd(), 'public'), sharedDir: join(process.cwd(), 'shared'), log: () => {} }), server = createServer(app); await new Promise((r) => server.listen(0, '127.0.0.1', r));
   try {
@@ -476,6 +478,7 @@ test('Gesellschafts-Admin: Recht und Protokolleintrag werden nur zusammen gespei
   try {
     const admin = await srv.client().as('admin'), uid = srv.db.prepare("SELECT id FROM users WHERE username = 'demo.mitarbeiter.halle'").get().id, ist = () => srv.db.prepare('SELECT COUNT(*) AS n FROM company_admins WHERE user_id = ?').get(uid).n;
     const stoer = (a) => srv.db.exec(`CREATE TEMP TRIGGER stoer BEFORE INSERT ON main.audit_log WHEN NEW.action = '${a}' BEGIN SELECT RAISE(ABORT, 'Test: Protokoll nicht schreibbar'); END`), frei = () => srv.db.exec('DROP TRIGGER temp.stoer');
+    for (const memberships of ['', 'x', {}]) assert.equal((await admin.post('/api/admin/users', { username: 'keine.liste', display_name: 'Fiktiv', password: 'start-passwort-1', memberships })).status, 400);
     stoer('company_admin_add'); assert.equal((await admin.req('PUT', `/api/companies/1/admins/${uid}`)).status, 500); assert.equal(ist(), 0); frei();
     assert.equal((await admin.req('PUT', `/api/companies/1/admins/${uid}`)).status, 200); assert.equal(ist(), 1);
     stoer('company_admin_remove'); assert.equal((await admin.req('DELETE', `/api/companies/1/admins/${uid}`)).status, 500); assert.equal(ist(), 1); frei();
