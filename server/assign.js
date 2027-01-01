@@ -6,6 +6,7 @@ import { tx, audit } from './db.js';
 import { workGate } from './readiness.js';
 import { berlinDate, qualification, addDays, generateTasks } from './app.js';
 import { can } from './auth.js';
+import { onVacation } from './my-area.js';
 import { stationAccess } from './stations.js';
 import { isoWeek, isoWeekday } from './inventory.js';
 import { dailyStatus } from './daily.js';
@@ -33,7 +34,9 @@ export function shiftCandidates(db, branchId, date, shift) {
     WHERE p.branch_id = ? AND p.work_date = ? AND p.shift = ?`).all(branchId, date, shift).map((r) => r.user_id);
   const pres = db.prepare('SELECT user_id, status FROM shift_presence WHERE branch_id = ? AND work_date = ? AND shift = ?').all(branchId, date, shift);
   const absent = new Set(pres.filter((p) => p.status === 'absent').map((p) => p.user_id));
-  const ids = new Set([...fromPlan, ...plannedByPos(db, branchId, date, shift), ...pres.filter((p) => p.status === 'present').map((p) => p.user_id)]);
+  // Genehmigter Urlaub schließt aus, außer die Person ist ausdrücklich als anwesend eingetragen
+  const planned = [...fromPlan, ...plannedByPos(db, branchId, date, shift)].filter((id) => !onVacation(db, id, date));
+  const ids = new Set([...planned, ...pres.filter((p) => p.status === 'present').map((p) => p.user_id)]);
   return [...ids].filter((id) => !absent.has(id));
 }
 
