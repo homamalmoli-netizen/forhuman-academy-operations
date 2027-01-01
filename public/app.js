@@ -434,7 +434,6 @@ async function viewHome() {
     <span class="tile-txt"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${badge ? `<span class="tile-badge">${badge}</span>` : ''}<span class="tile-go">${go}</span></a>`;
   render(__seq, `<section class="home-hero">
       <div class="hh-text"><h1>${esc(tr('welcome_name'))}, ${esc(first)}!</h1><p>${esc(tr('academy_hero_sub'))}</p><span class="hh-line"></span></div>
-      <div class="ring" data-p="${pct}"><b>${pct}%</b><span>${esc(tr('learning_progress'))}</span></div>
       <div class="hh-art" aria-hidden="true">${icon('school')}</div>
     </section>
     <section class="prog-card"><div class="pc-head"><h2>${esc(tr('your_progress'))}</h2><b>${pct} %</b></div><span class="bar thick"><i data-w="${pct}"></i></span>
@@ -1580,7 +1579,7 @@ function manageNav(active) {
   const rest = visible.filter(([k]) => !used.has(k)).map(([k]) => k);
   const groups = [...GROUPS, ['Weitere', 'apps', rest]].map(([title, gi, keys]) => [title, gi, keys.filter((k) => byKey[k])]).filter((g) => g[2].length);
   const cur = byKey[active];
-  const open = !cur || (active === 'dashboard' && window.matchMedia('(min-width: 900px)').matches);
+  const open = !cur; // geschlossen: die Zahlen des Tages stehen sofort oben, das Menü ist einen Klick entfernt
   return `<details class="mgr-menu" ${open ? 'open' : ''}><summary>${icon('apps')}<span><small>Leitung</small><b>${cur ? esc(cur[2]) : 'Bereiche'}</b></span><span class="mm-hint">Alle Bereiche</span></summary>
     <div class="mm-groups">${groups.map(([title, gi, keys]) => `<section class="mm-group"><h3>${icon(gi)} ${title}</h3><div class="mm-links">${keys.map((k) => { const [, ic, l] = byKey[k];
       return `<a href="#/manage/${k}" class="${active === k ? 'on' : ''}">${icon(ic)}<span>${l}</span></a>`; }).join('')}</div></section>`).join('')}</div></details>`;
@@ -1599,7 +1598,7 @@ const SHIFT_DE = { open: 'Öffnung', run: 'Betrieb', close: 'Schließung' };
 const STATUS_DE = { open: 'offen', done: 'erledigt', problem: 'Problem', rework: 'Nacharbeit', approved: 'freigegeben' };
 async function mDashboard() {
   const list = await get(`/api/dashboard?branch=${S.branch}`);
-  return list.map((d) => `<h1>${icon('store')} ${esc(d.branch.name)} · ${esc(d.date)}</h1>
+  return list.map((d) => `<h1 class="page-title">${icon('store')} ${esc(d.branch.name)} <small class="pt-date">${esc(fmtDay(d.date, 'de'))}</small></h1>
     <div class="stats">
       ${['open', 'run', 'close'].map((s) => { const x = d.shifts[s] || { open: 0, done: 0, problem: 0 }; return `<article class="stat"><small>${SHIFT_DE[s]}</small><b>${x.done}/${x.open + x.done + x.problem}</b><span>${x.open} offen · ${x.problem} Problem</span></article>`; }).join('')}
       <article class="stat ${d.overdue ? 'bad' : ''}"><small>Überfällig</small><b>${d.overdue}</b><span>aus Vortagen</span></article>
@@ -2015,7 +2014,7 @@ async function mPositions(arg) {
   if (!planDraft || planDraft.key !== key) planDraft = { key, shift: sh, list: d.stations.flatMap((s) => s.assigned.map((a) => ({ station_id: s.id, user_id: a.user_id, training: a.training }))) };
   planDraft.data = d;
   const name = (id) => d.staff.find((p) => p.id === id)?.display_name || '?';
-  return `<h1>${icon('store')} Positionsplan · ${esc(d.date)}</h1>
+  return `<h1>${icon('store')} Positionsplan · ${esc(fmtDay(d.date, 'de'))}</h1>
     <div class="segs">${['open', 'run', 'close'].map((s) => `<a class="seg ${s === sh ? 'on' : ''}" href="#/manage/positions/${s}">${SHIFT_DE[s]}</a>`).join('')}</div>
     <p class="note">Nur Personen mit bestandenem Stationscheck. Neue Leute nur als „Einarbeitung“ zusammen mit einer freigegebenen Person.${d.updated_at ? ' Zuletzt gespeichert: ' + fmtTime(d.updated_at) : ' Noch nicht gespeichert.'}</p>
     <div class="plan">${d.stations.map((s) => { const here = planDraft.list.filter((a) => a.station_id === s.id);
@@ -2215,7 +2214,7 @@ async function mOps() {
   const d = await get('/api/ops/overview');
   const k = (label, v, bad) => `<article class="stat ${v && bad ? 'bad' : ''}"><small>${label}</small><b>${v}</b></article>`;
   const rows = [...d.branches].sort((a, b) => (a.branch.company || '').localeCompare(b.branch.company || '', 'de') || a.branch.name.localeCompare(b.branch.name, 'de')), several = new Set(rows.map((b) => b.branch.company)).size > 1; let co;
-  return `<h1>${icon('dash')} Betreiber-Übersicht · ${esc(d.date)}</h1><p class="note">Alle Filialen im Vergleich. Rot = braucht Aufmerksamkeit.</p>
+  return `<h1>${icon('dash')} Betreiber-Übersicht · ${esc(fmtDay(d.date, 'de'))}</h1><p class="note">Alle Filialen im Vergleich. Rot = braucht Aufmerksamkeit.</p>
     ${rows.map((b) => `${several && b.branch.company !== co ? `<h2 class="ops-company">${esc((co = b.branch.company) || 'Ohne Gesellschaft')}</h2>` : ''}<section class="card ops-branch"><h2>${esc(b.branch.name)}</h2>
       <div class="stats">${k('Aufgaben heute', `${b.tasks_done}/${b.tasks}`, 0)}${k('Überfällig', b.tasks_overdue, 1)}${k('Kontrollen verpasst', b.controls_missed, 1)}
         ${k('Störungen offen', b.problems_open, 0)}${k('davon überfällig', b.problems_overdue, 1)}${k('kritisch', b.problems_critical, 1)}

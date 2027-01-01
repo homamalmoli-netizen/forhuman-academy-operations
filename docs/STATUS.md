@@ -1,5 +1,7 @@
 # Umsetzungsstand und offene Punkte (ehrlich)
 
+**01.01.2027 – Design 5 (Entwurf, setzt auf #57 auf):** gleiche Farben wie das Digital Office, weniger Rot, keine getrennten Wörter in Kacheln, Leitungs-Menü eingeklappt, deutsches Datum. Nur Oberfläche.
+
 Stand dieses Pull Requests. „Umgesetzt“ heißt: programmiert **und** durch automatische Tests abgedeckt (`npm test`, `npm run e2e`).
 
 ## Umgesetzt und getestet
