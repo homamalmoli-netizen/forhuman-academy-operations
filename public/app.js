@@ -1382,7 +1382,7 @@ const hintList = (h) => (h?.length ? `<p class="bad-text">${h.map((x) => esc(HIN
 const berlinToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' });
 const plusDays = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const timeFields = (e = {}) => `<div class="grid2"><label>Datum (Beginn)<input name="date" type="date" required max="${berlinToday()}" value="${esc(e.date || '')}"></label><label>Pause (Minuten)<input name="break_minutes" type="number" inputmode="numeric" min="0" max="900" required value="${e.break_minutes ?? 0}"></label>
-      <label>Beginn<input name="start" type="time" required value="${e.started_at ? fmtClock(e.started_at) : ''}"></label><label>Ende<input name="end" type="time" required value="${e.ended_at ? fmtClock(e.ended_at) : ''}"></label></div><label>Grund<input name="reason" required minlength="3" maxlength="300"></label>`;
+      <label>Beginn<input name="start" type="time" required value="${e.started_at ? fmtClock(e.started_at) : ''}"></label><label>Ende<input name="end" type="time" required value="${e.ended_at ? fmtClock(e.ended_at) : ''}"></label></div><p class="note">In der Nacht der Zeitumstellung im Herbst gilt eine neu eingetragene Uhrzeit zwischen 2 und 3 Uhr als die zweite (Winterzeit).</p><label>Grund<input name="reason" required minlength="3" maxlength="300"></label>`;
 /** Leitung: Arbeitszeiten eines Monats */
 async function mTime(arg) {
   const d = await get(`/api/time?${qs({ branch: S.branch, month: /^\d{4}-\d{2}$/.test(arg || '') ? arg : '' })}`);

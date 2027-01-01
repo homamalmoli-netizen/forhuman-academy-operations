@@ -118,7 +118,10 @@ test('Gesperrte Person im Plan hält die Aufgabenverteilung nicht auf; Altschich
   const trainer = uid('demo.trainer'), rolle = (u, b) => db.prepare("INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,'employee')").run(u, b); rolle(trainer, HALLE);
   const neu = (c, b, mehr) => c.post('/api/plan/shifts', { branch: b, user_id: id, date: tag(2), start: '08:00', end: '16:00', ...mehr });
   await neu(m, HALLE); await neu(m, HALLE, { user_id: trainer, start: '11:00', end: '20:00' }); await m.post('/api/plan/publish', { branch: HALLE, week: tag(2) }); assert.deepEqual(shiftCandidates(db, HALLE, tag(2), 'open'), [id]);
-  db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(id); assert.deepEqual(shiftCandidates(db, HALLE, tag(2), 'open'), [trainer]); assert.equal(typeof autoAssign, 'function'); db.prepare('UPDATE users SET active = 1 WHERE id = ?').run(id);
+  db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(id); assert.deepEqual(shiftCandidates(db, HALLE, tag(2), 'open'), [trainer]); 
+  await m.get(`/api/shift/next?branch=${HALLE}&shift=open`); db.prepare("INSERT OR IGNORE INTO task_occurrences (template_id, branch_id, shift, work_date, position) SELECT id, branch_id, shift, ?, position FROM task_templates WHERE branch_id = ? AND shift = 'open' AND active = 1").run(tag(2), HALLE); assert.ok(autoAssign(db, HALLE, tag(2), 'open', () => {}).active);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM task_occurrences WHERE work_date = ? AND assigned_to = ?').get(tag(2), id).n, 0);
+  db.prepare('UPDATE users SET active = 1 WHERE id = ?').run(id);
   // Halle bekommt die Kasse: Der alte Plan dort sperrt Leuna nicht mehr, die Schicht aus der Kasse schon
   rolle(id, LEUNA); assert.equal((await neu(ml, LEUNA, { start: '10:00', end: '12:00' })).data.error, 'plan_overlap'); kasse(true); const r = await neu(ml, LEUNA, { start: '10:00', end: '12:00' }); assert.equal(r.status, 200, JSON.stringify(r.data));
   db.prepare("INSERT INTO pos_shifts (company_id, branch_id, user_id, starts_at, ends_at, position, fetched_at) VALUES (1,?,?,?,?,'x','2027-01-01T08:00:00.000Z')").run(HALLE, id, berlinToUtc(tag(3), '10:00').toISOString(), berlinToUtc(tag(3), '16:00').toISOString());
@@ -130,6 +133,9 @@ test('Korrektur ändert nur, was geändert wurde: Sekunden, doppelte Stunde und 
   const row = (nr) => ({ ...db.prepare('SELECT started_at a, ended_at b, break_minutes p FROM time_entries WHERE id = ?').get(nr) }), aend = (nr, x) => m.post(`/api/time/${nr}/correct`, { reason: 'Pause ergänzt', ...x });
   const herbst = rein('2026-10-25T00:30:00.000Z', '2026-10-25T07:00:00.000Z'); assert.equal((await aend(herbst, { date: '2026-10-25', start: '02:30', end: '08:00', break_minutes: 10 })).status, 200); assert.deepEqual(row(herbst), { a: '2026-10-25T00:30:00.000Z', b: '2026-10-25T07:00:00.000Z', p: 10 });
   rein('2026-11-02T07:00:00.000Z', '2026-11-02T11:00:20.000Z'); const zwei = rein('2026-11-02T11:00:40.000Z', '2026-11-02T15:00:10.000Z'); assert.equal((await aend(zwei, { date: '2026-11-02', start: '12:00', end: '16:00', break_minutes: 5 })).status, 200, 'gleiche Minute ist keine Überschneidung');
+  // Nur Beginn oder nur Ende geändert: die andere Seite behält ihre Sekunden
+  const halb = rein('2026-11-05T07:00:11.000Z', '2026-11-05T11:00:22.000Z'); await aend(halb, { date: '2026-11-05', start: '07:30', end: '12:00', break_minutes: 0 }); assert.deepEqual([row(halb).a, row(halb).b], ['2026-11-05T06:30:00.000Z', '2026-11-05T11:00:22.000Z']);
+  const ende = rein('2026-11-06T07:00:11.000Z', '2026-11-06T11:00:22.000Z'); await aend(ende, { date: '2026-11-06', start: '08:00', end: '12:30', break_minutes: 0 }); assert.deepEqual([row(ende).a, row(ende).b], ['2026-11-06T07:00:11.000Z', '2026-11-06T11:30:00.000Z']);
   const kurz = rein('2026-11-03T07:00:00.000Z', '2026-11-03T14:30:00.000Z', [0, 1, 2].map((n) => [`2026-11-03T0${8 + n > 9 ? '9' : 8 + n}:${n === 2 ? 30 : '00'}:00.000Z`, `2026-11-03T0${8 + n > 9 ? '9' : 8 + n}:${n === 2 ? 40 : 10}:00.000Z`]));
   await aend(kurz, { date: '2026-11-03', start: '08:00', end: '15:20', break_minutes: 30 }); assert.equal(row(kurz).p, null); assert.deepEqual((await m.get(`/api/time?branch=${HALLE}&month=2026-11`)).data.people[0].hints['2026-11-03'], ['break30'], 'drei kurze Pausen bleiben kurze Pausen');
 }));
@@ -145,3 +151,21 @@ test('Oberfläche: kein Knopf und kein Formular ist doppelt belegt', async () =>
   const { readFileSync } = await import('node:fs'), js = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   for (const [was, re] of [['Knopf', /if \(A === '([^']+)'\)/g], ['Formular', /^ +case '([a-z-]+)':/gm]]) { const t = [...(was === 'Formular' ? js.slice(js.indexOf("document.addEventListener('submit'")) : js).matchAll(re)].map((x) => x[1]); assert.deepEqual(t.filter((x, i) => t.indexOf(x) !== i), [], was); }
 });
+
+test('Nachtragen und Ändern gehen auch ohne vorheriges Ansehen; Austritt, ausgetretene Person im Plan, geschlossene Filiale, Meldung mit altem Tag', mit(async ({ db, e, m, ml, uid, id }) => {
+  const start = () => e.post('/api/my/time', { action: 'start', branch: HALLE }), nach = () => m.post('/api/time', { branch: HALLE, user_id: id, date: tag(-1), start: '10:00', end: '10:30', reason: 'Nachtrag' });
+  await start(); zurueck(db, 60); assert.equal((await nach()).status, 200); await start(); zurueck(db, 24 * 9); const offen = db.prepare("SELECT id FROM time_entries WHERE state = 'open'").get().id; assert.equal((await m.post(`/api/time/${offen}/void`, { reason: 'Versehen' })).status, 200);
+  await start(); const rollen = db.prepare('SELECT branch_id b, role r FROM memberships WHERE user_id = ?').all(id), weg = () => db.prepare('DELETE FROM memberships WHERE user_id = ?').run(id), da = () => { for (const x of rollen) db.prepare('INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(id, x.b, x.r); };
+  weg(); sweepForgotten(db); assert.equal(db.prepare("SELECT COUNT(*) n FROM time_entries WHERE state = 'open'").get().n, 0); da();
+  const schicht = (c, b, mehr) => c.post('/api/plan/shifts', { branch: b, user_id: id, date: tag(2), start: '08:00', end: '16:00', ...mehr }), nr = (await schicht(m, HALLE)).data.id; await m.post('/api/plan/publish', { branch: HALLE, week: tag(2) });
+  weg(); assert.deepEqual(shiftCandidates(db, HALLE, tag(2), 'run'), []); da();
+  db.prepare("INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,'employee')").run(id, LEUNA); db.prepare('UPDATE branches SET active = 0 WHERE id = ?').run(HALLE); assert.equal((await schicht(ml, LEUNA, { start: '10:00', end: '12:00' })).status, 200); db.prepare('UPDATE branches SET active = 1 WHERE id = ?').run(HALLE);
+  const andere = uid('demo.schichtfuehrer.halle'); assert.equal((await schicht(m, HALLE, { id: nr, user_id: andere, date: tag(4) })).status, 200); const meld = (u) => db.prepare("SELECT message t FROM notifications WHERE kind = 'plan' AND user_id = ? ORDER BY id DESC LIMIT 1").get(u).t, d = (n) => tag(n).split('-').reverse().join('.');
+  assert.ok(meld(id).includes(d(2)), 'alter Tag für die bisherige Person'); assert.ok(meld(andere).includes(d(4)));
+}));
+
+test('Der Dienstplan bleibt auch nach drei Jahren schnell', mit(async ({ db, m, id }) => {
+  const ein = db.prepare('INSERT INTO academy_shifts (branch_id, user_id, starts_at, ends_at, published, updated_by, updated_at) VALUES (?,?,?,?,1,?,?)'), leute = db.prepare('SELECT id FROM users WHERE active = 1').all().map((u) => u.id);
+  db.exec('BEGIN'); for (const u of leute) for (let n = -1095; n < 8; n++) ein.run(HALLE, u, `${tag(n)}T08:00:00.000Z`, `${tag(n)}T15:00:00.000Z`, id, '2027-01-01T08:00:00.000Z'); db.exec('COMMIT');
+  const t = Date.now(), r = await m.get(`/api/plan?branch=${HALLE}&week=${tag(0)}`); assert.ok(r.data.shifts.length > 30); assert.ok(Date.now() - t < 1000, `${Date.now() - t} ms`);
+}));

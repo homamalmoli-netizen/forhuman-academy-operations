@@ -43,7 +43,7 @@ export function registerMyArea({ route, db, needUser, needBranch, lang, HttpErro
     const pos = planMode(db, branch) === 'pos';
     const shifts = db.prepare(`SELECT s.branch_id, b.name AS branch, s.starts_at, s.ends_at, s.position, s.fetched_at FROM pos_shifts s JOIN branches b ON b.id = s.branch_id AND b.company_id = s.company_id AND b.active = 1
       JOIN pos_connections p ON p.company_id = s.company_id AND p.enabled = 1 WHERE s.user_id = ? AND s.ends_at > ? ORDER BY s.starts_at, s.id`).all(u.id, now())
-      .concat(academyShiftsOf(db, u.id).filter((s) => s.ends_at > now())).sort((a, b) => a.starts_at.localeCompare(b.starts_at))
+      .concat(academyShiftsOf(db, u.id, now())).sort((a, b) => a.starts_at.localeCompare(b.starts_at))
       .filter((s) => branches.has(s.branch_id) && berlinDate(new Date(s.starts_at)) < addDays(today, AHEAD_DAYS));
     const gates = {}, open = [];
     for (const t of db.prepare(`SELECT o.id, o.shift, o.work_date, o.status, t.title, t.icon FROM task_occurrences o JOIN task_templates t ON t.id = o.template_id
@@ -105,7 +105,7 @@ export function registerMyArea({ route, db, needUser, needBranch, lang, HttpErro
     return { today, requests: rows.map((v) => { const ok = mayDecide(u, v); return { ...mineView(v), ...(ok ? {} : { note: null, decision_note: null }), name: v.name, decided_by: v.decided_name, can_decide: ok,
       // Wer fehlt in der Zeit noch, und ist die Person schon eingeplant?
       ...(v.status === 'requested' ? { others_off: off.get(branch, branch, v.user_id, v.to_date, v.from_date).n, plan_complete: !!planUntil && planUntil >= v.to_date,
-        planned_shifts: [...plan.all(v.user_id), ...academyShiftsOf(db, v.user_id, true)].filter((s) => berlinDate(new Date(s.starts_at)) <= v.to_date && last(s.ends_at) >= v.from_date).length } : {}) }; }) };
+        planned_shifts: [...plan.all(v.user_id), ...academyShiftsOf(db, v.user_id, `${addDays(v.from_date, -2)}T00:00:00.000Z`, true)].filter((s) => berlinDate(new Date(s.starts_at)) <= v.to_date && last(s.ends_at) >= v.from_date).length } : {}) }; }) };
   });
 
   const range = (v) => [v.from_date, v.to_date].map((d) => d.split('-').reverse().join('.')).join(' – ');

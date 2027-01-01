@@ -19,11 +19,11 @@ export const planMode = (db, branchId) => (db.prepare('SELECT 1 FROM branches b 
 export const plannedByAcademy = (db, branchId, date) => (planMode(db, branchId) === 'pos' ? [] : db.prepare('SELECT s.user_id, s.starts_at, s.ends_at FROM academy_shifts s JOIN users u ON u.id = s.user_id AND u.active = 1 WHERE s.branch_id = ? AND s.published = 1 AND s.starts_at >= ? AND s.starts_at < ? AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = s.user_id AND m.branch_id = s.branch_id)')
   .all(branchId, berlinToUtc(date, '00:00').toISOString(), berlinToUtc(addDays(date, 1), '00:00').toISOString()));
 /** Alle Schichten einer Person aus der Academy; drafts = auch noch nicht veröffentlichte */
-export const academyShiftsOf = (db, userId, drafts = false) => db.prepare(`SELECT s.branch_id, b.name AS branch, s.starts_at, s.ends_at, s.position FROM academy_shifts s JOIN branches b ON b.id = s.branch_id AND b.active = 1 WHERE s.user_id = ? ${drafts ? '' : 'AND s.published = 1'} ORDER BY s.starts_at`)
-  .all(userId).filter((s) => planMode(db, s.branch_id) === 'own');
-/** Alle geltenden Schichten einer Person außer einer: eigener Plan (nur Filialen, die hier planen) und Kasse (nur verbundene Filialen) */
-const busy = (db, userId, except = 0) => db.prepare('SELECT s.branch_id, s.starts_at, s.ends_at FROM academy_shifts s JOIN branches b ON b.id = s.branch_id AND b.active = 1 WHERE s.user_id = ? AND s.id <> ?').all(userId, except).filter((s) => planMode(db, s.branch_id) === 'own')
-  .concat(db.prepare('SELECT s.branch_id, s.starts_at, s.ends_at FROM pos_shifts s JOIN branches b ON b.id = s.branch_id AND b.company_id = s.company_id AND b.active = 1 WHERE s.user_id = ?').all(userId).filter((s) => planMode(db, s.branch_id) === 'pos'));
+export const academyShiftsOf = (db, userId, since, drafts = false) => db.prepare(`SELECT s.branch_id, b.name AS branch, s.starts_at, s.ends_at, s.position FROM academy_shifts s JOIN branches b ON b.id = s.branch_id AND b.active = 1 WHERE s.user_id = ? AND s.ends_at > ? ${drafts ? '' : 'AND s.published = 1'} ORDER BY s.starts_at`)
+  .all(userId, since).filter((s) => planMode(db, s.branch_id) === 'own');
+/** Geltende Schichten einer Person rund um einen Zeitraum (je ein Tag davor und danach), außer einer: eigener Plan (nur Filialen, die hier planen) und Kasse (nur verbundene Filialen) */
+const busy = (db, userId, a, b, except = 0, von = new Date(ms(a) - 24 * HOUR).toISOString(), bis = new Date(ms(b) + 24 * HOUR).toISOString()) => db.prepare('SELECT s.branch_id, s.starts_at, s.ends_at FROM academy_shifts s JOIN branches b ON b.id = s.branch_id AND b.active = 1 WHERE s.user_id = ? AND s.id <> ? AND s.ends_at > ? AND s.starts_at < ?').all(userId, except, von, bis).filter((s) => planMode(db, s.branch_id) === 'own')
+  .concat(db.prepare('SELECT s.branch_id, s.starts_at, s.ends_at FROM pos_shifts s JOIN branches b ON b.id = s.branch_id AND b.company_id = s.company_id AND b.active = 1 WHERE s.user_id = ? AND s.ends_at > ? AND s.starts_at < ?').all(userId, von, bis).filter((s) => planMode(db, s.branch_id) === 'pos'));
 const unclear = (db, e) => {
   db.prepare("UPDATE time_entries SET state = 'unclear' WHERE id = ?").run(e.id); db.prepare('UPDATE time_breaks SET ended_at = started_at WHERE entry_id = ? AND ended_at IS NULL').run(e.id);
   audit(db, { branch: e.branch_id, action: 'time_unclear', entity: 'time', id: e.id });
@@ -218,11 +218,11 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
   const inWeek = (branch, week) => db.prepare('SELECT s.*, u.display_name AS name FROM academy_shifts s JOIN users u ON u.id = s.user_id WHERE s.branch_id = ? AND s.starts_at >= ? AND s.starts_at < ? ORDER BY s.starts_at, u.display_name')
     .all(branch, berlinToUtc(week, '00:00').toISOString(), berlinToUtc(addDays(week, 7), '00:00').toISOString());
   const offDuring = (userId, a, b) => { const last = berlinDate(new Date(ms(b) - 1)); for (let d = berlinDate(new Date(a)); d <= last; d = addDays(d, 1)) if (onVacation(db, userId, d)) return true; return false; };
-  const clash = (userId, a, b, except = 0) => busy(db, userId, except).some((s) => s.starts_at < b && s.ends_at > a);
+  const clash = (userId, a, b, except = 0) => busy(db, userId, a, b, except).some((s) => s.starts_at < b && s.ends_at > a);
   const shiftHints = (s) => {
     const day = (x) => berlinDate(new Date(x.starts_at)), h = [];
     if (ms(s.ends_at) - ms(s.starts_at) > 10.75 * HOUR) h.push('long');
-    if (busy(db, s.user_id, s.id).some((n) => day(n) !== day(s)
+    if (busy(db, s.user_id, s.starts_at, s.ends_at, s.id).some((n) => day(n) !== day(s)
       && [ms(s.starts_at) - ms(n.ends_at), ms(n.starts_at) - ms(s.ends_at)].some((gap) => gap >= 0 && gap < 11 * HOUR))) h.push('rest11');
     if (offDuring(s.user_id, s.starts_at, s.ends_at)) h.push('vacation');
     if (!member(s.user_id, s.branch_id)) h.push('gone');
