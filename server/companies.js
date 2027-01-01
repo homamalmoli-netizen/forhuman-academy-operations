@@ -3,6 +3,7 @@
 // ein Gesellschafts-Admin hat Leitungsrechte nur in den Filialen seiner Gesellschaft.
 // Trennung zusätzlich in der Datenbank erzwungen (Trigger in db.js): ein Konto – eine Gesellschaft.
 import { tx, audit } from './db.js';
+import { needsCode } from './accounts.js';
 
 const KINDS = ['own', 'franchise'];
 
@@ -116,7 +117,7 @@ export function registerCompanies({ route, db, needUser, needAdmin, HttpError, b
   route('PUT', '/api/companies/:id/admins/:user', (ctx) => {
     const u = needAdmin(ctx);
     const c = company(ctx.params.id);
-    const t = db.prepare('SELECT id, is_admin, home_company_id FROM users WHERE id = ? AND active = 1').get(Number(ctx.params.user));
+    const t = db.prepare('SELECT id, is_admin FROM users WHERE id = ? AND active = 1').get(Number(ctx.params.user));
     if (!t) throw notFound();
     if (t.is_admin) throw bad('user', 'Der Betreiber sieht bereits alle Gesellschaften');
     try {
@@ -128,7 +129,7 @@ export function registerCompanies({ route, db, needUser, needAdmin, HttpError, b
       });
     } catch (e) { throw mismatch(e, HttpError); }
     audit(db, { actor: u.id, action: 'company_admin_add', entity: 'company', id: c.id, payload: { user_id: t.id } });
-    return { ...view(company(c.id), true), ...(t.home_company_id !== null && t.home_company_id !== c.id ? { new_code_needed: true } : {}) };
+    return { ...view(company(c.id), true), ...(needsCode(db, t.id) ? { new_code_needed: true } : {}) };
   });
 
   route('DELETE', '/api/companies/:id/admins/:user', (ctx) => {

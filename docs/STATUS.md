@@ -284,6 +284,10 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 | 5 KI-Fotokontrolle | fertig, KI aus | `test/ai-gateway.test.js`, `e2e/zentrale.mjs`; Freigabe nur durch einen Menschen |
 | 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Update einer gefüllten Datenbank `test/migration.test.js`; Handy und Tablet `e2e/tablet.mjs` |
 
+**Korrekturen aus der ChatGPT-Prüfung Runde 4 (01.01.2027, Migration 41):**
+- Altbestand: Konten, die vor dem Update eine Gesellschaft verlassen oder gewechselt haben, verlieren einmalig Passwort, Anmeldungen und offene Codes. Erkannt wird das am fehlenden Gesellschaftsbezug oder am Protokoll. Der Betreiber vergibt eine Rolle und erzeugt einen neuen Code. Andere Konten behalten ihren Zugang.
+- Tagesinventur: Der Tag ist bei Entwurf und Abgabe Pflicht. Seiten aus einer älteren Fassung müssen neu geladen werden.
+
 **Korrekturen aus der ChatGPT-Prüfung Runde 3 (01.01.2027, Migration 40):**
 - Kommt ein Konto in eine andere Gesellschaft, auf welchem Weg auch immer, verfallen offene Einladungs-/Reset-Codes, Anmeldungen und das Passwort; ohne Rolle lässt sich kein Code einlösen. Das gilt auch beim Wechsel einer ganzen Filiale. Neue Codes erzeugt der Betreiber unter Benutzer & Filialen („Neuer Code“).
 - Den Datei-Ordner kennzeichnet die App nur noch bei einer neuen Installation selbst. Gibt es schon Dateien, bestätigt ihn der Betreiber einmal (Benutzer & Filialen → Datenschutz); bis dahin wird nichts gelöscht.

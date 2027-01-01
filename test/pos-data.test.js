@@ -478,7 +478,11 @@ test('Tagesinventur: Seite von einem anderen Tag wird abgelehnt', async () => {
   try {
     await t.admin.req('PUT', '/api/pos/connections/1/daily-items', { items: [501] }); const d = (await t.lead.get(`/api/daily?branch=${HALLE}&shift=early`)).data;
     const ab = (date) => t.lead.post('/api/daily', { branch: HALLE, shift: 'early', source: 'pos', date, pos_mark: d.pos_mark, submit: true, lines: [{ item_id: 501, counted: 5, stock_version: 3 }] });
-    const r = await ab('2026-01-01'); assert.deepEqual([r.status, r.data.error, t.db.prepare('SELECT COUNT(*) n FROM daily_counts').get().n], [409, 'daily_day_changed', 0]); assert.equal((await ab(d.date)).status, 200);
+    const r = await ab('2026-01-01'); assert.deepEqual([r.status, r.data.error, t.db.prepare('SELECT COUNT(*) n FROM daily_counts').get().n], [409, 'daily_day_changed', 0]); // ohne Tag (Seite einer älteren Fassung): abgelehnt, Entwurf wie Abgabe
+    for (const date of [undefined, null, '', [d.date]]) for (const submit of [true, false]) { const x = await t.lead.req('POST', '/api/daily', { branch: HALLE, shift: 'early', source: 'pos', date, pos_mark: d.pos_mark, submit, lines: [{ item_id: 501, counted: 5, stock_version: 3 }] }); assert.deepEqual([x.status, x.data.error], [409, 'daily_day_changed']); }
+    assert.equal(t.db.prepare('SELECT COUNT(*) n FROM daily_counts').get().n, 0); assert.equal((await ab(d.date)).status, 200);
+    const l = await t.leuna.get('/api/daily?branch=2&shift=early'), zeilen = l.data.items.map((i) => ({ item_id: i.item_id, counted: 1 })); assert.equal(l.data.source, 'academy');
+    for (const submit of [true, false]) assert.equal((await t.leuna.req('POST', '/api/daily', { branch: 2, shift: 'early', source: 'academy', submit, lines: zeilen })).data.error, 'daily_day_changed'); assert.equal((await t.leuna.req('POST', '/api/daily', { branch: 2, shift: 'early', source: 'academy', date: l.data.date, submit: true, lines: zeilen })).status, 200);
   } finally { await t.close(); }
 });
 

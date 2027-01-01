@@ -2,6 +2,20 @@
 // Alle Tabellen sind relational, mit Fremdschlüsseln und eindeutigen Schlüsseln.
 import { DatabaseSync } from 'node:sqlite';
 
+// Konten, deren Zugangsdaten aus einer anderen Gesellschaft stammen können (Altbestand, Migration 41): keine bekannte Gesellschaft, oder das Protokoll
+// nennt sie in einer Filiale, die heute einer anderen Gesellschaft gehört oder selbst einmal gewechselt hat, oder als Gesellschafts-Admin woanders.
+// Jeder Weg aus einer Gesellschaft heraus steht im unveränderlichen Protokoll (Rollen, POS-Abgleich, Gesellschafts-Admin, Filialwechsel).
+const FOREIGN_LOGIN = `SELECT u.id FROM users u WHERE u.is_admin = 0 AND (u.home_company_id IS NULL
+    OR EXISTS (SELECT 1 FROM (
+        SELECT a.branch_id AS branch FROM audit_log a WHERE a.entity = 'user' AND CAST(a.entity_id AS INTEGER) = u.id
+        UNION SELECT a.branch_id FROM audit_log a WHERE a.action = 'registration_approved' AND json_extract(a.payload, '$.user_id') = u.id
+        UNION SELECT json_extract(j.value, '$.branch_id') FROM audit_log a, json_each(a.payload, '$.memberships') j WHERE a.entity = 'user' AND a.action = 'create' AND CAST(a.entity_id AS INTEGER) = u.id
+        UNION SELECT json_extract(j.value, '$.branch') FROM audit_log a, json_each(a.payload, '$.role_changes') j WHERE a.action = 'pos_staff_sync' AND json_extract(j.value, '$.id') = u.id
+        UNION SELECT m.branch_id FROM memberships m WHERE m.user_id = u.id
+      ) x JOIN branches b ON b.id = CAST(x.branch AS INTEGER)
+      WHERE b.company_id <> u.home_company_id OR EXISTS (SELECT 1 FROM audit_log w WHERE w.action = 'branch_company' AND CAST(w.entity_id AS INTEGER) = b.id AND json_extract(w.payload, '$.from') <> json_extract(w.payload, '$.to')))
+    OR EXISTS (SELECT 1 FROM audit_log a WHERE a.action = 'company_admin_add' AND CAST(a.entity_id AS INTEGER) <> u.home_company_id AND json_extract(a.payload, '$.user_id') = u.id))`;
+
 const MIGRATIONS = [
   // 1: Grundschema
   `
@@ -1609,6 +1623,12 @@ const MIGRATIONS = [
   END;
   CREATE TRIGGER pos_rev_connection_new AFTER INSERT ON pos_connections
   BEGIN UPDATE branches SET pos_rev = pos_rev + 1 WHERE company_id = NEW.company_id; END;`,
+  // Altbestand: Wer vor Migration 40 die Gesellschaft verlassen oder gewechselt hat, könnte noch ein Passwort der alten Leitung haben.
+  // Einmalig entwerten (Passwort, Anmeldungen, alle offenen Codes); der Betreiber gibt einen neuen Code aus. Konten, die ab jetzt neu angelegt
+  // werden, sind nicht betroffen. Eigener Schritt statt Änderung an 40, damit er auch auf Datenbanken läuft, die 40 schon haben.
+  `UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (${FOREIGN_LOGIN});
+  DELETE FROM sessions WHERE user_id IN (${FOREIGN_LOGIN});
+  UPDATE users SET password_hash = NULL WHERE password_hash IS NOT NULL AND id IN (${FOREIGN_LOGIN});`,
 ];
 
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */

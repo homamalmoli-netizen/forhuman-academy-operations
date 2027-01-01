@@ -112,8 +112,9 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     const shift = ctx.body.shift;
     if (!DAILY_SHIFTS.includes(shift)) throw bad('shift');
     const date = berlinDate();
-    // Seite vom Vortag noch offen: Ihre Mengen sind keine Zählung von heute
-    if (ctx.body.date !== undefined && ctx.body.date !== date) throw new HttpError(409, 'daily_day_changed', 'Diese Seite ist von einem anderen Tag. Es wurde nichts gespeichert. Bitte die Seite neu laden und neu zählen.');
+    // Seite vom Vortag noch offen: Ihre Mengen sind keine Zählung von heute. Der Tag ist Pflicht (Entwurf und Abgabe, beide Listen):
+    // Fehlt er, stammt die Seite aus einer älteren Fassung, und es ist offen, von welchem Tag
+    if (ctx.body.date !== date) throw new HttpError(409, 'daily_day_changed', 'Diese Seite ist von einem anderen Tag oder veraltet. Es wurde nichts gespeichert. Bitte die Seite neu laden und neu zählen.');
     const st = dailyStatus(db, branchId, date)[shift];
     if (isDone(st)) throw new HttpError(409, 'daily_done', 'Diese Tagesinventur ist bereits abgeschlossen');
     const pos = posList(branchId, st);

@@ -1,9 +1,17 @@
 // Gesellschaften / Franchise-Trennung (Hauptauftrag #20, Abschnitt 2). Nur fiktive Daten.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, emptyBranch, HALLE, LEUNA } from './helpers.js';
+import { startServer, emptyBranch, Client, HALLE, LEUNA } from './helpers.js';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openDb, audit } from '../server/db.js';
+import { hashPassword } from '../server/auth.js';
+import { seedBase } from '../server/seed.js';
 import { branchRecords } from '../server/companies.js';
-import { berlinDate, addDays, generateTasks } from '../server/app.js';
+import { berlinDate, addDays, generateTasks, createApp } from '../server/app.js';
 import { runReminders } from '../server/inventory.js';
 import { runControlReminders } from '../server/controls.js';
 import { runDailyReports } from '../server/reports.js';
@@ -393,4 +401,35 @@ test('Filiale wechselt die Gesellschaft: Anmeldungen ihrer Mitglieder enden, and
     const neu = (await admin.post(`/api/staff/${hid}/reset`)).data; assert.equal((await srv.client().post('/api/invite/redeem', { code: neu.invite_code, password: 'fiktives-passwort-2' })).status, 200);
     assert.deepEqual([(await l.get('/api/staff?branch=2')).status, (await h.get('/api/staff?branch=1')).status], [401, 401]);
   } finally { await srv.close(); }
+});
+
+// --- ChatGPT-Prüfung Runde 4: Wechsel, die vor dem Update (Schema 39) begonnen haben
+test('Altbestand: Passwort, Anmeldung und Codes aus der alten Gesellschaft gelten nach dem Update nicht mehr; unbeteiligte Konten behalten ihren Zugang', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fh-alt-')), file = join(dir, 'a.db'), pw = 'fiktives-passwort-1', h = hashPassword(pw); let db = openDb(file, { upTo: 39 }); seedBase(db);
+  db.prepare("INSERT INTO companies (id, name) VALUES (2, 'B (fiktiv)')").run(); db.prepare("INSERT INTO branches (id, code, name, company_id) VALUES (901, 'alt-b', 'B (fiktiv)', 2), (902, 'alt-w', 'Gewechselt (fiktiv)', 2)").run();
+  const konto = (id, name, admin = 0) => { db.prepare('INSERT INTO users (id, username, display_name, password_hash, is_admin) VALUES (?,?,?,?,?)').run(id, name, 'Fiktiv', h, admin); db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?,?,'2999-01-01T00:00:00.000Z')").run(createHash('sha256').update(`tok-${id}`).digest('hex'), id); db.prepare("INSERT INTO invites (user_id, code_hash, purpose, created_by, expires_at) VALUES (?,?,'reset',9001,'2999-01-01')").run(id, `c${id}`); };
+  const rolle = (id, b) => db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,'employee')").run(id, b), log = (action, entity, id, branch, payload) => audit(db, { actor: 9001, branch, action, entity, id, payload });
+  konto(9001, 'alt.betreiber', 1);
+  konto(9002, 'alt.ohne'); log('set_roles', 'user', 9002, HALLE, { roles: [] });                                                     // Rolle in A weg, noch nirgends
+  konto(9003, 'alt.gewechselt'); log('set_roles', 'user', 9003, HALLE, { roles: [] }); rolle(9003, 901); log('set_roles', 'user', 9003, 901, { roles: ['employee'] }); // A → B schon vollzogen
+  konto(9004, 'alt.pos'); log('pos_staff_sync', 'company', 1, null, { role_changes: [{ id: 9004, branch: HALLE, from: 'employee', to: null }] }); rolle(9004, 901);
+  konto(9005, 'alt.leitung'); log('company_admin_add', 'company', 1, null, { user_id: 9005 }); rolle(9005, 901);
+  konto(9006, 'alt.filiale'); rolle(9006, 902); log('branch_company', 'branch', 902, 902, { from: 1, to: 2 });
+  konto(9007, 'bleibt.a'); rolle(9007, HALLE); log('create_account', 'user', 9007, HALLE, {}); log('set_roles', 'user', 9007, LEUNA, { roles: [] });
+  konto(9008, 'bleibt.b'); rolle(9008, 901); log('create', 'user', 9008, null, { memberships: [{ branch_id: 901, role: 'employee' }] });
+  const ids = [9002, 9003, 9004, 9005, 9006], zugang = () => db.prepare('SELECT id, password_hash IS NOT NULL AS pw, (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id) AS s, (SELECT COUNT(*) FROM invites i WHERE i.user_id = u.id AND i.used_at IS NULL) AS c FROM users u WHERE id BETWEEN 9001 AND 9008 ORDER BY id').all().map((r) => [r.id, r.pw, r.s, r.c]);
+  // Zwischenstand 40 (lief evtl. schon irgendwo), dann die Folgemigration
+  db.close(); db = openDb(file, { upTo: 40 }); db.close(); db = openDb(file);
+  assert.deepEqual(zugang(), [9001, 9002, 9003, 9004, 9005, 9006, 9007, 9008].map((i) => (ids.includes(i) ? [i, 0, 0, 0] : [i, 1, 1, 1]))); db.close();
+  // und über die Schnittstelle, wie in der Gegenprobe
+  db = openDb(file); const app = createApp({ db, demo: false, uploadDir: mkdtempSync(join(tmpdir(), 'fh-alt-u-')), publicDir: join(process.cwd(), 'public'), sharedDir: join(process.cwd(), 'shared'), log: () => {} }), server = createServer(app); await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const neu = () => new Client(`http://127.0.0.1:${server.address().port}`), login = async (username, password = pw) => { const c = neu(); return [(await c.post('/api/login', { username, password })).status, c]; };
+    const [st, admin] = await login('alt.betreiber'); assert.equal(st, 200); assert.equal((await login('alt.ohne'))[0], 401); assert.equal((await admin.post('/api/staff/9002/reset')).data.error, 'role_first');
+    const z = await admin.req('PUT', '/api/staff/9002/roles', { branch: 901, roles: ['employee'] }); assert.deepEqual([z.status, z.data.new_code_needed], [200, true]); for (const n of ['alt.ohne', 'alt.gewechselt']) assert.equal((await login(n))[0], 401);
+    const code = (await admin.post('/api/staff/9002/reset')).data.invite_code; assert.equal((await neu().post('/api/invite/redeem', { code, password: 'fiktives-passwort-2' })).status, 200); assert.equal((await login('alt.ohne', 'fiktives-passwort-2'))[0], 200);
+    for (const n of ['bleibt.a', 'bleibt.b']) assert.equal((await login(n))[0], 200);
+    // neu angelegtes Konto ohne Filiale, danach zugeordnet: behält sein Startpasswort
+    const k = (await admin.post('/api/admin/users', { username: 'ganz.neu', display_name: 'Fiktiv', password: 'start-passwort-1', memberships: [] })).data.id, r = await admin.req('PUT', `/api/staff/${k}/roles`, { branch: HALLE, roles: ['employee'] }); assert.deepEqual([r.status, r.data.new_code_needed], [200, undefined]); assert.equal((await login('ganz.neu', 'start-passwort-1'))[0], 200);
+  } finally { await new Promise((r) => server.close(r)); db.close(); }
 });

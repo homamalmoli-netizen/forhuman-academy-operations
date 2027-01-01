@@ -67,6 +67,8 @@ export function issueInvite(db, userId, purpose, by) {
   return { invite_code: code, expires_at: expires };
 }
 
+/** Kein Passwort und kein offener Code (z. B. nach dem Wechsel der Gesellschaft): Die Person braucht einen neuen Code */
+export const needsCode = (db, userId) => !!db.prepare('SELECT 1 FROM users u WHERE u.id = ? AND u.is_admin = 0 AND u.active = 1 AND u.password_hash IS NULL AND NOT EXISTS (SELECT 1 FROM invites i WHERE i.user_id = u.id AND i.used_at IS NULL AND i.expires_at > ?)').get(userId, new Date().toISOString());
 /** Betreiberentscheidung 23.12.2026: Ist die POS-Anbindung der Gesellschaft aktiv, werden Mitarbeiter nur noch im POS angelegt. */
 export function assertStaffNotInPos(db, branchId, HttpError) {
   if (db.prepare('SELECT 1 FROM branches b JOIN pos_connections p ON p.company_id = b.company_id WHERE b.id = ? AND p.enabled = 1').get(branchId)) {
@@ -125,6 +127,8 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     const u = needUser(ctx);
     const id = Number(ctx.params.id);
     if (!manageable(u, id) || id === u.id) throw new HttpError(403, 'forbidden', 'Keine Berechtigung');
+    // Ohne Rolle ließe sich der Code nicht einlösen (siehe /api/invite/redeem)
+    if (!db.prepare('SELECT 1 FROM users WHERE id = ? AND is_admin = 1 UNION SELECT 1 FROM memberships WHERE user_id = ? UNION SELECT 1 FROM company_admins WHERE user_id = ?').get(id, id, id)) throw new HttpError(409, 'role_first', 'Dieses Konto hat keine Rolle. Bitte zuerst eine Rolle vergeben, danach den Code erzeugen.');
     return tx(db, () => {
       db.prepare('UPDATE users SET password_hash = NULL, must_change_password = 1 WHERE id = ?').run(id);
       db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
@@ -163,15 +167,13 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     // Bei verbundener Kasse: Wer weder dort verknüpft ist noch hier schon dazugehört, kommt auch nicht über eine Rolle in die Gesellschaft
     if (!db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_staff_ref IS NOT NULL').get(id) && !db.prepare('SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ? AND b.company_id = (SELECT company_id FROM branches WHERE id = ?)').get(id, branchId)) assertStaffNotInPos(db, branchId, HttpError);
     const roles = [...new Set((Array.isArray(ctx.body.roles) ? ctx.body.roles : []).filter((r) => allowed.includes(r)))];
-    const before = db.prepare('SELECT home_company_id AS h FROM users WHERE id = ?').get(id).h;
     tx(db, () => {
       if (roles.length) assertNoForeignRecords(db, id, db.prepare('SELECT company_id FROM branches WHERE id = ?').get(branchId).company_id, HttpError);
       db.prepare(`DELETE FROM memberships WHERE user_id = ? AND branch_id = ? ${u.is_admin ? '' : "AND role <> 'manager'"}`).run(id, branchId);
       for (const r of roles) db.prepare('INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(id, branchId, r);
       audit(db, { actor: u.id, branch: branchId, action: 'set_roles', entity: 'user', id, payload: { roles } });
     });
-    // Neue Gesellschaft: Passwort und Codes sind verfallen, die Person braucht einen neuen Code
-    return { ok: true, ...(before !== null && before !== db.prepare('SELECT home_company_id AS h FROM users WHERE id = ?').get(id).h ? { new_code_needed: true } : {}) };
+    return { ok: true, ...(roles.length && needsCode(db, id) ? { new_code_needed: true } : {}) };
   });
 
   // Einladung/Reset einlösen: eigenes Passwort setzen und anmelden (öffentlich)
