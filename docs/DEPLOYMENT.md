@@ -49,7 +49,7 @@ Environment=TRUSTED_QR_HOSTS=metro.de
 # Optional: digitale Unterschrift über das Digital Office (ohne diese zwei Zeilen ist die Funktion aus)
 # Environment=OFFICE_SIGN_URL=https://office.example.de
 # Schlüssel NICHT hier eintragen, sondern in einer Datei nur für root: EnvironmentFile=/etc/forhuman/academy.env  (OFFICE_SIGN_KEY=sgn_…)
-# Pflicht zum Senden: zu welcher Gesellschaft der Schlüssel gehört. Ohne beide Zeilen oder bei Abweichung bleibt Senden gesperrt.
+# Pflicht: zu welcher Gesellschaft der Schlüssel gehört. Ohne beide Zeilen oder bei Abweichung ist alles gesperrt (Vorlagen, Verträge, PDF, Senden, Zurückziehen).
 # Environment=OFFICE_SIGN_TENANT_ID=…   (Digital Office → Verträge → Digitale Unterschrift → Einstellungen → „Kennung der Gesellschaft“; ab Office-PR #125)
 # Environment=OFFICE_SIGN_COMPANY_ID=1  (Nummer derselben Gesellschaft in der Academy: sudo -u forhuman sqlite3 -readonly /var/lib/forhuman/app.db 'SELECT id, name FROM companies')
 ExecStart=/usr/bin/node --no-warnings server/index.js
@@ -117,6 +117,7 @@ Datenbank-Migrationen laufen beim Start automatisch (Tabelle `schema_version`).
 
 - Fotos liegen privat in `UPLOAD_DIR`, nur angemeldete Personen derselben Filiale können sie öffnen.
 - Aufbewahrungsfrist (Standard 365 Tage, 30–3650 einstellbar unter Leitung → Benutzer & Filialen → Datenschutz): danach wird die Datei gelöscht, der Nachweis-Eintrag bleibt.
+- **Datei-Ordner einmalig bestätigen:** Gab es beim ersten Start dieses Stands schon Dateien, löscht die App nichts, bis der Betreiber den Ordner unter Leitung → Benutzer & Filialen → Datenschutz bestätigt. Dort stehen Pfad und Zahl der gefundenen Dateien. Steht dort „andere Installation“, obwohl es der richtige Ordner ist (z. B. nach dem Zurückspielen einer älteren Datenbank), am Server die Datei `.ordner-kennung` im Ordner umbenennen und neu bestätigen.
 - Vor Echtbetrieb: Datenschutzhinweis für Mitarbeiter, Verzeichnis der Verarbeitungstätigkeiten und ggf. Betriebsvereinbarung klären (Fotos von Arbeitsergebnissen, keine Zeiterfassung).
 
 ## POS-Anbindung (optional)

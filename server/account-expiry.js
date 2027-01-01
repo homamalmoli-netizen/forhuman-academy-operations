@@ -6,7 +6,7 @@
 // Die leere Kontozeile bleibt, weil HACCP-, Reinigungs- und Prüfnachweise auf sie verweisen: Dort steht danach „Gelöschtes Konto“.
 // Betreiber und Gesellschafts-Admins werden nie automatisch gelöscht. Wer vor Ablauf wieder freigegeben wird, bleibt unberührt.
 import { tx, audit } from './db.js';
-import { queueFile, runFileDeletions } from './file-deletion.js';
+import { queueFile, runFileDeletions, uploadDirState, confirmUploadDir } from './file-deletion.js';
 
 export const RETAIN_KEY = 'evidence_retention_days';
 export const ACCOUNT_KEEP_DAYS = 90;
@@ -103,14 +103,19 @@ export function deleteExpiredEvidence(db, now = new Date()) {
   return due.length;
 }
 
-export function registerRetained({ route, db, needAdmin, notFound, uploadDir }) {
+export function registerRetained({ route, db, needAdmin, notFound, uploadDir, HttpError }) {
   // Nur für den Betreiber: aufbewahrte Nachweise gelöschter Konten und Dateien, deren Löschung noch offen ist
   route('GET', '/api/admin/retained', (ctx) => {
     needAdmin(ctx); const days = keepDays(db);
-    return { retention_days: days, failed_files: db.prepare('SELECT COUNT(*) AS n FROM file_deletions WHERE tries > 0').get().n,
+    return { retention_days: days, folder: uploadDirState(db, uploadDir), failed_files: db.prepare('SELECT COUNT(*) AS n FROM file_deletions WHERE tries > 0').get().n,
       people: db.prepare('SELECT * FROM retained_records ORDER BY locked_at').all().map((r) => ({ user_id: r.user_id, name: r.holder_name, locked_at: r.locked_at, delete_after: days === null ? null : until(r.locked_at, days),
         certificates: db.prepare('SELECT id, type, issued_on, valid_until, status, media_id FROM certificates WHERE user_id = ? ORDER BY id').all(r.user_id),
         licence_checked_on: db.prepare('SELECT MAX(licence_checked_on) AS d FROM driver_profiles WHERE user_id = ?').get(r.user_id).d })) };
+  });
+  // Datei-Ordner einmalig bestätigen (nur nötig, wenn es beim ersten Start dieses Stands schon Dateien gab)
+  route('POST', '/api/admin/upload-folder/confirm', (ctx) => {
+    const a = needAdmin(ctx); confirmUploadDir(db, uploadDir, ctx.body, a.id, HttpError);
+    return { ok: true, open_files: runFileDeletions(db, uploadDir) };
   });
   // Vorzeitig löschen (z. B. berechtigter Löschantrag): ausdrücklich, nur durch den Betreiber
   route('POST', '/api/admin/retained/:id/delete', (ctx) => {

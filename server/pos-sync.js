@@ -47,7 +47,7 @@ const usernameFrom = (first, last) => (`${first}.${last}`.normalize('NFKD').repl
 /** Kennzeichen der zu sperrenden Konten: Die Bestätigung gilt nur für genau die gesehene Liste. */
 const lockToken = (ids) => createHash('sha256').update([...ids].sort((a, b) => a - b).join(',')).digest('hex').slice(0, 24);
 
-export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, pos = {} }) {
+export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, pos = {}, posData }) {
   const secret = pos.secret, allowLocalHttp = !!pos.allowLocalHttp, doFetch = pos.fetch || globalThis.fetch;
   const company = (id) => { const c = db.prepare('SELECT id, name, active FROM companies WHERE id = ?').get(Number(id)); if (!c) throw notFound(); return c; };
   const conn = (cid) => db.prepare('SELECT * FROM pos_connections WHERE company_id = ?').get(cid);
@@ -95,7 +95,7 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
 
   route('GET', '/api/pos/connections', (ctx) => { needAdmin(ctx); return db.prepare('SELECT id, name, active FROM companies WHERE active = 1 ORDER BY name').all().map(view); });
 
-  route('PUT', '/api/pos/connections/:company', (ctx) => {
+  route('PUT', '/api/pos/connections/:company', async (ctx) => {
     const u = needAdmin(ctx), c = company(ctx.params.company), b = ctx.body, old = conn(c.id);
     const base = b.base_url !== undefined ? normalizeBaseUrl(b.base_url, allowLocalHttp) : old?.base_url;
     if (!base) throw bad('base_url', 'POS-Adresse muss mit https:// beginnen (nur Adresse, ohne Pfad)');
@@ -105,21 +105,25 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     if (b.key !== undefined && b.key !== '') {
       if (typeof b.key !== 'string' || !/^fha_[A-Za-z0-9_-]{16,200}$/.test(b.key)) throw bad('key', 'Schlüssel hat nicht die Form fha_…');
       if (!cipherKey(secret)) throw new HttpError(409, 'pos_secret_missing', 'Auf dem Server fehlt POS_KEY_SECRET (mindestens 32 Zeichen). Ohne das wird kein Schlüssel gespeichert.');
-      keyEnc = sealKey(secret, b.key);
+      // Derselbe Schlüssel noch einmal eingetragen ist keine Umstellung (die Verschlüsselung sähe sonst jedes Mal anders aus)
+      let same = false; try { same = !!keyEnc && base === old.base_url && openKey(secret, keyEnc) === b.key; } catch { /* alter Schlüssel nicht lesbar: neu speichern */ }
+      if (!same) keyEnc = sealKey(secret, b.key);
     }
     if (old && base !== old.base_url && !(b.key !== undefined && b.key !== '')) keyEnc = null; // neue Adresse: alter Schlüssel wird nie dorthin geschickt
     const rm = b.role_map !== undefined ? b.role_map : roleMap(old);
     if (typeof rm !== 'object' || rm === null || Array.isArray(rm) || Object.keys(rm).length > 40 || Object.entries(rm).some(([k, v]) => k.length > 60 || !ROLES.includes(v))) throw bad('role_map', 'Rollen-Zuordnung ungültig');
     const enabled = (b.enabled ?? !!old?.enabled) && !!keyEnc ? 1 : 0;
     tx(db, () => {
-      // Andere POS-Adresse: Filialnummern der bisherigen Kasse gelten dort nicht
-      if (old?.base_url && base !== old.base_url) for (const x of db.prepare('SELECT id FROM branches WHERE company_id = ?').all(c.id)) detachCounts(db, x.id, u.id);
+      // Andere POS-Adresse oder anderer Schlüssel: Es ist nicht erkennbar, ob es noch dieselbe Kasse ist. Wartende Zählungen stoppen, neu zählen
+      if (old && (base !== old.base_url || keyEnc !== old.key_enc)) for (const x of db.prepare('SELECT id FROM branches WHERE company_id = ?').all(c.id)) detachCounts(db, x.id, u.id);
       db.prepare(`INSERT INTO pos_connections (company_id, base_url, key_enc, enabled, role_map, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)
         ON CONFLICT(company_id) DO UPDATE SET base_url = excluded.base_url, key_enc = excluded.key_enc, enabled = excluded.enabled, role_map = excluded.role_map, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
         .run(c.id, base, keyEnc, enabled, JSON.stringify(rm), u.id, now());
       if (b.auto_sync !== undefined) db.prepare('UPDATE pos_connections SET auto_sync = ? WHERE company_id = ?').run(b.auto_sync ? 1 : 0, c.id);
-      audit(db, { actor: u.id, action: 'pos_connection', entity: 'company', id: c.id, payload: { enabled: !!enabled, auto_sync: b.auto_sync, key_changed: b.key !== undefined && b.key !== '', url_changed: !old || base !== old.base_url } });
+      audit(db, { actor: u.id, action: 'pos_connection', entity: 'company', id: c.id, payload: { enabled: !!enabled, auto_sync: b.auto_sync, key_changed: keyEnc !== (old?.key_enc ?? null), url_changed: !old || base !== old.base_url } });
     });
+    // Neue Adresse oder neuer Schlüssel: Der alte Bestand ist weg. Gleich neu holen, sonst fehlen bis zum nächsten Abgleich die Kassenartikel in der Tagesinventur
+    if (old && enabled && (base !== old.base_url || keyEnc !== old.key_enc)) { try { await posData().syncStock(c.id, null); } catch { /* Grund steht in der Verbindung (last_error); der Abgleich holt ihn nach */ } }
     return view(c);
   });
 

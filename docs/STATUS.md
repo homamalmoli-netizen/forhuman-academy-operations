@@ -284,6 +284,13 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 | 5 KI-Fotokontrolle | fertig, KI aus | `test/ai-gateway.test.js`, `e2e/zentrale.mjs`; Freigabe nur durch einen Menschen |
 | 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Update einer gefüllten Datenbank `test/migration.test.js`; Handy und Tablet `e2e/tablet.mjs` |
 
+**Korrekturen aus der ChatGPT-Prüfung Runde 3 (01.01.2027, Migration 40):**
+- Kommt ein Konto in eine andere Gesellschaft, auf welchem Weg auch immer, verfallen offene Einladungs-/Reset-Codes, Anmeldungen und das Passwort; ohne Rolle lässt sich kein Code einlösen. Beim Wechsel einer ganzen Filiale verfallen Codes und Anmeldungen, das Passwort bleibt.
+- Den Datei-Ordner kennzeichnet die App nur noch bei einer neuen Installation selbst. Gibt es schon Dateien, bestätigt ihn der Betreiber einmal (Benutzer & Filialen → Datenschutz); bis dahin wird nichts gelöscht.
+- Digital Office: Auch Vorlagen, Vertragsliste, PDF und Zurückziehen nur bei nachgewiesener Zuordnung der Gesellschaft.
+- Zählungen tragen den Zuordnungsstand zur Kasse: Nach jeder Umstellung (Filiale, Adresse, Schlüssel), auch nach dem Zurückkoppeln, wird neu gezählt. Eine Seite vom Vortag wird abgelehnt.
+- Bekannte Grenze: Wird unter derselben Adresse mit demselben Schlüssel eine andere oder zurückgespielte Kasse betrieben, erkennt die Academy das nicht. Dafür müsste die Kasse eine feste Kennung liefern.
+
 **Korrekturen aus der ChatGPT-Prüfung Runde 2 (31.12.2026):** Dateien werden nur im Ordner mit gültiger Kennung gelöscht (Prüfung vor jeder Datei).
 Wechselt die POS-Filiale oder die POS-Adresse, werden wartende Zählvorschläge gestoppt (`store_changed`; war einer schon unterwegs: `store_changed_unknown`,
 bleibt sichtbar), die Leitung wird informiert und zählt neu; die Zuordnung wird zusätzlich vor jedem Versand geprüft. Die Bestandsversion ist je Kassenartikel Pflicht

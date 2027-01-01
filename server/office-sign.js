@@ -24,20 +24,20 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
   const needAdmin = (ctx) => { const u = needUser(ctx); if (!u.is_admin) throw forbidden(); return u; };
   const cfg = () => { if (!officeSign) throw new HttpError(503, 'office_sign_off', 'Die Verbindung zum Digital Office ist nicht eingerichtet'); return officeSign; };
   // Der Schlüssel gehört zu EINER Gesellschaft im Office. Bei mehreren liefe ein Vertrag unter der falschen: dann nichts Neues senden.
-  // Gesendete Verträge bleiben sichtbar und lassen sich zurückziehen.
+  // Gesendete Verträge bleiben sichtbar und lassen sich zurückziehen, aber nur bei nachgewiesener Zuordnung (assertAccess): Es sind Personaldaten.
   const several = () => db.prepare('SELECT COUNT(*) AS n FROM companies c WHERE active = 1 OR EXISTS (SELECT 1 FROM branches b WHERE b.company_id = c.id)').get().n > 1;
   const LOCK = {
     office_several_companies: 'Senden gesperrt: Es gibt mehrere Gesellschaften, die Verbindung zum Digital Office gilt aber nur für eine. Bitte den Vertrag direkt im Digital Office senden.',
-    office_company_unset: 'Senden gesperrt: Am Server fehlt die Zuordnung, zu welcher Gesellschaft der Schlüssel des Digital Office gehört. Bitte dort die „Kennung der Gesellschaft“ aus dem Digital Office eintragen.',
-    office_company_unverified: 'Senden gesperrt: Das Digital Office nennt keine Kennung der Gesellschaft. Es kann nicht geprüft werden, unter welcher Gesellschaft der Vertrag liefe. Bitte das Digital Office aktualisieren.',
-    office_company_mismatch: 'Senden gesperrt: Der Schlüssel des Digital Office gehört zu einer anderen Gesellschaft als diese Academy. Bitte Schlüssel und Zuordnung am Server prüfen.' };
-  /** Grund, warum nichts gesendet werden darf, oder null. health = frische Antwort des Office; der Name der Gesellschaft entscheidet nie. */
-  const localLock = () => {
-    if (several()) return 'office_several_companies';
-    if (!officeSign.tenantId || !officeSign.companyId) return 'office_company_unset';
-    return db.prepare('SELECT 1 FROM companies WHERE id = ? AND active = 1').get(officeSign.companyId) ? null : 'office_company_mismatch';
-  };
-  const lockReason = (health) => localLock() || (typeof health.tenantId !== 'string' || !UUID.test(health.tenantId) ? 'office_company_unverified' : health.tenantId.toLowerCase() === officeSign.tenantId.toLowerCase() ? null : 'office_company_mismatch');
+    office_company_unset: 'Gesperrt: Am Server fehlt die Zuordnung, zu welcher Gesellschaft der Schlüssel des Digital Office gehört. Bitte dort die „Kennung der Gesellschaft“ aus dem Digital Office eintragen.',
+    office_company_unverified: 'Gesperrt: Das Digital Office nennt keine Kennung der Gesellschaft. Es kann nicht geprüft werden, zu welcher Gesellschaft die Verträge gehören. Bitte das Digital Office aktualisieren.',
+    office_company_mismatch: 'Gesperrt: Der Schlüssel des Digital Office gehört zu einer anderen Gesellschaft als diese Academy. Bitte Schlüssel und Zuordnung am Server prüfen.' };
+  /** Zuordnung am Server: eingetragen und eine Gesellschaft dieser Academy (auch eine inzwischen ruhende: ihre Verträge bleiben erreichbar). */
+  const mapped = () => (!officeSign.tenantId || !officeSign.companyId ? 'office_company_unset' : db.prepare('SELECT 1 FROM companies WHERE id = ?').get(officeSign.companyId) ? null : 'office_company_mismatch');
+  /** Grund, warum gar nichts aus dem Office gezeigt oder dort geändert werden darf, oder null. health = frische Antwort des Office; der Name der Gesellschaft entscheidet nie. */
+  const accessReason = (health) => mapped() || (typeof health.tenantId !== 'string' || !UUID.test(health.tenantId) ? 'office_company_unverified' : health.tenantId.toLowerCase() === officeSign.tenantId.toLowerCase() ? null : 'office_company_mismatch');
+  /** Grund, warum nichts Neues gesendet werden darf, oder null. */
+  const localLock = () => (several() ? 'office_several_companies' : mapped() || (db.prepare('SELECT 1 FROM companies WHERE id = ? AND active = 1').get(officeSign.companyId) ? null : 'office_company_mismatch'));
+  const lockReason = (health) => accessReason(health) || localLock();
   const assertOpen = (reason) => { if (reason) throw new HttpError(409, reason, LOCK[reason]); };
   /** Ein Aufruf beim Office. Fehler des Office kommen als verständliche Meldung zurück – nie mit Schlüssel oder Adresse. */
   async function call(method, path, body, { pdf = false } = {}) {
@@ -59,20 +59,22 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
     if (res.status === 422 || res.status === 400 || res.status === 409 || res.status === 413 || res.status === 415) throw new HttpError(422, data && data.blocked ? 'office_blocked' : 'office_rejected', msg);
     throw new HttpError(502, 'office_error', 'Das Digital Office meldet einen Fehler');
   }
+  /** Vor JEDEM Zugriff auf Vorlagen, Verträge, PDF und Zurückziehen: Der Schlüssel muss nachweislich zur zugeordneten Gesellschaft gehören. */
+  const assertAccess = async () => { cfg(); assertOpen(mapped()); assertOpen(accessReason(await call('GET', '/health'))); };
   const short = (e) => ({ id: e.id, ref: e.externalRef, title: e.title, status: e.status, level: e.levelLabel, sentAt: e.sentAt, signedAt: e.signedAt,
     signers: (e.signers || []).map((s) => ({ position: s.position, name: s.name, email: s.email, status: s.status, openedAt: s.openedAt, signedAt: s.signedAt })) });
 
   route('GET', '/api/office-sign', async (ctx) => {
     needAdmin(ctx);
     if (!officeSign) return { configured: false };
-    try { const h = await call('GET', '/health'), reason = lockReason(h); return { configured: true, ok: true, company: h.company || null, locked: !!reason, ...(reason ? { reason, reason_text: LOCK[reason] } : {}) }; }
+    try { const h = await call('GET', '/health'), reason = lockReason(h), access = !accessReason(h); return { configured: true, ok: true, access, company: access ? h.company || null : null, locked: !!reason, ...(reason ? { reason, reason_text: LOCK[reason] } : {}) }; }
     catch (e) { return { configured: true, ok: false, message: e instanceof HttpError ? e.message : 'Das Digital Office ist nicht erreichbar' }; }
   });
   route('GET', '/api/office-sign/templates', async (ctx) => {
-    needAdmin(ctx);
+    needAdmin(ctx); await assertAccess();
     return { templates: (await call('GET', '/templates')).filter((t) => t.digital).map((t) => ({ id: t.id, name: t.name, title: t.title, kind: t.kind, fields: t.fields })) };
   });
-  route('GET', '/api/office-sign/envelopes', async (ctx) => { needAdmin(ctx); return { envelopes: (await call('GET', '/envelopes')).map(short) }; });
+  route('GET', '/api/office-sign/envelopes', async (ctx) => { needAdmin(ctx); await assertAccess(); return { envelopes: (await call('GET', '/envelopes')).map(short) }; });
   route('POST', '/api/office-sign/send', async (ctx) => {
     const u = needAdmin(ctx);
     cfg(); assertOpen(localLock());
@@ -102,6 +104,7 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
     const u = needAdmin(ctx);
     const id = String(ctx.body.id || '');
     if (!UUID.test(id)) throw bad('id');
+    await assertAccess();
     audit(db, { actor: u.id, action: 'office_sign_withdraw', entity: 'office_sign', payload: { office_id: id } }); // vor dem Aufruf: kein Zurückziehen ohne Eintrag
     const out = await call('POST', `/envelopes/${id}/withdraw`, {});
     return { envelope: short(out) };
@@ -111,6 +114,7 @@ export function registerOfficeSign({ route, db, needUser, HttpError, bad, forbid
     needAdmin(ctx);
     const id = String(ctx.query.get('id') || '');
     if (!UUID.test(id)) throw bad('id');
+    await assertAccess();
     const buf = await call('GET', `/envelopes/${id}/pdf`, null, { pdf: true });
     ctx.res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="vertrag-unterschrieben.pdf"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     ctx.res.end(buf);

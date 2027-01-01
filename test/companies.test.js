@@ -355,3 +355,38 @@ test('Filialwechsel entwertet offene Einladungen der Filialmitglieder; andere Fi
     assert.equal(JSON.parse(log.payload).invites_revoked, 1);
   } finally { await srv.close(); }
 });
+
+// --- ChatGPT-Prüfung Runde 3: Gesellschaftswechsel über Rollen statt über die Filiale
+test('Wechsel der Gesellschaft über Rollen: Einladung, Reset-Code und Anmeldung der alten Gesellschaft gelten nicht mehr', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin'), leitung = await srv.client().as('manager_halle');
+    const cid = (await admin.post('/api/companies', { name: 'Gesellschaft B (fiktiv)', kind: 'franchise' })).data.id, fil = (await admin.post('/api/admin/branches', { code: 'b-filiale', name: 'B (fiktiv)', company_id: cid })).data.id;
+    const rollen = (id, branch, roles) => admin.req('PUT', `/api/staff/${id}/roles`, { branch, roles }), redeem = (code) => srv.client().post('/api/invite/redeem', { code, password: 'fiktives-passwort-1' });
+    const offen = (id) => srv.db.prepare('SELECT COUNT(*) n FROM invites WHERE user_id = ? AND used_at IS NULL').get(id).n, neu = async (username) => (await leitung.post('/api/staff', { branch: HALLE, role: 'employee', username, display_name: 'Fiktiv' })).data;
+    // Einladung: Rolle in A weg, Rolle in B dazu
+    const a = await neu('wechsel.einladung'); assert.equal((await rollen(a.user_id, HALLE, [])).status, 200);
+    assert.equal((await redeem(a.invite_code)).data.error, 'invalid_code', 'zwischen den Gesellschaften'); assert.equal((await rollen(a.user_id, fil, ['employee'])).status, 200);
+    assert.equal(offen(a.user_id), 0); assert.equal((await redeem(a.invite_code)).data.error, 'invalid_code');
+    // Reset-Code der alten Leitung und laufende Anmeldung
+    const b = await neu('wechsel.reset'), reset = (await leitung.post(`/api/staff/${b.user_id}/reset`)).data, tok = (id) => srv.db.prepare('SELECT COUNT(*) n FROM sessions WHERE user_id = ?').get(id).n;
+    await rollen(b.user_id, HALLE, []); await rollen(b.user_id, fil, ['employee']); assert.equal((await redeem(reset.invite_code)).data.error, 'invalid_code');
+    const c = await neu('wechsel.sitzung'); assert.equal((await redeem(c.invite_code)).status, 200); assert.equal(tok(c.user_id), 1); await rollen(c.user_id, HALLE, []); await rollen(c.user_id, fil, ['employee']); assert.equal(tok(c.user_id), 0, 'neu anmelden');
+    assert.equal((await srv.client().post('/api/login', { username: 'wechsel.sitzung', password: 'fiktives-passwort-1' })).status, 401, 'auch das Passwort aus der alten Gesellschaft gilt nicht mehr');
+    // neuer Code der neuen Gesellschaft gilt
+    const d = (await admin.post(`/api/staff/${b.user_id}/reset`)).data; assert.equal((await redeem(d.invite_code)).status, 200);
+    // Gegenprobe: Rollenwechsel in derselben Gesellschaft entwertet nichts
+    const e = await neu('bleibt.hier'); await rollen(e.user_id, HALLE, ['shift_lead', 'employee']); assert.equal(offen(e.user_id), 1); await rollen(e.user_id, HALLE, []); await rollen(e.user_id, LEUNA, ['employee']); assert.equal((await redeem(e.invite_code)).status, 200); await rollen(e.user_id, LEUNA, ['shift_lead']); assert.equal(tok(e.user_id), 1); assert.equal((await srv.client().post('/api/login', { username: 'bleibt.hier', password: 'fiktives-passwort-1' })).status, 200);
+    // A → B → A: der alte Code lebt nicht wieder auf
+    const f = await neu('hin.zurueck'); await rollen(f.user_id, HALLE, []); await rollen(f.user_id, fil, ['employee']); await rollen(f.user_id, fil, []); await rollen(f.user_id, HALLE, ['employee']); assert.equal((await redeem(f.invite_code)).data.error, 'invalid_code');
+  } finally { await srv.close(); }
+});
+test('Filiale wechselt die Gesellschaft: Anmeldungen ihrer Mitglieder enden, andere bleiben', async () => {
+  const srv = await startServer();
+  try {
+    const admin = await srv.client().as('admin'); trainerOutOfLeuna(srv.db); const cid = (await admin.post('/api/companies', { name: 'Gesellschaft C (fiktiv)', kind: 'franchise' })).data.id;
+    const anlegen = async (branch, username) => { const i = (await admin.post('/api/staff', { branch, role: 'employee', username, display_name: 'Fiktiv' })).data, c = srv.client(); assert.equal((await c.post('/api/invite/redeem', { code: i.invite_code, password: 'fiktives-passwort-1' })).status, 200); return c; };
+    const l = await anlegen(LEUNA, 'sitzung.leuna'), h = await anlegen(HALLE, 'sitzung.halle'); assert.equal((await admin.req('PUT', `/api/branches/${LEUNA}/company`, { company_id: cid })).status, 200);
+    assert.deepEqual([(await l.get('/api/staff?branch=2')).status, (await h.get('/api/staff?branch=1')).status], [401, 403]);
+  } finally { await srv.close(); }
+});

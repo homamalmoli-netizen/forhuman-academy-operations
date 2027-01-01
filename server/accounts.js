@@ -163,13 +163,15 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
     // Bei verbundener Kasse: Wer weder dort verknüpft ist noch hier schon dazugehört, kommt auch nicht über eine Rolle in die Gesellschaft
     if (!db.prepare('SELECT 1 FROM users WHERE id = ? AND pos_staff_ref IS NOT NULL').get(id) && !db.prepare('SELECT 1 FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ? AND b.company_id = (SELECT company_id FROM branches WHERE id = ?)').get(id, branchId)) assertStaffNotInPos(db, branchId, HttpError);
     const roles = [...new Set((Array.isArray(ctx.body.roles) ? ctx.body.roles : []).filter((r) => allowed.includes(r)))];
+    const before = db.prepare('SELECT home_company_id AS h FROM users WHERE id = ?').get(id).h;
     tx(db, () => {
       if (roles.length) assertNoForeignRecords(db, id, db.prepare('SELECT company_id FROM branches WHERE id = ?').get(branchId).company_id, HttpError);
       db.prepare(`DELETE FROM memberships WHERE user_id = ? AND branch_id = ? ${u.is_admin ? '' : "AND role <> 'manager'"}`).run(id, branchId);
       for (const r of roles) db.prepare('INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,?)').run(id, branchId, r);
       audit(db, { actor: u.id, branch: branchId, action: 'set_roles', entity: 'user', id, payload: { roles } });
     });
-    return { ok: true };
+    // Neue Gesellschaft: Passwort und Codes sind verfallen, die Person braucht einen neuen Code
+    return { ok: true, ...(before !== null && before !== db.prepare('SELECT home_company_id AS h FROM users WHERE id = ?').get(id).h ? { new_code_needed: true } : {}) };
   });
 
   // Einladung/Reset einlösen: eigenes Passwort setzen und anmelden (öffentlich)
@@ -188,6 +190,11 @@ export function registerAccounts({ route, db, needUser, needBranch, needAdmin, H
       }
       const user = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(inv.user_id);
       if (!user) { loginFailed(key); throw new HttpError(400, 'invalid_code', 'Code ungültig oder abgelaufen'); }
+      // Ohne Rolle in seiner Gesellschaft ist das Konto zwischen zwei Zuordnungen: Die bisherige Leitung darf es jetzt nicht mehr übernehmen.
+      // Beim Wechsel in eine andere Gesellschaft verfällt der Code (Trigger home_membership); kommt die Person in dieselbe zurück, gilt er weiter
+      if (!user.is_admin && user.home_company_id !== null && !db.prepare('SELECT 1 FROM memberships WHERE user_id = ? UNION SELECT 1 FROM company_admins WHERE user_id = ?').get(user.id, user.id)) {
+        loginFailed(key); throw new HttpError(400, 'invalid_code', 'Code ungültig oder abgelaufen – bitte die Leitung um einen neuen Code bitten');
+      }
       db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(hashPassword(pw), user.id);
       db.prepare('UPDATE invites SET used_at = ? WHERE id = ?').run(new Date().toISOString(), inv.id);
       const session = createSession(db, user.id);

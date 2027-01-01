@@ -1561,6 +1561,53 @@ const MIGRATIONS = [
   -- Ein gelöschtes Konto kommt nie zurück
   CREATE TRIGGER users_deleted_stays BEFORE UPDATE OF active ON users WHEN OLD.deleted_at IS NOT NULL AND NEW.active <> 0
   BEGIN SELECT RAISE(ABORT, 'account_deleted'); END;`,
+  // Gesellschaftswechsel eines Kontos und Umstellungen der POS-Verbindung: in der Datenbank erkannt, gilt für jeden Weg (auch künftige)
+  `ALTER TABLE users ADD COLUMN home_company_id INTEGER REFERENCES companies(id); -- letzte Gesellschaft des Kontos, bleibt auch ohne Rolle stehen
+  UPDATE users SET home_company_id = COALESCE((SELECT b.company_id FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = users.id LIMIT 1),
+    (SELECT a.company_id FROM company_admins a WHERE a.user_id = users.id LIMIT 1), pos_company_id);
+  -- Altbestand: Codes, die jemand aus einer anderen (oder nicht erkennbaren) Gesellschaft erzeugt hat, verfallen; ebenso Anmeldungen ohne Gesellschaft
+  UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND created_by NOT IN (SELECT id FROM users WHERE is_admin = 1)
+    AND NOT EXISTS (SELECT 1 FROM users t JOIN users c ON c.home_company_id = t.home_company_id WHERE t.id = invites.user_id AND c.id = invites.created_by);
+  DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE home_company_id IS NULL AND is_admin = 0);
+  -- Kommt ein Konto in eine andere Gesellschaft, verfallen offene Einladungs-/Reset-Codes, Anmeldungen und das Passwort in derselben Transaktion:
+  -- Die alte Leitung könnte es selbst gesetzt haben. Die neue Gesellschaft gibt einen neuen Code aus. Betreiberkonten bleiben angemeldet
+  CREATE TRIGGER home_membership AFTER INSERT ON memberships
+  WHEN (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT (SELECT company_id FROM branches WHERE id = NEW.branch_id)
+  BEGIN
+    UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id = NEW.user_id AND used_at IS NULL AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL;
+    DELETE FROM sessions WHERE user_id = NEW.user_id AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL AND (SELECT is_admin FROM users WHERE id = NEW.user_id) = 0;
+    UPDATE users SET password_hash = NULL, must_change_password = 1 WHERE id = NEW.user_id AND home_company_id IS NOT NULL AND is_admin = 0;
+    UPDATE users SET home_company_id = (SELECT company_id FROM branches WHERE id = NEW.branch_id) WHERE id = NEW.user_id;
+  END;
+  CREATE TRIGGER home_company_admin AFTER INSERT ON company_admins
+  WHEN (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NEW.company_id
+  BEGIN
+    UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id = NEW.user_id AND used_at IS NULL AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL;
+    DELETE FROM sessions WHERE user_id = NEW.user_id AND (SELECT home_company_id FROM users WHERE id = NEW.user_id) IS NOT NULL AND (SELECT is_admin FROM users WHERE id = NEW.user_id) = 0;
+    UPDATE users SET password_hash = NULL, must_change_password = 1 WHERE id = NEW.user_id AND home_company_id IS NOT NULL AND is_admin = 0;
+    UPDATE users SET home_company_id = NEW.company_id WHERE id = NEW.user_id;
+  END;
+  CREATE TRIGGER home_branch_move AFTER UPDATE OF company_id ON branches WHEN OLD.company_id IS NOT NEW.company_id
+  BEGIN
+    UPDATE invites SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE used_at IS NULL AND user_id IN (SELECT user_id FROM memberships WHERE branch_id = NEW.id);
+    DELETE FROM sessions WHERE user_id IN (SELECT m.user_id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.branch_id = NEW.id AND u.is_admin = 0);
+    UPDATE users SET home_company_id = NEW.company_id WHERE id IN (SELECT user_id FROM memberships WHERE branch_id = NEW.id);
+  END;
+  -- Zuordnungsstand zur Kasse: zählt bei jeder Umstellung hoch und kehrt nie zurück (auch nicht beim Zurückkoppeln)
+  ALTER TABLE branches ADD COLUMN pos_rev INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE pos_count_proposals ADD COLUMN pos_rev INTEGER NOT NULL DEFAULT 0;
+  CREATE TRIGGER pos_rev_branch AFTER UPDATE OF company_id, pos_store_id ON branches
+  WHEN OLD.company_id IS NOT NEW.company_id OR OLD.pos_store_id IS NOT NEW.pos_store_id
+  BEGIN UPDATE branches SET pos_rev = pos_rev + 1 WHERE id = OLD.id; END;
+  CREATE TRIGGER pos_rev_connection AFTER UPDATE OF base_url, key_enc ON pos_connections
+  WHEN OLD.base_url IS NOT NEW.base_url OR OLD.key_enc IS NOT NEW.key_enc
+  BEGIN
+    UPDATE branches SET pos_rev = pos_rev + 1 WHERE company_id = OLD.company_id;
+    DELETE FROM pos_shifts WHERE company_id = OLD.company_id; -- Lesekopien könnten von einer anderen Kasse stammen
+    DELETE FROM pos_stock WHERE branch_id IN (SELECT id FROM branches WHERE company_id = OLD.company_id);
+  END;
+  CREATE TRIGGER pos_rev_connection_new AFTER INSERT ON pos_connections
+  BEGIN UPDATE branches SET pos_rev = pos_rev + 1 WHERE company_id = NEW.company_id; END;`,
 ];
 
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */

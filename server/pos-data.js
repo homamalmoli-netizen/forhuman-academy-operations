@@ -70,10 +70,10 @@ export function trainingPayload(records) {
   }) };
 }
 /** Marke der POS-Filiale, zu der ein gezeigter Bestand gehört. Artikelnummer und Bestandsversion können in zwei POS-Filialen zufällig gleich sein; die Marke ist es nie.
- *  Aus der Zuordnung berechnet: Koppelt die Filiale zurück, gilt eine dort begonnene Zählung wieder (es ist derselbe Bestand). */
+ *  Enthält den Zuordnungsstand (pos_rev): Nach jeder Umstellung gilt eine alte Seite nicht mehr, auch nicht nach dem Zurückkoppeln – der Bestand kann sich inzwischen geändert haben. */
 export function storeMark(db, branchId) {
-  const b = db.prepare('SELECT b.company_id, b.pos_store_id, c.base_url FROM branches b JOIN pos_connections c ON c.company_id = b.company_id WHERE b.id = ?').get(branchId);
-  return b?.pos_store_id ? createHash('sha256').update(JSON.stringify([b.company_id, b.base_url, b.pos_store_id])).digest('base64url').slice(0, 22) : null;
+  const b = db.prepare('SELECT b.company_id, b.pos_store_id, b.pos_rev, c.base_url FROM branches b JOIN pos_connections c ON c.company_id = b.company_id WHERE b.id = ?').get(branchId);
+  return b?.pos_store_id ? createHash('sha256').update(JSON.stringify([b.company_id, b.base_url, b.pos_store_id, b.pos_rev])).digest('base64url').slice(0, 22) : null;
 }
 export const STORE_CHANGED = 'Die Zuordnung zur Kasse wurde geändert oder die Seite ist veraltet. Es wurde nichts gespeichert. Bitte die Seite neu laden und neu zählen.';
 const dayPlus = (day, n) => { const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -105,7 +105,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   const storeMap = (cid) => new Map(db.prepare('SELECT id, pos_store_id FROM branches WHERE company_id = ? AND active = 1 AND pos_store_id IS NOT NULL').all(cid).map((b) => [b.pos_store_id, b.id]));
   // Filiale mit POS-Zuordnung; die Gesellschaft kommt immer aus der Filiale, nie aus der Anfrage
   const posBranch = (branchId) => {
-    const b = db.prepare('SELECT id, company_id, pos_store_id FROM branches WHERE id = ? AND active = 1').get(branchId);
+    const b = db.prepare('SELECT id, company_id, pos_store_id, pos_rev FROM branches WHERE id = ? AND active = 1').get(branchId);
     if (!b?.company_id || !b.pos_store_id) throw new HttpError(409, 'pos_store_missing', 'Diese Filiale ist keiner POS-Filiale zugeordnet');
     enabled(b.company_id);
     return b;
@@ -189,8 +189,9 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   async function sendCount(row, companyId) {
     const open = () => db.prepare('SELECT status FROM pos_count_proposals WHERE id = ?').get(row.id)?.status === 'pending';
     if (!open()) return; // inzwischen durch eine neue Zählung ersetzt
-    // Vor jedem Versand, gleich auf welchem Weg: Der Vorschlag muss noch zur aktuellen POS-Filiale gehören
-    if (db.prepare('SELECT pos_store_id FROM branches WHERE id = ?').get(row.branch_id)?.pos_store_id !== JSON.parse(row.payload).storeId) return tx(db, () => stopCount(db, db.prepare('SELECT * FROM pos_count_proposals WHERE id = ?').get(row.id)));
+    // Vor jedem Versand, gleich auf welchem Weg: Der Vorschlag muss noch zur aktuellen POS-Filiale und zum selben Zuordnungsstand gehören (Adresse, Schlüssel, Filiale)
+    const at = db.prepare('SELECT pos_store_id, pos_rev FROM branches WHERE id = ?').get(row.branch_id);
+    if (at?.pos_store_id !== JSON.parse(row.payload).storeId || at.pos_rev !== row.pos_rev) return tx(db, () => stopCount(db, db.prepare('SELECT * FROM pos_count_proposals WHERE id = ?').get(row.id)));
     db.prepare('UPDATE pos_count_proposals SET tried_at = ? WHERE id = ?').run(now(), row.id); // vor dem Aufruf: ab hier kann er angekommen sein
     // Während des Sendens ersetzt: bleibt „ersetzt“; kam er trotzdem an, steht das dabei (dann in der Kasse ablehnen)
     const set = (status, extra = {}) => { if (open()) db.prepare('UPDATE pos_count_proposals SET status = ?, pos_id = ?, error = ?, sent_at = ?, tried_at = ? WHERE id = ?').run(status, extra.posId ?? null, extra.error ?? null, status === 'sent' ? now() : null, now(), row.id);
@@ -234,7 +235,7 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
     if (twin) return countView(twin);
     const payload = countPayload({ storeId: b.pos_store_id, externalId, countedAt: now(), countedBy: me.pos_staff_ref, lines: out });
     const id = tx(db, () => {
-      const rowId = Number(db.prepare('INSERT INTO pos_count_proposals (branch_id, company_id, external_id, payload, created_by, created_at) VALUES (?,?,?,?,?,?)').run(b.id, b.company_id, payload.externalId, JSON.stringify(payload), me.id, now()).lastInsertRowid);
+      const rowId = Number(db.prepare('INSERT INTO pos_count_proposals (branch_id, company_id, external_id, payload, created_by, created_at, pos_rev) VALUES (?,?,?,?,?,?,?)').run(b.id, b.company_id, payload.externalId, JSON.stringify(payload), me.id, now(), b.pos_rev).lastInsertRowid);
       audit(db, { actor: me.id, branch: b.id, action: 'pos_count_propose', entity: 'pos_count_proposal', id: rowId, payload: { lines: out.length } });
       return rowId;
     });
@@ -365,5 +366,10 @@ export function registerPosData({ route, db, needAdmin, needBranch, HttpError, b
   }
   /** Bestand der Gesellschaft dieser Filiale neu holen; false, wenn die Kasse nicht antwortet */
   const refreshStock = async (branchId) => { try { const cid = companyOf(branchId); enabled(cid); await syncStock(cid, null); return true; } catch { return false; } };
-  return { refreshStock, syncShifts, syncStock, pushTraining, resendCounts, dailyList, proposeDaily };
+  /** Kassenartikel sind für die Tagesinventur gewählt, der Bestand der Kasse fehlt aber gerade (z. B. direkt nach einem Schlüsselwechsel) */
+  const stockMissing = (branchId) => {
+    const b = db.prepare('SELECT company_id, pos_store_id FROM branches WHERE id = ?').get(branchId);
+    return !!b?.pos_store_id && !!conn(b.company_id)?.enabled && selected(b.company_id).length > 0 && !db.prepare('SELECT 1 FROM pos_stock WHERE branch_id = ? LIMIT 1').get(branchId);
+  };
+  return { refreshStock, stockMissing, syncShifts, syncStock, pushTraining, resendCounts, dailyList, proposeDaily };
 }

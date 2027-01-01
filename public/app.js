@@ -1183,7 +1183,7 @@ async function viewDaily(shift) {
       <span class="badge ${badge}">${esc(tr('state_' + d.state))}${d.by ? ` · ${esc(d.by)} ${fmtTime(d.submitted_at)}` : ''}</span>
       <progress max="${d.items.length}" value="${filled}"></progress><small>${filled}/${d.items.length} · ${esc(tr('daily_rule'))}</small></section>
     ${d.source === 'pos' ? `<p class="note">${esc(tr('daily_pos'))}</p>` : ''}
-    <form data-submit="daily" data-shift="${sh}" data-source="${d.source}" ${d.pos_mark ? `data-mark="${esc(d.pos_mark)}"` : ''} class="form daily-form">
+    <form data-submit="daily" data-shift="${sh}" data-source="${d.source}" data-date="${esc(d.date)}" ${d.pos_mark ? `data-mark="${esc(d.pos_mark)}"` : ''} class="form daily-form">
       ${d.items.map((i) => { const head = i.category !== cat ? `<h3>${esc((cat = i.category))}</h3>` : '';
         return `${head}<div class="daily-row ${i.meat ? 'meat' : ''}"><label class="daily-name">${esc(i.name)} <small>(${esc(i.unit)})</small>${i.recount != null ? ` <small class="bad-text">${esc(tr('daily_recount'))} (${i.recount})</small>` : ''}
           <input name="c${i.item_id}" type="number" inputmode="${i.stock_version == null ? 'decimal' : 'numeric'}" step="${i.stock_version == null ? '0.01' : '1'}" min="0" value="${i.counted ?? ''}" ${i.stock_version == null ? '' : `data-version="${i.stock_version}"`} ${done ? 'disabled' : ''}></label>
@@ -2448,6 +2448,7 @@ async function mSign() {
   const head = `<h1>${icon('edit')} Digitale Unterschrift</h1>`;
   if (!st.configured) return `${head}<section class="card banner-card"><b>Noch nicht verbunden</b><p class="note">Verträge werden im Digital Office unterschrieben. Zum Verbinden trägt der Betreiber am Server die Adresse des Digital Office und einen Schlüssel ein (Digital Office → Verträge → Digitale Unterschrift → „Schlüssel für andere Systeme“).</p></section>`;
   if (!st.ok) return `${head}<section class="card banner-card"><b>Digital Office antwortet nicht</b><p class="note">${esc(st.message)}</p></section>`;
+  if (!st.access) return `${head}<p class="banner">${esc(st.reason_text)}</p>`; // nicht nachgewiesene Gesellschaft: keine fremden Verträge laden
   const [{ templates }, { envelopes }] = await Promise.all([get('/api/office-sign/templates'), get('/api/office-sign/envelopes')]);
   const d = S.signDraft || {}; // Eingaben bleiben bei Fehler und Vorlagenwechsel erhalten
   const tpl = templates.find((t) => t.id === (d.templateId || S.signTpl)) || templates[0];
@@ -2505,6 +2506,8 @@ async function mUsers() {
       <label>Nachweise gelöschter Konten aufbewahren (Tage ab der Sperre, 90–7300)<input name="evidence_retention_days" type="number" min="90" max="7300" value="${esc(settings.evidence_retention_days ?? '')}" placeholder="noch nicht festgelegt"></label>
       <p class="note">Belehrungen, Hygieneschulung und Führerscheinprüfung bleiben nach der Kontolöschung getrennt gespeichert. Welche Frist gilt, bitte mit Steuerberatung oder Rechtsberatung klären. Ohne Angabe wird nichts davon gelöscht.</p>
       <button class="primary">Speichern</button></form>
+    ${kept.folder.state === 'unconfirmed' ? `<div class="banner" id="upload-folder"><b>Datei-Ordner einmalig bestätigen</b><p>Ordner auf dem Server: <code>${esc(kept.folder.path)}</code><br>${kept.folder.found} von ${kept.folder.known} bekannten Dateien liegen dort. ${kept.folder.waiting} Löschungen warten.</p>
+      ${!kept.folder.found ? '<p class="bad-text">Hier liegt keine bekannte Datei. Bitte am Server prüfen, ob der richtige Datenträger eingehängt ist.</p>' : `${kept.folder.found < kept.folder.known ? `<p class="bad-text">${kept.folder.known - kept.folder.found} Dateien fehlen. Bitte zuerst am Server prüfen. Nur bestätigen, wenn sie sicher schon früher verloren gingen.</p>` : ''}<p>Bestätigen Sie nur, wenn das der richtige Ordner ist und keine Kopie oder Sicherung.</p><button class="small" data-action="folder-confirm" data-path="${esc(kept.folder.path)}" data-known="${kept.folder.known}" data-found="${kept.folder.found}">Ordner bestätigen</button>`}</div>` : kept.folder.state === 'wrong' ? '<p class="bad-text">Der Datei-Ordner passt nicht zu dieser Installation. Dateien werden nicht gelöscht. Bitte am Server prüfen, ob der Datenträger eingehängt ist.</p>' : ''}
     ${kept.failed_files ? `<p class="bad-text">${kept.failed_files} Dateien konnten noch nicht gelöscht werden. Es wird stündlich erneut versucht.</p>` : ''}
     ${kept.people.length ? `<h3>Aufbewahrte Nachweise</h3>${kept.people.map((p) => `<form data-submit="retained-delete" data-id="${p.user_id}" data-name="${esc(p.name)}" class="card form"><p><b>${esc(p.name)}</b> · gesperrt ${when(p.locked_at)} · ${p.delete_after ? `wird gelöscht ab ${when(p.delete_after)}` : 'keine Frist festgelegt'}</p>
       <ul class="plain">${p.certificates.map((c) => `<li>${esc({ ifsg43: '§43-Belehrung', metro_hygiene: 'METRO-Hygieneschulung', ifsg_followup: 'Folgebelehrung' }[c.type] || 'Sonstiger Nachweis')} · ${esc(c.issued_on || '–')}${c.media_id ? ` · <a href="/api/media/${c.media_id}" target="_blank" rel="noopener">Datei</a>` : ''}</li>`).join('')}${p.licence_checked_on ? `<li>Führerschein geprüft · ${esc(p.licence_checked_on)}</li>` : ''}</ul><button class="secondary">Vorzeitig löschen</button></form>`).join('')}` : ''}
@@ -2627,6 +2630,7 @@ document.addEventListener('click', async (ev) => {
     if (A === 'set-lang') { setLang(el.dataset.lang); return route(); }
     if (A === 'demo') { await post('/api/demo/session', { persona: el.dataset.persona }); await loadMe(); S.branch = S.me.branches[0]?.id; localStorage.setItem('fh_branch', S.branch); location.hash = el.dataset.persona.startsWith('employee') ? '#/shift' : '#/manage/dashboard'; return route(); }
     if (A === 'speak-lang') { const old = S.lang; S.lang = el.dataset.lang; speak(el.dataset.text); S.lang = old; return; }
+    if (A === 'folder-confirm') { const known = Number(el.dataset.known), found = Number(el.dataset.found), miss = known - found; if (!confirm(`Ist das sicher der richtige Ordner und keine Kopie?\n${el.dataset.path}`) || (miss && !confirm(`Es fehlen ${miss} Dateien. Trotzdem bestätigen?`))) return; await post('/api/admin/upload-folder/confirm', { path: el.dataset.path, known, found, ...(miss ? { missing_ok: miss } : {}) }); S.flash = { type: 'ok', text: 'Ordner bestätigt.' }; return route(); }
     if (A === 'office-sign-withdraw') { if (!confirm('Diesen Vertrag zurückziehen? Der Link zum Unterschreiben wird ungültig.')) return; await post('/api/office-sign/withdraw', { id: el.dataset.id }); S.flash = { type: 'ok', text: 'Zurückgezogen.' }; return route(); }
     if (A === 'std-approve') { await post(`/api/quality/standards/${el.dataset.id}/approve`); S.flash = { type: 'ok', text: 'Freigegeben.' }; return route(); }
     if (A === 'switch-branch') { S.branch = Number(el.dataset.id); try { localStorage.setItem('fh_branch', S.branch); } catch {} }
@@ -2718,7 +2722,7 @@ document.addEventListener('change', async (ev) => {
     if (C === 'staff-role') {
       const row = el.closest('[data-user]');
       const roles = [...row.querySelectorAll('input[data-change=staff-role]:checked')].map((x) => x.value);
-      await api('PUT', `/api/staff/${row.dataset.user}/roles`, { branch: S.branch, roles }); S.flash = { type: 'ok', text: tr('saved') }; return route();
+      const r = await api('PUT', `/api/staff/${row.dataset.user}/roles`, { branch: S.branch, roles }); S.flash = { type: 'ok', text: tr('saved') + (r.new_code_needed ? ' Die Person gehört jetzt zu einer anderen Gesellschaft: Bitte einen neuen Code erzeugen.' : '') }; return route();
     }
     if (C === 'tpl-zone') { await api('PATCH', `/api/templates/${el.dataset.id}`, { zone: el.value }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
     if (C === 'tpl-product') { await api('PATCH', `/api/templates/${el.dataset.id}`, { cleaning_product_id: el.value }); S.flash = { type: 'ok', text: tr('saved') }; return route(); }
@@ -3056,7 +3060,7 @@ document.addEventListener('submit', async (ev) => {
       case 'daily': {
         const ids = [...new Set(Object.keys(fd).filter((k) => /^[cmu]\d+$/.test(k)).map((k) => Number(k.slice(1))))];
         const lines = ids.filter((id) => fd['c' + id] !== '' && fd['c' + id] != null).map((id) => ({ item_id: id, counted: fd['c' + id], marinated: fd['m' + id] ?? '', unusable: fd['u' + id] ?? '', ...(form.elements['c' + id]?.dataset.version ? { stock_version: Number(form.elements['c' + id].dataset.version) } : {}) }));
-        const r = await post('/api/daily', { branch: S.branch, shift: form.dataset.shift, source: form.dataset.source, pos_mark: form.dataset.mark, lines, submit: submitter?.value === 'submit' });
+        const r = await post('/api/daily', { branch: S.branch, shift: form.dataset.shift, source: form.dataset.source, date: form.dataset.date, pos_mark: form.dataset.mark, lines, submit: submitter?.value === 'submit' });
         S.flash = r.count_id && r.on_time != null ? { type: r.on_time ? 'ok' : 'error', text: tr(r.on_time ? 'daily_ontime' : 'daily_late') } : { type: 'ok', text: tr('saved') };
         if (r.pos) S.flash.text += ' ' + tr({ sent: 'daily_pos_sent', pending: 'daily_pos_pending', rejected: 'daily_pos_rejected', pos_not_linked: 'daily_pos_unlinked' }[r.pos] || 'daily_pos_failed');
         if (r.pos && !['sent', 'pending'].includes(r.pos)) S.flash.type = 'error';

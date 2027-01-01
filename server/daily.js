@@ -112,6 +112,8 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
     const shift = ctx.body.shift;
     if (!DAILY_SHIFTS.includes(shift)) throw bad('shift');
     const date = berlinDate();
+    // Seite vom Vortag noch offen: Ihre Mengen sind keine Zählung von heute
+    if (ctx.body.date !== undefined && ctx.body.date !== date) throw new HttpError(409, 'daily_day_changed', 'Diese Seite ist von einem anderen Tag. Es wurde nichts gespeichert. Bitte die Seite neu laden und neu zählen.');
     const st = dailyStatus(db, branchId, date)[shift];
     if (isDone(st)) throw new HttpError(409, 'daily_done', 'Diese Tagesinventur ist bereits abgeschlossen');
     const pos = posList(branchId, st);
@@ -165,6 +167,11 @@ export function registerDaily({ route, db, needUser, needBranch, HttpError, bad,
       submittedAt = now.toISOString();
       return { ok: true, on_time: onTime, count_id: id };
     });
+    // Gezählt nach der Liste der Academy, obwohl Kassenartikel gewählt sind: gilt hier, geht aber nicht an die Kasse – nie still
+    if (!pos && submit && posData().stockMissing(branchId)) {
+      notify(db, branchId, 'daily_inventory', 'Die Tagesinventur ging nicht an die Kasse: Der Bestand der Kasse fehlte beim Zählen. Bitte unter „Kasse“ den Bestand neu holen und die Kassenartikel zählen.', `daily:${out.count_id}`);
+      return { ...out, pos: 'no_stock' };
+    }
     if (!pos || !submit) return out;
     const result = await posData().proposeDaily(branchId, u.id, out.count_id);
     db.prepare('UPDATE daily_counts SET pos_result = ? WHERE id = ? AND submitted_at = ?').run(result, out.count_id, submittedAt); // nicht, wenn die Leitung inzwischen neu geöffnet hat

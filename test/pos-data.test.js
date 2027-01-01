@@ -307,6 +307,7 @@ test('Gesellschaftswechsel: Route lehnt mit Unterlagen ab, Datenbank räumt auf 
     assert.deepEqual([db.prepare('SELECT company_id, pos_store_id FROM branches WHERE id = ?').get(HALLE).company_id, db.prepare('SELECT pos_store_id FROM branches WHERE id = ?').get(HALLE).pos_store_id], [other, null]);
     assert.deepEqual([n('pos_shifts', 'branch_id = ?', HALLE), n('pos_stock', 'branch_id = ?', HALLE)], [0, 0], 'Kopien der alten Gesellschaft sind weg');
     // Betreiber und Leitung der Filiale (jetzt neue Gesellschaft) bekommen nichts von der alten
+    assert.equal((await t.lead.get(`/api/pos/stock?branch=${HALLE}`)).status, 401, 'mit dem Wechsel enden die Anmeldungen'); await t.lead.as('shift_lead_halle');
     for (const c of [t.admin, t.lead]) {
       const sh = await c.get(`/api/pos/shifts?branch=${HALLE}&date=${FX.shifts.shifts[0].startsAt.slice(0, 10)}`), st = await c.get(`/api/pos/stock?branch=${HALLE}`), co = await c.get(`/api/pos/counts?branch=${HALLE}`);
       if (sh.status === 200) assert.deepEqual(sh.data.shifts, []);
@@ -436,8 +437,45 @@ test('Zählseite vor der Umkopplung geöffnet: nichts geht an die neue POS-Filia
     // andere Filiale: ihre Marke gilt hier nicht
     assert.equal((await tag(t.mark(LEUNA) ?? 'keine', true)).status, 409);
     await tag(neu.pos_mark, true, 80); assert.equal(t.an().at(-1), 22, 'Gegenprobe: neu geladen und neu gezählt geht an die neue Filiale');
-    // zurückgekoppelt: Die alte Seite beruht wieder auf dem richtigen Bestand
-    await t.kopple(HALLE, 11); assert.equal(t.mark(HALLE), alt.pos_mark);
+    // zurückgekoppelt (A → B → A): Die alte Seite gilt trotzdem nicht, der Bestand kann sich inzwischen geändert haben (ChatGPT Runde 3)
+    await t.kopple(HALLE, 11); await t.admin.post('/api/pos/connections/1/stock/sync'); assert.notEqual(t.mark(HALLE), alt.pos_mark); const n = t.an().length;
+    for (const r of [await einzeln(alt.pos_mark), await t.lead.post('/api/daily', { branch: HALLE, shift: 'late', source: 'pos', pos_mark: alt.pos_mark, submit: true, lines: [{ item_id: 501, counted: 77, stock_version: 3 }] })]) assert.deepEqual([r.status, r.data.error], [409, 'pos_store_changed']);
+    assert.equal(t.an().length, n); assert.equal((await einzeln(t.mark(HALLE))).status, 200);
+  } finally { await t.close(); }
+});
+
+test('Anderer Schlüssel an derselben Adresse: wartende Zählung, Seite und Bestand gelten nicht mehr; derselbe Schlüssel noch einmal ändert nichts', async () => {
+  const t = await umkopplung(), neu = 'fha_' + 'n'.repeat(40);
+  try {
+    const put = (key) => t.admin.req('PUT', '/api/pos/connections/1', { key, enabled: true }), mark = t.mark(HALLE); t.pos.state.mode = 'down'; const id = (await t.zaehle()).data.id; t.pos.state.mode = 'ok';
+    assert.equal((await put(KEY)).status, 200); assert.deepEqual([t.zeile(id).status, t.mark(HALLE)], ['pending', mark], 'kein Wechsel');
+    const n = t.an().length; assert.equal((await put(neu)).status, 200); assert.equal(t.zeile(id).error, 'store_changed_unknown'); assert.notEqual(t.mark(HALLE), mark);
+    assert.equal(t.db.prepare('SELECT COUNT(*) n FROM pos_stock').get().n, 0, 'Lesekopie der bisherigen Kasse ist weg (der Nachbau lehnt den neuen Schlüssel ab)');
+    assert.equal((await t.manager.post(`/api/pos/counts/${id}/retry`)).data.error, 'pos_store_changed'); await t.srv.posAuto(); assert.equal(t.an().length, n);
+    assert.equal((await t.lead.post('/api/pos/counts', { branch_id: HALLE, pos_mark: mark, lines: [{ pos_item_id: 501, quantity: 77, stock_version: 3 }] })).data.error, 'pos_store_changed');
+    // am normalen Weg vorbei geändert: der Zuordnungsstand stoppt den Versand trotzdem
+    await put(KEY); assert.ok(t.db.prepare('SELECT COUNT(*) n FROM pos_stock').get().n > 0, 'Bestand gleich nach dem Schlüsselwechsel neu geholt'); t.pos.state.mode = 'down'; const o = (await t.zaehle()).data; assert.equal(o.status, 'pending'); t.pos.state.mode = 'ok'; const m = t.an().length;
+    t.db.prepare("UPDATE pos_connections SET key_enc = key_enc || ' ' WHERE company_id = 1").run(); await t.srv.posAuto(); assert.equal(t.an().length, m); assert.equal(t.zeile(o.id).error, 'store_changed_unknown');
+  } finally { await t.close(); }
+});
+
+test('Schlüsselwechsel, während die Kasse nicht erreichbar ist: Tagesinventur nach der Academy-Liste meldet, dass nichts an die Kasse ging', async () => {
+  const t = await umkopplung();
+  try {
+    await t.admin.req('PUT', '/api/pos/connections/1/daily-items', { items: [501] }); t.pos.state.mode = 'down';
+    assert.equal((await t.admin.req('PUT', '/api/pos/connections/1', { key: 'fha_' + 'm'.repeat(40), enabled: true })).status, 200); assert.equal(t.db.prepare('SELECT COUNT(*) n FROM pos_stock').get().n, 0);
+    const d = (await t.lead.get(`/api/daily?branch=${HALLE}&shift=early`)).data; assert.equal(d.source, 'academy');
+    const r = await t.lead.post('/api/daily', { branch: HALLE, shift: 'early', source: 'academy', date: d.date, submit: true, lines: d.items.map((i) => ({ item_id: i.item_id, counted: 1 })) }); assert.deepEqual([r.status, r.data.pos], [200, 'no_stock']);
+    assert.equal(t.db.prepare("SELECT COUNT(*) n FROM notifications WHERE branch_id = ? AND message LIKE '%ging nicht an die Kasse%'").get(HALLE).n, 1);
+  } finally { await t.close(); }
+});
+
+test('Tagesinventur: Seite von einem anderen Tag wird abgelehnt', async () => {
+  const t = await umkopplung();
+  try {
+    await t.admin.req('PUT', '/api/pos/connections/1/daily-items', { items: [501] }); const d = (await t.lead.get(`/api/daily?branch=${HALLE}&shift=early`)).data;
+    const ab = (date) => t.lead.post('/api/daily', { branch: HALLE, shift: 'early', source: 'pos', date, pos_mark: d.pos_mark, submit: true, lines: [{ item_id: 501, counted: 5, stock_version: 3 }] });
+    const r = await ab('2026-01-01'); assert.deepEqual([r.status, r.data.error, t.db.prepare('SELECT COUNT(*) n FROM daily_counts').get().n], [409, 'daily_day_changed', 0]); assert.equal((await ab(d.date)).status, 200);
   } finally { await t.close(); }
 });
 
