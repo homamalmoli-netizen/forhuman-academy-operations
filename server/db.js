@@ -1725,8 +1725,17 @@ const MIGRATIONS = [
   CREATE TRIGGER time_changes_keep BEFORE DELETE ON time_changes BEGIN SELECT RAISE(ABORT, 'Änderungsverlauf ist unveränderlich'); END;
   CREATE TRIGGER time_entries_keep BEFORE DELETE ON time_entries BEGIN SELECT RAISE(ABORT, 'Arbeitszeiten sind unveränderlich gespeichert'); END;`,
   // 45: Beschwerden (Paket A5)
-  `CREATE TABLE complaints (
+  `ALTER TABLE users ADD COLUMN login_epoch INTEGER NOT NULL DEFAULT 0; -- zählt, wie oft jemand anderes einen Code für dieses Konto erzeugt hat
+  CREATE TRIGGER login_epoch_invite AFTER INSERT ON invites WHEN NEW.created_by <> NEW.user_id
+  BEGIN
+    UPDATE users SET login_epoch = login_epoch + 1 WHERE id = NEW.user_id;
+    DELETE FROM notifications WHERE kind = 'complaint' AND user_id = NEW.user_id AND audience = 'staff'; -- verriete sonst, dass es eine Beschwerde gibt
+  END;
+  CREATE TABLE complaints (
     id INTEGER PRIMARY KEY,
+    ref TEXT NOT NULL UNIQUE, -- zufällige Kennung für Adresse und Schnittstelle: fortlaufende Nummern verrieten fremde Beschwerden
+    author_epoch INTEGER NOT NULL,
+    orphan_told INTEGER NOT NULL DEFAULT 0,
     branch_id INTEGER NOT NULL REFERENCES branches(id),
     user_id INTEGER NOT NULL REFERENCES users(id),
     category TEXT NOT NULL CHECK (category IN ('work','team','lead','pay','safety','other')),
@@ -1738,6 +1747,9 @@ const MIGRATIONS = [
   );
   CREATE INDEX complaints_user ON complaints(user_id);
   CREATE INDEX complaints_branch ON complaints(branch_id, status);
+  -- Leserkreis, beim Senden festgeschrieben
+  CREATE TABLE complaint_readers (complaint_id INTEGER NOT NULL REFERENCES complaints(id), user_id INTEGER NOT NULL REFERENCES users(id), PRIMARY KEY (complaint_id, user_id)) WITHOUT ROWID;
+  CREATE INDEX complaint_readers_user ON complaint_readers(user_id);
   CREATE TABLE complaint_messages (
     id INTEGER PRIMARY KEY,
     complaint_id INTEGER NOT NULL REFERENCES complaints(id),

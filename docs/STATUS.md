@@ -286,8 +286,9 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 
 **Paket A5 Beschwerden (01./02.01.2027, Migration 45):**
 - Mitarbeiter wählen Thema und Leserkreis und sehen die Namen der Lesenden vorher: Leitung der Filiale (mit Gesellschafts-Admin), nur Gesellschafts-Admins, oder nur der Betreiber. Geht es um die Leitung, steht die Filiale nicht zur Auswahl. Leitungen melden nach oben, Gesellschafts-Admins nur an den Betreiber.
-- Lesen kann nur der gewählte Kreis; auch der Betreiber sieht nur, was an ihn geht. Fällt ein Kreis weg, liest die nächste Stufe. Die Person kann die Sache an eine höhere Stelle geben, die bisherige verliert dann den Zugang.
-- Hinweise gehen nur an die Lesenden und nennen keinen Inhalt. Das Protokoll nennt weder Filiale noch Person. Nachrichten sind unveränderlich.
+- Der Leserkreis wird beim Senden mit Namen festgeschrieben (`complaint_readers`). Neue Rollen lesen nichts Altes, wer seine Rolle verliert, liest nicht mehr, auch der Betreiber sieht nur, was an ihn geht. Ist niemand übrig, wird die Person gebeten, neu zu wählen; still weitergegeben wird nie.
+- Setzt jemand anderes den Zugang der Person neu (Code), sind ihre älteren Beschwerden für dieses Konto ausgeblendet, bis eine lesende Person sie nach persönlicher Rückfrage freigibt. So kann keine Leitung über „Passwort zurücksetzen“ mitlesen.
+- Hinweise gehen nur an die Lesenden und nennen keinen Inhalt. Adressen enthalten eine zufällige Kennung, das Protokoll in der App zeigt Beschwerden nicht. Nachrichten sind unveränderlich.
 - **Nicht anonym** und nicht verschlüsselt: Wer den Server verwaltet, kann die Datenbank lesen. Das steht auch in der App.
 - **Fachlich offen:** Aufbewahrungsfrist (nach der Kontolöschung bleiben die Texte ohne Kontonamen), Datenschutz-Hinweis, ob das Hinweisgeberschutzgesetz eine eigene Meldestelle verlangt.
 - Tests: `test/complaints.test.js`, `e2e/beschwerde.mjs`.

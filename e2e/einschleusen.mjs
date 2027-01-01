@@ -16,7 +16,7 @@ try {
   db.prepare("INSERT OR IGNORE INTO retained_records (user_id, holder_name, locked_at) VALUES (?,'Test','2026-01-01T00:00:00.000Z')").run(uid); db.prepare("INSERT OR IGNORE INTO pos_connections (company_id, base_url, enabled, updated_at) VALUES (1,'https://pos.example.invalid',1,'2026-12-01T00:00:00.000Z')").run();
   db.prepare("INSERT INTO problem_events (problem_id, actor, action, note) SELECT id, ?, 'fix', 'Test' FROM problems").run(uid);
   db.prepare("INSERT INTO vacation_requests (branch_id, user_id, from_date, to_date, note, status, decision_note) VALUES (?,?,'2099-01-01','2099-01-02','Test','requested',NULL), (?,?,'2099-02-01','2099-02-02','Test','rejected','Test')").run(HALLE, uid, HALLE, uid);
-  db.prepare("INSERT INTO complaints (branch_id, user_id, category, level, status, created_at, updated_at) VALUES (?,?,'team','operator','open','2027-01-01T00:00:00.000Z','2027-01-01T00:00:00.000Z')").run(HALLE, uid); db.prepare("INSERT INTO complaint_messages (complaint_id, author_id, kind, body) VALUES (1,?,'text',?)").run(uid, `Test${FALLE}`);
+  db.prepare("INSERT INTO complaints (ref, author_epoch, branch_id, user_id, category, level, status, created_at, updated_at) VALUES ('probe-0000-kanarie-1',0,?,?,'team','operator','open','2027-01-01T00:00:00.000Z','2027-01-01T00:00:00.000Z')").run(HALLE, uid); db.prepare("INSERT INTO complaint_readers (complaint_id, user_id) SELECT 1, id FROM users WHERE is_admin = 1").run(); db.prepare("INSERT INTO complaint_messages (complaint_id, author_id, kind, body) VALUES (1,?,'text',?)").run(uid, `Test${FALLE}`);
   { const jetzt = new Date(), vor = (h) => new Date(jetzt - h * 3600e3).toISOString(); db.prepare("INSERT INTO time_entries (branch_id, user_id, started_at, ended_at, source, state) VALUES (?,?,?,?,'manual','closed')").run(HALLE, uid, vor(3), vor(1)); db.prepare("INSERT INTO time_changes (entry_id, changed_by, reason, before) VALUES (1,?,?,'{}')").run(uid, `Test${FALLE}`);
     db.prepare("INSERT INTO academy_shifts (branch_id, user_id, starts_at, ends_at, position, published, updated_by, updated_at) VALUES (?,?,?,?,'Test',1,?,?)").run(HALLE, uid, vor(-1), vor(-5), uid, vor(0)); }
   for (const { name: t } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()) for (const c of db.prepare(`PRAGMA table_info("${t}")`).all()) {
@@ -26,7 +26,7 @@ try {
   for (const t of ['users.display_name', 'branches.name', 'items.name', 'problems.description', 'notifications.message']) assert.ok(voll.includes(t), `${t} nicht präpariert`);
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
   const funde = []; let n = 0, gesehen = 0;
-  for (const [persona, pages] of [['employee_halle', seiten('EMPLOYEE')], ['admin', [...seiten('MANAGE'), 'manage/complaints/1', 'manage/users', '']]]) {
+  for (const [persona, pages] of [['employee_halle', seiten('EMPLOYEE')], ['admin', [...seiten('MANAGE'), 'manage/complaints/probe-0000-kanarie-1', 'manage/users', '']]]) {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' }), page = await ctx.newPage(); await page.goto(srv.base); await page.locator(`[data-persona=${persona}]`).click(); await page.locator('header.top').waitFor();
     for (const p of pages) {
       await page.goto(`${srv.base}/?n=${++n}#/${p}`, { waitUntil: 'networkidle' }); await page.locator('main').waitFor();

@@ -5,6 +5,9 @@ export const RTL = new Set(['ar']);
 
 const T = {
   // Beschwerden (A5)
+  cmp_hidden: ["Hat jemand anderes deinen Zugang neu gesetzt (neuer Code), sind ältere Beschwerden hier ausgeblendet. So kann niemand über dein Konto mitlesen. Sprich die Person an, die sie liest: Sie kann sie wieder freigeben.", "If someone else reset your access (new code), older complaints are hidden here, so nobody can read them through your account. Talk to the person who reads them: they can release them again.", "إذا أعاد شخص آخر ضبط دخولك (رمز جديد)، تُخفى الشكاوى الأقدم هنا كي لا يقرأها أحد عبر حسابك. تحدث مع من يقرأها، فبإمكانه إظهارها من جديد.", "Erişimini başkası yenilediyse (yeni kod), eski şikâyetler burada gizlenir; kimse hesabın üzerinden okuyamaz. Okuyan kişiyle konuş, yeniden açabilir."],
+  cmp_orphan: ["Niemand aus dem gewählten Kreis kann das mehr lesen. Bitte unten neu wählen.", "Nobody from the chosen group can read this any more. Please choose again below.", "لم يعد أحد من المجموعة المختارة يستطيع قراءتها. يرجى الاختيار من جديد أدناه.", "Seçilen kişilerden artık kimse okuyamıyor. Lütfen aşağıdan yeniden seç."],
+  cmp_fixed: ["Nur diese Personen. Wer später dazukommt, liest nicht mit.", "Only these people. Anyone who joins later cannot read it.", "هؤلاء الأشخاص فقط. من ينضم لاحقًا لا يمكنه القراءة.", "Yalnızca bu kişiler. Sonradan gelenler okuyamaz."],
   complaints: ["Beschwerde", "Complaint", "شكوى", "Şikâyet"],
   cmp_sub: ["Etwas stimmt nicht? Schreib es hier, auch vertraulich.", "Something wrong? Write it here, also in confidence.", "هل هناك مشكلة؟ اكتبها هنا، ويمكن بسرية.", "Bir sorun mu var? Buraya yaz, gizli de olabilir."],
   cmp_new: ["Neue Beschwerde", "New complaint", "شكوى جديدة", "Yeni şikâyet"],
@@ -34,8 +37,8 @@ const T = {
   cmp_unseen: ["Noch nicht gelesen", "Not read yet", "لم تُقرأ بعد", "Henüz okunmadı"],
   cmp_reply: ["Antwort schreiben", "Write a reply", "اكتب ردًا", "Yanıt yaz"],
   cmp_reopen: ["Nicht gelöst? Schreib noch einmal, dann ist die Sache wieder offen.", "Not solved? Write again and it is open again.", "لم تُحل؟ اكتب مرة أخرى فتُفتح من جديد.", "Çözülmedi mi? Tekrar yaz, yeniden açılır."],
-  cmp_raise: ["An eine höhere Stelle geben", "Pass on to a higher level", "إحالة إلى جهة أعلى", "Üst makama ilet"],
-  cmp_raise_note: ["Die bisherige Stelle sieht danach nichts mehr davon, außer sie gehört auch zur neuen.", "The previous readers will no longer see it, unless they also belong to the new level.", "لن ترى الجهة السابقة شيئًا بعد ذلك، إلا إذا كانت ضمن الجهة الجديدة.", "Önceki okuyanlar, yeni makama da dahil değilse artık göremez."],
+  cmp_raise: ["Neu wählen, wer es liest", "Choose again who reads it", "اختيار من يقرأها من جديد", "Kimin okuyacağını yeniden seç"],
+  cmp_raise_note: ["Wer bisher gelesen hat und nicht mehr dabei ist, sieht danach nichts mehr davon.", "Anyone who could read it before and is no longer included will not see it any more.", "من كان يقرأها ولم يعد ضمن الاختيار لن يراها بعد ذلك.", "Önceden okuyan ama artık seçili olmayanlar bundan sonra göremez."],
   cmp_raised: ["Weitergegeben an", "Passed on to", "أُحيلت إلى", "İletildi"],
   cmp_closed_by: ["Abgeschlossen", "Closed", "أُغلقت", "Kapatıldı"],
   // Arbeitszeit und Dienstplan (A4)
