@@ -1714,6 +1714,7 @@ const MIGRATIONS = [
     id INTEGER PRIMARY KEY,
     entry_id INTEGER NOT NULL REFERENCES time_entries(id),
     changed_by INTEGER NOT NULL REFERENCES users(id),
+    changed_by_name TEXT NOT NULL, -- Name zum Zeitpunkt der Änderung: bleibt auch nach der Löschung des Kontos zuordenbar
     reason TEXT NOT NULL,
     before TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -1723,7 +1724,14 @@ const MIGRATIONS = [
   CREATE TABLE time_holders (user_id INTEGER PRIMARY KEY REFERENCES users(id), holder_name TEXT NOT NULL, kept_at TEXT NOT NULL);
   CREATE TRIGGER time_changes_fix BEFORE UPDATE ON time_changes BEGIN SELECT RAISE(ABORT, 'Änderungsverlauf ist unveränderlich'); END;
   CREATE TRIGGER time_changes_keep BEFORE DELETE ON time_changes BEGIN SELECT RAISE(ABORT, 'Änderungsverlauf ist unveränderlich'); END;
-  CREATE TRIGGER time_entries_keep BEFORE DELETE ON time_entries BEGIN SELECT RAISE(ABORT, 'Arbeitszeiten sind unveränderlich gespeichert'); END;`,
+  CREATE TRIGGER time_entries_keep BEFORE DELETE ON time_entries BEGIN SELECT RAISE(ABORT, 'Arbeitszeiten sind unveränderlich gespeichert'); END;
+  -- Übernimmt die Kasse den Dienstplan, werden kommende eigene Schichten wieder Entwurf: Wird sie später getrennt, gilt nichts Altes ungeprüft
+  CREATE TRIGGER academy_shifts_pos_new AFTER INSERT ON pos_connections WHEN NEW.enabled = 1 BEGIN
+    UPDATE academy_shifts SET published = 0 WHERE published = 1 AND ends_at > strftime('%Y-%m-%dT%H:%M:%fZ','now') AND branch_id IN (SELECT id FROM branches WHERE company_id = NEW.company_id AND pos_store_id IS NOT NULL); END;
+  CREATE TRIGGER academy_shifts_pos_on AFTER UPDATE OF enabled ON pos_connections WHEN NEW.enabled = 1 BEGIN
+    UPDATE academy_shifts SET published = 0 WHERE published = 1 AND ends_at > strftime('%Y-%m-%dT%H:%M:%fZ','now') AND branch_id IN (SELECT id FROM branches WHERE company_id = NEW.company_id AND pos_store_id IS NOT NULL); END;
+  CREATE TRIGGER academy_shifts_pos_store AFTER UPDATE OF pos_store_id ON branches WHEN NEW.pos_store_id IS NOT NULL AND EXISTS (SELECT 1 FROM pos_connections p WHERE p.company_id = NEW.company_id AND p.enabled = 1) BEGIN
+    UPDATE academy_shifts SET published = 0 WHERE published = 1 AND ends_at > strftime('%Y-%m-%dT%H:%M:%fZ','now') AND branch_id = NEW.id; END;`,
 ];
 
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */

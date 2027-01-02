@@ -115,6 +115,15 @@ export function autoAssign(db, branchId, date, shift, notify, { rebalance = fals
   return res;
 }
 
+/** Person ist an diesem Tag nicht mehr eingeteilt (Schicht geändert oder entfernt, Urlaub): automatisch verteilte Aufgaben lösen, auch wenn sonst niemand da ist.
+ *  Von Hand Zugewiesenes und eingereichte Fotokontrollen bleiben. Innerhalb von tx aufrufen. */
+export function releaseUnplanned(db, branchId, userId, date) {
+  for (const shift of SHIFTS) {
+    if (shiftCandidates(db, branchId, date, shift).includes(userId)) continue;
+    for (const o of db.prepare(OPEN_OCC).all(branchId, shift, date, date)) if (o.assigned_to === userId && o.assignment_mode === 'auto' && pendingPhotoOwner(db, o.id) === null) db.prepare('UPDATE task_occurrences SET assigned_to = NULL, assignment_mode = NULL WHERE id = ?').run(o.id);
+  }
+}
+
 function weekDates(week) {
   const [y, w] = week.split('-W').map(Number);
   const jan4 = `${y}-01-04`;

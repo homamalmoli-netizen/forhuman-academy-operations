@@ -6,6 +6,8 @@ import { tx, audit } from './db.js';
 import { can, branchIdsFor } from './auth.js';
 import { berlinDate, addDays } from './app.js';
 import { workGate } from './readiness.js';
+import { berlinToUtc } from './controls.js';
+import { releaseUnplanned } from './assign.js';
 import { planMode, academyShiftsOf, myTime } from './work-time.js';
 
 const AHEAD_DAYS = 14, MAX_DAYS = 60, MAX_AHEAD = 550;
@@ -99,22 +101,27 @@ export function registerMyArea({ route, db, needUser, needBranch, lang, HttpErro
     const branch = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin'), u = ctx.user, today = berlinDate();
     const off = db.prepare("SELECT COUNT(DISTINCT user_id) AS n FROM vacation_requests WHERE (branch_id = ? OR user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?)) AND user_id <> ? AND status = 'approved' AND from_date <= ? AND to_date >= ?");
     const plan = db.prepare('SELECT starts_at, ends_at FROM pos_shifts WHERE user_id = ?'); // alle Filialen: Urlaub gilt überall
-    const pos = db.prepare('SELECT MAX(starts_at) AS m FROM pos_shifts WHERE branch_id = ?').get(branch).m, own = planMode(db, branch) === 'own' ? db.prepare('SELECT MAX(starts_at) AS m FROM academy_shifts WHERE branch_id = ?').get(branch).m : null, until = [pos, own].filter(Boolean).sort().at(-1), planUntil = until ? berlinDate(new Date(until)) : null;
+    // Ist die Zeit schon geplant? Kasse: bis wohin die Lesekopie reicht. Eigener Plan: in jeder betroffenen Woche steht mindestens eine Schicht
+    const posMax = db.prepare('SELECT MAX(starts_at) AS m FROM pos_shifts WHERE branch_id = ?').get(branch).m, own = planMode(db, branch) === 'own', monday = (d) => addDays(d, -((new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7));
+    const inWeek = db.prepare('SELECT 1 FROM academy_shifts WHERE branch_id = ? AND starts_at >= ? AND starts_at < ?');
+    const planned = (from, to) => { if (!own) return !!posMax && berlinDate(new Date(posMax)) >= to;
+      for (let w = monday(from); w <= to; w = addDays(w, 7)) if (!inWeek.get(branch, berlinToUtc(w, '00:00').toISOString(), berlinToUtc(addDays(w, 7), '00:00').toISOString())) return false; return true; };
     const rows = db.prepare(`${SELECT} WHERE (v.branch_id = ? OR (v.status <> 'withdrawn' AND v.user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?))) AND (v.status = 'requested' OR v.to_date >= ?) ORDER BY CASE v.status WHEN 'requested' THEN 0 ELSE 1 END, v.from_date, v.id`).all(branch, branch, addDays(today, -90));
     const last = (iso) => berlinDate(new Date(Date.parse(iso) - 1)); // Ende genau um Mitternacht gehört noch zum Vortag
     return { today, requests: rows.map((v) => { const ok = mayDecide(u, v); return { ...mineView(v), ...(ok ? {} : { note: null, decision_note: null }), name: v.name, decided_by: v.decided_name, can_decide: ok,
       // Wer fehlt in der Zeit noch, und ist die Person schon eingeplant?
-      ...(v.status === 'requested' ? { others_off: off.get(branch, branch, v.user_id, v.to_date, v.from_date).n, plan_complete: !!planUntil && planUntil >= v.to_date,
+      ...(v.status === 'requested' ? { others_off: off.get(branch, branch, v.user_id, v.to_date, v.from_date).n, plan_complete: planned(v.from_date, v.to_date),
         planned_shifts: [...plan.all(v.user_id), ...academyShiftsOf(db, v.user_id, `${addDays(v.from_date, -2)}T00:00:00.000Z`, true)].filter((s) => berlinDate(new Date(s.starts_at)) <= v.to_date && last(s.ends_at) >= v.from_date).length } : {}) }; }) };
   });
 
   const range = (v) => [v.from_date, v.to_date].map((d) => d.split('-').reverse().join('.')).join(' – ');
-  const change = (ctx, work) => tx(db, () => {
-    const u = needUser(ctx), v = db.prepare(`${SELECT} WHERE v.id = ?`).get(Number(ctx.params.id));
+  const change = (ctx, work, u = needUser(ctx)) => tx(db, () => { // Anmeldung vor der Schreibsperre prüfen
+    const v = db.prepare(`${SELECT} WHERE v.id = ?`).get(Number(ctx.params.id));
     if (!v || !maySee(u, v)) throw notFound(); // fremde Nummern verraten nichts
     if (!mayDecide(u, v)) throw new HttpError(403, 'vacation_not_yours', v.user_id === u.id ? 'Über den eigenen Urlaub entscheidet jemand anderes.' : isLead(v.user_id, v.company_id) ? 'Über den Urlaub einer Leitung entscheidet der Betreiber oder der Admin der Gesellschaft.' : 'Über diesen Urlaub entscheidet die Leitung der anderen Filiale.');
     const [status, reason, text, to = v.to_date] = work(v), home = responsible(v)[0];
     db.prepare('UPDATE vacation_requests SET status = ?, to_date = ?, decision_note = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(status === 'shortened' ? 'approved' : status, to, reason, u.id, now(), v.id);
+    if (status === 'approved' && v.from_date <= berlinDate() && to >= berlinDate()) for (const b of branchesOf(v.user_id)) releaseUnplanned(db, b, v.user_id, berlinDate());
     dropNotes(v);
     audit(db, { actor: u.id, branch: v.branch_id, action: `vacation_${status}`, entity: 'vacation', id: v.id, payload: { from: v.from_date, to } });
     notify(db, home, 'vacation', text, `vacation:${v.id}:result`, v.user_id, 'staff'); // dort, wo die Person heute arbeitet

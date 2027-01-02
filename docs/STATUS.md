@@ -284,6 +284,13 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 | 5 KI-Fotokontrolle | fertig, KI aus | `test/ai-gateway.test.js`, `e2e/zentrale.mjs`; Freigabe nur durch einen Menschen |
 | 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Update einer gefüllten Datenbank `test/migration.test.js`; Handy und Tablet `e2e/tablet.mjs` |
 
+**Korrekturen zu A4 aus der GitHub-Prüfung (02.01.2027, 15 Hinweise, in Migration 44 eingearbeitet, da noch nirgends im Einsatz):**
+- Rechnung: netto erst am Ende runden; gestempelte Pausen zählen nur innerhalb der geänderten Zeit; nicht vorhandene Uhrzeiten der Zeitumstellung werden abgelehnt; Ruhezeit-Hinweis schaut weiter zurück.
+- Verlauf: zeigt altes Datum und alten Stand; der Name der ändernden Leitung bleibt auch nach ihrer Kontolöschung; gerade geänderte alte Zeiten sieht die Person.
+- Nachtragen auch für gesperrte und ausgetretene Personen. Anmeldung wird vor jeder Schreibarbeit geprüft.
+- Dienstplan: Übernimmt die Kasse, werden kommende eigene Schichten wieder Entwurf; Veröffentlichen prüft Doppelplanung neu; beendete Schichten sind nicht planbar; abgelaufene Entwürfe halten nichts auf.
+- Schicht entfernt oder geändert, Urlaub heute: automatisch verteilte Aufgaben der Person werden gelöst.
+
 **Paket A4 Zeiterfassung und Dienstplan ohne Kasse (01.01.2027, Migration 44):**
 - Gilt nur für Filialen, die nicht mit der Kasse verbunden sind. Mit Kasse führt die Kasse beides; hier wird dann nichts gestempelt, nachgetragen oder geplant.
 - Mein Bereich: Arbeit und Pause beginnen und beenden, immer mit Serverzeit. Nach 16 Stunden ohne Ende gilt die Zeit als ungeklärt, die Leitung trägt nach.
