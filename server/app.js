@@ -20,7 +20,7 @@ import { registerSelfRegistration } from './registration.js';
 import { registerMetro } from './metro.js';
 import { registerMyArea } from './my-area.js';
 import { registerWorkTime } from './work-time.js';
-import { registerComplaints } from './complaints.js';
+import { registerComplaints, readableNotes } from './complaints.js';
 import { registerAccounts, certStatus, assertStaffNotInPos } from './accounts.js';
 import { registerTraining } from './training.js';
 import { registerControls, seedControls, berlinToUtc } from './controls.js';
@@ -733,7 +733,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
         stock_below_min: stockOf(db, branchId).filter((s) => s.below_min).length,
         unknown_codes: db.prepare("SELECT COUNT(*) n FROM unknown_codes WHERE branch_id = ? AND status = 'open'").get(branchId).n,
         oil: db.prepare('SELECT * FROM fryers WHERE branch_id = ?').all(branchId).map((f) => ({ id: f.id, name: f.name, ...oilStatus(db, f) })),
-        notifications: db.prepare("SELECT * FROM notifications WHERE branch_id = ? AND (audience = 'manager' OR (audience = 'admin' AND user_id = ?)) ORDER BY CASE kind WHEN 'critical' THEN 0 ELSE 1 END, id DESC LIMIT 12").all(branchId, u.id),
+        notifications: db.prepare("SELECT * FROM notifications WHERE branch_id = ? AND (audience = 'manager' OR (audience = 'admin' AND user_id = ?)) AND (kind <> 'complaint' OR ref IN (SELECT value FROM json_each(?))) ORDER BY CASE kind WHEN 'critical' THEN 0 ELSE 1 END, id DESC LIMIT 12").all(branchId, u.id, JSON.stringify(readableNotes(db, u.id))),
         ...stationDashboard(db, branchId),
         inventory: inventoryStatus(db, branchId, date),
         daily: dailyStatus(db, branchId, date),

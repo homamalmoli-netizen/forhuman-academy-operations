@@ -294,6 +294,12 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 - **Fachlich offen:** Aufbewahrungsfrist (nach der Kontolöschung bleiben die Texte ohne Kontonamen), Datenschutz-Hinweis, ob das Hinweisgeberschutzgesetz eine eigene Meldestelle verlangt.
 - Tests: `test/complaints.test.js`, `e2e/beschwerde.mjs`.
 
+**Korrekturen zu A5 aus der unabhängigen Prüfung von `d0851307` (02.01.2027, drei P2 und ein P3, keine neue Migration):**
+- Absenden und Weitergeben sind an die angezeigten Personen **und** ihren Zugangsstand gebunden. Wurde inzwischen ein Zugang neu gesetzt, geht nichts hinaus und die Person wählt neu (der Text bleibt stehen). Nach einem Neustart des Servers ist ebenfalls neu zu wählen.
+- „Gesendet“ nach doppeltem Absenden gibt es nur, wenn die erste Beschwerde bei genau denselben Menschen mit demselben Zugangsstand liegt, nicht abgeschlossen und nie weitergegeben wurde. Sonst entsteht eine neue Beschwerde mit neuem Hinweis.
+- Hinweise auf Beschwerden sieht nur, wer die Beschwerde in diesem Moment lesen darf; nach Rollenentzug ist auch ein alter Hinweis weg.
+- Konten mit Startpasswort sind erst nach der Wahl eines eigenen Passworts als Lesende wählbar; Freischalten wartet ebenso darauf.
+
 **Korrekturen zu A4 aus der GitHub-Prüfung (02.01.2027, 15 Hinweise, in Migration 44 eingearbeitet, da noch nirgends im Einsatz):**
 - Rechnung: netto erst am Ende runden; gestempelte Pausen zählen nur innerhalb der geänderten Zeit; nicht vorhandene Uhrzeiten der Zeitumstellung werden abgelehnt; Ruhezeit-Hinweis schaut weiter zurück.
 - Verlauf: zeigt altes Datum und alten Stand; der Name der ändernden Leitung bleibt auch nach ihrer Kontolöschung; gerade geänderte alte Zeiten sieht die Person.

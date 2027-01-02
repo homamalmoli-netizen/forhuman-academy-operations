@@ -1426,7 +1426,7 @@ async function mPlan(arg) {
 
 /** Abgelehnt: Formular mit dem langen Text stehen lassen statt die Seite neu aufzubauen */
 const keepForm = (p) => p.catch((e) => { if (e.status === 409) e.status = 400; throw e; });
-const cmpChosen = (form) => (form.querySelector('[name=level]:checked')?.dataset.readers || '').split(',').filter(Boolean).map(Number);
+const cmpChosen = (form) => { const o = form.querySelector('[name=level]:checked')?.dataset; return { readers: (o?.readers || '').split(',').filter(Boolean).map(Number), mark: o?.mark }; };
 /** Angefangener Text bleibt bei Sprachwechsel und Zurück stehen (nicht nach dem Abmelden), aber nur im Speicher und nur für dieses Konto */
 const cmpDraft = (key) => (S.cmpDraft?.uid === S.me.id && S.cmpDraft.key === key ? S.cmpDraft.text : '');
 document.addEventListener('input', (ev) => { const f = ev.target.closest?.('form[data-draft]'); if (f && ev.target.name === 'text') S.cmpDraft = { uid: S.me?.id, key: f.dataset.draft, text: ev.target.value }; });
@@ -1434,7 +1434,7 @@ document.addEventListener('input', (ev) => { const f = ev.target.closest?.('form
 const CMP_CLS = { open: 'warn', in_progress: 'ok', closed: '' };
 const cmpBadge = (c) => `<span class="badge ${CMP_CLS[c.status]}">${esc(tr('cmp_st_' + c.status))}</span>`;
 /** Auswahl der Stufe, abhängig vom Thema, mit den Namen der Lesenden */
-const cmpLevels = (list) => list.map((o) => `<label class="check cmp-level"><input type="radio" name="level" value="${o.level}" data-readers="${o.reader_ids.join(',')}" required><span><b>${esc(tr('cmp_' + o.level))}</b><br><small>${esc(tr('cmp_reads'))}: ${o.readers.map(esc).join(', ')}</small></span></label>`).join('');
+const cmpLevels = (list) => list.map((o) => `<label class="check cmp-level"><input type="radio" name="level" value="${o.level}" data-readers="${o.reader_ids.join(',')}" data-mark="${esc(o.mark)}" required><span><b>${esc(tr('cmp_' + o.level))}</b><br><small>${esc(tr('cmp_reads'))}: ${o.readers.map(esc).join(', ')}</small></span></label>`).join('');
 async function viewComplaints(id) {
   const __seq = renderSeq;
   try {
@@ -3202,9 +3202,9 @@ document.addEventListener('submit', async (ev) => {
       }
       case 'media-edit': await api('PATCH', `/api/admin/media/${form.dataset.id}`, { title: fd.title, source: fd.source, replaces_id: fd.replaces_id }); S.flash = { type: 'ok', text: tr('saved') }; break;
       case 'media-review': await post(`/api/admin/media/${form.dataset.id}/review`, { approve: submitter?.value === 'approve', no_people: !!fd.no_people, note: fd.note }); S.flash = { type: 'ok', text: tr('saved') }; break;
-      case 'complaint-new': { const r = await keepForm(post('/api/my/complaints', { branch: S.branch, category: fd.category, level: fd.level, readers: cmpChosen(form), text: fd.text })); S.cmpDraft = null; S.flash = { type: 'ok', text: tr('cmp_sent') }; location.hash = `#/complaints/${r.id}`; return; }
+      case 'complaint-new': { const r = await keepForm(post('/api/my/complaints', { branch: S.branch, category: fd.category, level: fd.level, ...cmpChosen(form), text: fd.text })); S.cmpDraft = null; S.flash = { type: 'ok', text: tr('cmp_sent') }; location.hash = `#/complaints/${r.id}`; return; }
       case 'complaint-message': { const close = submitter?.value === 'close'; if (close && !confirm('Antwort senden und abschließen?')) return; await keepForm(post(`/api/complaints/${form.dataset.id}/message`, { text: fd.text, ...(close ? { close, seen: Number(form.dataset.seen) } : {}) })); S.cmpDraft = null; S.flash = { type: 'ok', text: tr('cmp_sent') }; break; }
-      case 'complaint-raise': await post(`/api/complaints/${form.dataset.id}/raise`, { level: fd.level, readers: cmpChosen(form) }); S.flash = { type: 'ok', text: tr('cmp_sent') }; break;
+      case 'complaint-raise': await post(`/api/complaints/${form.dataset.id}/raise`, { level: fd.level, ...cmpChosen(form) }); S.flash = { type: 'ok', text: tr('cmp_sent') }; break;
       case 'time-add': { const r = await post('/api/time', { branch: S.branch, ...fd, user_id: Number(fd.user_id) }); S.flash = { type: 'ok', text: r.told ? 'Nachgetragen. Die Person ist informiert.' : 'Nachgetragen. Die Person hat keinen Zugang zur App: Bitte selbst Bescheid geben.' }; break; }
       case 'time-correct': { const r = await post(`/api/time/${form.dataset.id}/correct`, { ...fd, seen: Number(form.dataset.seen) }); S.flash = { type: 'ok', text: `Geändert. Der alte Stand bleibt im Verlauf sichtbar.${r.break_minutes !== Number(fd.break_minutes) ? ` Die gestempelte Pause zählt jetzt ${r.break_minutes} Minuten. Bitte prüfen.` : ''}` }; break; }
       case 'time-void': await post(`/api/time/${form.dataset.id}/void`, { reason: fd.reason, seen: Number(form.dataset.seen) }); S.flash = { type: 'ok', text: 'Als ungültig markiert.' }; break;

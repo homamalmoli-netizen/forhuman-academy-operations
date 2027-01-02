@@ -11,11 +11,11 @@ const mit = (fn) => async () => {
   const admin = await as('admin'), chefin = uid('demo.leitung.leuna'); // Gesellschafts-Admin; bleibt Leitung nur in Leuna
   assert.equal((await admin.req('PUT', `/api/companies/1/admins/${chefin}`)).status, 200);
   // Wie das Formular: schickt die angezeigten Lesenden mit
-  let nr = 0; const wer = async (c, b, category, level) => { const o = (await c.get(`/api/my/complaints?branch=${b}`)).data.options; return (Object.hasOwn(o ?? {}, category) ? o[category] : []).find((x) => x.level === level)?.reader_ids; };
-  const neu = async (c, mehr) => { const b = { branch: HALLE, category: 'team', level: 'branch', text: `${GEHEIM} ${++nr}`, ...mehr }; return c.post('/api/my/complaints', { readers: await wer(c, b.branch, b.category, b.level), ...b }); };
-  const hoch = async (c, id, level) => { const o = (await c.get(`/api/complaints/${id}`)).data.raise_to.find((x) => x.level === level); return c.post(`/api/complaints/${id}/raise`, { level, readers: o?.reader_ids }); };
+  let nr = 0; const wahl = async (c, b, category, level) => { const o = (await c.get(`/api/my/complaints?branch=${b}`)).data.options; return (Object.hasOwn(o ?? {}, category) ? o[category] : []).find((x) => x.level === level); }, wer = async (...x) => (await wahl(...x))?.reader_ids;
+  const neu = async (c, mehr) => { const b = { branch: HALLE, category: 'team', level: 'branch', text: `${GEHEIM} ${++nr}`, ...mehr }; const o = await wahl(c, b.branch, b.category, b.level); return c.post('/api/my/complaints', { readers: o?.reader_ids, mark: o?.mark, ...b }); };
+  const hoch = async (c, id, level) => { const o = (await c.get(`/api/complaints/${id}`)).data.raise_to.find((x) => x.level === level); return c.post(`/api/complaints/${id}/raise`, { level, readers: o?.reader_ids, mark: o?.mark }); };
   const liest = async (c, id) => (await c.get(`/api/complaints/${id}`)).status === 200, inListe = async (c, id) => (await c.get('/api/complaints')).data.list.some((x) => x.id === id);
-  try { await fn({ s, db, uid, chefin, neu, hoch, wer, liest, inListe, admin, e: await as('employee_halle'), el: await as('employee_leuna'), lead: await as('shift_lead_halle'), m: await as('manager_halle'), g: await as('manager_leuna') }); } finally { await s.close(); }
+  try { await fn({ s, db, uid, chefin, neu, hoch, wer, wahl, liest, inListe, admin, e: await as('employee_halle'), el: await as('employee_leuna'), lead: await as('shift_lead_halle'), m: await as('manager_halle'), g: await as('manager_leuna') }); } finally { await s.close(); }
 };
 
 test('Jede Stufe liest genau der Kreis, der vorher mit Namen angezeigt wurde', mit(async ({ e, el, lead, m, g, admin, neu, liest, inListe }) => {
@@ -109,10 +109,10 @@ test('Auch über das Konto einer lesenden Person liest niemand mit; die Person w
   const d = (await e.get(`/api/complaints/${id}`)).data; assert.equal(d.orphan, true); assert.deepEqual(d.raise_to.map((x) => x.level), ['company', 'operator']); assert.equal((await hoch(e, id, 'company')).status, 200); assert.equal(await liest(falsch, id), true, 'neu gewählt');
 }));
 
-test('Neu wählen ersetzt den Kreis, nie unter die erlaubte Stufe; Erinnerung nur einmal und nicht bei neu gesetztem Zugang; gleicher Text an andere Lesende ist eine neue Beschwerde', mit(async ({ db, uid, e, m, lead, admin, neu, wer, liest, inListe }) => {
+test('Neu wählen ersetzt den Kreis, nie unter die erlaubte Stufe; Erinnerung nur einmal und nicht bei neu gesetztem Zugang; gleicher Text an andere Lesende ist eine neue Beschwerde', mit(async ({ db, uid, e, m, lead, admin, neu, wer, wahl, liest, inListe }) => {
   const sf = uid('demo.schichtfuehrer.halle'), rolle = (an) => db.prepare(an ? "INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,'manager')" : "DELETE FROM memberships WHERE user_id = ? AND branch_id = ? AND role = 'manager'").run(sf, HALLE), konto = uid('demo.mitarbeiter.halle');
   rolle(true); const gleich = { text: 'Derselbe Text an andere (fiktiv)' }, a = (await neu(e, gleich)).data.id; rolle(false); const b = (await neu(e, gleich)).data.id; assert.notEqual(a, b);
-  assert.deepEqual([await liest(lead, a), await inListe(lead, a)], [false, false], 'Rolle verloren'); assert.equal((await e.post(`/api/complaints/${a}/raise`, { level: 'branch', readers: await wer(e, HALLE, 'team', 'branch') })).status, 200); rolle(true); assert.deepEqual([await liest(lead, a), await inListe(lead, a), await liest(m, a)], [false, false, true], 'bei der Neuwahl nicht mehr dabei');
+  assert.deepEqual([await liest(lead, a), await inListe(lead, a)], [false, false], 'Rolle verloren'); assert.equal((await e.post(`/api/complaints/${a}/raise`, { level: 'branch', readers: await wer(e, HALLE, 'team', 'branch'), mark: (await wahl(e, HALLE, 'team', 'branch')).mark })).status, 200); rolle(true); assert.deepEqual([await liest(lead, a), await inListe(lead, a), await liest(m, a)], [false, false, true], 'bei der Neuwahl nicht mehr dabei');
   rolle(false); db.prepare("INSERT INTO memberships (user_id, branch_id, role) VALUES (?,?,'manager')").run(konto, HALLE); assert.equal((await e.post(`/api/complaints/${a}/raise`, { level: 'branch', readers: [uid('demo.leitung.halle')] })).data.error, 'level', 'inzwischen selbst Leitung'); db.prepare("DELETE FROM memberships WHERE user_id = ? AND role = 'manager'").run(konto);
   const leer = () => db.prepare("SELECT COUNT(*) n FROM notifications WHERE message LIKE '%Entscheidung%'").get().n, o = (await neu(e, { level: 'operator' })).data.id; db.prepare("UPDATE users SET login_epoch = login_epoch + 1 WHERE username = 'demo.admin'").run();
   db.prepare('UPDATE users SET login_epoch = login_epoch + 1 WHERE id = ?').run(konto); remindOrphans(db); assert.equal(leer(), 0, 'Zugang neu gesetzt: kein Hinweis'); db.prepare('UPDATE users SET login_epoch = login_epoch - 1 WHERE id = ?').run(konto);
@@ -123,4 +123,43 @@ test('Ohne Anmeldung beginnt kein Schreibvorgang', mit(async ({ s, db, e, neu })
   const id = (await neu(e)).data.id, fremd = s.client(), echt = db.exec.bind(db); let n = 0; db.exec = (q) => { if (/^BEGIN/.test(q)) n++; return echt(q); };
   for (const p of ['raise', 'message', 'unlock']) assert.equal((await fremd.post(`/api/complaints/${id}/${p}`, { text: 'x' })).status, 401, p);
   assert.equal(n, 0); assert.equal((await e.post(`/api/complaints/${id}/message`, { text: 'x' })).status, 200); assert.ok(n > 0);
+}));
+
+// --- Befunde der unabhängigen Prüfung zu d0851307 (P2-A5-1 bis -3, P3) ------------------------------
+const neuerZugang = async (s, db, admin, wen, pw = 'neues-passwort-1') => { const code = (await admin.post(`/api/staff/${wen}/reset`)).data.invite_code, c = s.client(); assert.equal((await c.post('/api/invite/redeem', { code, password: pw })).status, 200); return c; };
+
+test('Zugang einer lesenden Person wechselt zwischen Anzeige und Absenden: nichts geht hinaus, erst neu wählen', mit(async ({ s, db, chefin, e, admin, neu, hoch, wahl, liest }) => {
+  const n = () => db.prepare('SELECT COUNT(*) n FROM complaints').get().n, text = 'Vertraulich (fiktiv), lang genug', senden = (o) => e.post('/api/my/complaints', { branch: HALLE, category: 'team', level: 'company', text, readers: o.reader_ids, mark: o.mark });
+  const alt = await wahl(e, HALLE, 'team', 'company'); const neueChefin = await neuerZugang(s, db, admin, chefin); const frisch = await wahl(e, HALLE, 'team', 'company');
+  assert.deepEqual(frisch.reader_ids, alt.reader_ids, 'dieselben Personen'); assert.notEqual(frisch.mark, alt.mark); assert.equal((await senden(alt)).data.error, 'complaint_readers'); for (const mark of [undefined, '', 'x', { a: 1 }]) assert.equal((await senden({ ...alt, mark })).data.error, 'complaint_readers'); assert.equal(n(), 0);
+  // Siegel einer anderen Auswahl gilt nicht
+  assert.equal((await senden({ ...frisch, mark: (await wahl(e, HALLE, 'pay', 'company')).mark })).data.error, 'complaint_readers'); assert.equal((await senden(frisch)).status, 200); assert.equal(n(), 1);
+  // Dasselbe beim Weitergeben
+  const id = (await neu(e)).data.id, o = (await e.get(`/api/complaints/${id}`)).data.raise_to.find((x) => x.level === 'company'); await neuerZugang(s, db, admin, chefin, 'neues-passwort-2');
+  assert.equal((await e.post(`/api/complaints/${id}/raise`, { level: 'company', readers: o.reader_ids, mark: o.mark })).data.error, 'complaint_readers'); assert.equal(db.prepare('SELECT level FROM complaints WHERE ref = ?').get(id).level, 'branch'); assert.equal((await hoch(e, id, 'company')).status, 200); assert.ok(neueChefin); assert.equal(await liest(e, id), true);
+}));
+
+test('„Gesendet“ heißt: Die gewählten Menschen können es lesen. Alte Fassung ohne wirksame Lesende zählt nicht als doppelt', mit(async ({ s, db, chefin, e, g, admin, neu, hoch, liest }) => {
+  const x = { level: 'company', text: 'Zweimal derselbe Text (fiktiv)' }, a = (await neu(e, x)).data.id; assert.equal((await neu(e, x)).data.id, a, 'Doppelklick'); const c = await neuerZugang(s, db, admin, chefin);
+  const b = (await neu(e, x)).data.id; assert.notEqual(b, a); assert.deepEqual([await liest(c, a), await liest(c, b)], [false, true]); assert.equal(db.prepare("SELECT COUNT(*) n FROM notifications WHERE kind = 'complaint' AND user_id = ? AND ref LIKE ?").get(chefin, `complaint:${b}:%`).n, 1);
+  // Weitergegebenes, Abgeschlossenes und gleicher Text in einer Antwort sind nicht dieselbe Erstanfrage
+  const y = { text: 'Noch ein Text (fiktiv)' }, d = (await neu(e, y)).data.id; await hoch(e, d, 'company'); assert.notEqual((await neu(e, { ...y, level: 'company' })).data.id, d);
+  const z = { text: 'Dritter Text (fiktiv)' }, f = (await neu(e, z)).data.id; await e.post(`/api/complaints/${f}/message`, { text: 'Vierter Text (fiktiv)' }); assert.notEqual((await neu(e, { text: 'Vierter Text (fiktiv)' })).data.id, f); db.prepare("UPDATE complaints SET status = 'closed' WHERE ref = ?").run(f); assert.notEqual((await neu(e, z)).data.id, f); assert.ok(g);
+}));
+
+test('Rolle entzogen: Auch ein alter, ungelesener Hinweis auf die Beschwerde ist nicht mehr zu sehen', mit(async ({ db, uid, e, m, admin, neu, liest }) => {
+  const halle = uid('demo.leitung.halle'), zweite = uid('demo.leitung.leuna'); assert.equal((await admin.req('PUT', `/api/companies/1/admins/${halle}`)).status, 200);
+  // Halle ist Gesellschafts-Admin und Filialleitung zugleich und verliert nur die erste Rolle
+  const id = (await neu(e, { level: 'company' })).data.id, hinweise = async (c) => (await c.get(`/api/dashboard?branch=${HALLE}`)).data.flatMap((x) => x.notifications).filter((x) => x.kind === 'complaint'); const nr = (await hinweise(m))[0].id; assert.equal(await liest(m, id), true);
+  await neu(e, { level: 'company' }); assert.equal((await hinweise(m)).length, 2); assert.equal((await admin.req('DELETE', `/api/companies/1/admins/${halle}`)).status, 200); assert.equal(await liest(m, id), false);
+  const d = (await m.get(`/api/dashboard?branch=${HALLE}`)).data; assert.equal(d.length, 1, 'bleibt Filialleitung'); assert.doesNotMatch(JSON.stringify(d), /[Bb]eschwerde|complaint/); assert.equal((await m.post(`/api/notifications/${nr}/read`)).status, 404);
+  // Eine Beschwerde an die Filiale sieht sie weiterhin
+  await neu(e); assert.equal((await hinweise(m)).length, 1); assert.ok(zweite);
+}));
+
+test('Startpasswort vom Betreiber: erst nach eigenem Passwort als Lesende wählbar, auch auf der Stufe Betreiber; Freischalten ebenso', mit(async ({ db, uid, chefin, e, g, admin, neu, wer, liest }) => {
+  const muss = (wen, an) => db.prepare('UPDATE users SET must_change_password = ? WHERE id = ?').run(an, wen), chef = uid('demo.admin'), konto = uid('demo.mitarbeiter.halle');
+  for (const [wen, level] of [[chef, 'operator'], [chefin, 'company']]) { assert.deepEqual(await wer(e, HALLE, 'team', level), [wen]); muss(wen, 1); assert.equal(await wer(e, HALLE, 'team', level), undefined, level); muss(wen, 0); }
+  const id = (await neu(e, { level: 'company' })).data.id; db.prepare('UPDATE users SET login_epoch = login_epoch + 1, must_change_password = 1 WHERE id = ?').run(konto); const mark = (await g.get(`/api/complaints/${id}`)).data.author_mark;
+  assert.equal((await g.post(`/api/complaints/${id}/unlock`, { mark })).data.error, 'complaint_unlock'); muss(konto, 0); assert.equal((await g.post(`/api/complaints/${id}/unlock`, { mark })).status, 200); assert.equal(await liest(e, id), true); assert.ok(admin);
 }));
