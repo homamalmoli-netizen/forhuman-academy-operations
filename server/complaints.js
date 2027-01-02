@@ -59,6 +59,7 @@ export function registerComplaints({ route, db, needUser, needBranch, HttpError,
     if (!c || (!mine && !readers.some((p) => p.id === u.id))) throw notFound(); // gleiche Antwort wie bei einer Kennung, die es nicht gibt
     return { u, c, mine, readers };
   };
+  const write = (ctx, work) => { needUser(ctx); return tx(db, work); }; // Anmeldung vor der Schreibsperre prüfen
   const log = (action, c) => audit(db, { action: `complaint_${action}`, entity: 'complaint', id: c.id });
   const tellReaders = (c) => { for (const p of readersOf(db, c)) note(db, c.branch_id, 'complaint', 'Neue Nachricht zu einer Beschwerde – bitte unter Leitung → Beschwerden lesen.', `complaint:${c.ref}:${p.id}`, p.id, 'admin'); };
   // Ohne das Wort „Beschwerde“: kann auf einem gemeinsamen Gerät zu sehen sein. Nicht, wenn der Zugang neu gesetzt wurde: Dann ist offen, wer das Konto gerade benutzt
@@ -96,7 +97,7 @@ export function registerComplaints({ route, db, needUser, needBranch, HttpError,
     });
   });
   // Neu wählen, wer liest: gleiche Stufe mit den heutigen Personen oder höher. Wer nicht dabei ist, sieht danach nichts mehr
-  route('POST', '/api/complaints/:ref/raise', (ctx) => tx(db, () => {
+  route('POST', '/api/complaints/:ref/raise', (ctx) => write(ctx, () => {
     const { u, c, mine } = load(ctx), { level } = ctx.body; if (!mine) throw notFound();
     if (!LEVELS.includes(level) || !above(level, c.level) || !above(level, lowest(u.id, c.branch_id))) throw bad('level', 'Bitte eine andere Stelle wählen');
     const list = chosen(ctx, level, c.branch_id, c.category, c.user_id);
@@ -118,7 +119,7 @@ export function registerComplaints({ route, db, needUser, needBranch, HttpError,
       raise_to: mine ? LEVELS.filter((l) => above(l, c.level) && above(l, low)).map((l) => option(l, group(db, l, c.branch_id, c.category, c.user_id))).filter((o) => o.readers.length && (o.level !== c.level || JSON.stringify(o.reader_ids) !== JSON.stringify(active))) : [],
       messages: db.prepare('SELECT m.kind, m.body, m.created_at, m.author_id, x.display_name AS by FROM complaint_messages m JOIN users x ON x.id = m.author_id WHERE m.complaint_id = ? ORDER BY m.id').all(c.id).map(({ author_id, ...m }) => ({ ...m, own: author_id === u.id })) };
   });
-  route('POST', '/api/complaints/:ref/message', (ctx) => tx(db, () => {
+  route('POST', '/api/complaints/:ref/message', (ctx) => write(ctx, () => {
     const { u, c, mine } = load(ctx), body = text(ctx.body.text), close = ctx.body.close === true;
     if (mine && close) throw bad('close');
     if (c.status === 'closed' && !mine) throw new HttpError(409, 'complaint_closed', 'Diese Beschwerde ist schon abgeschlossen. Bitte die Seite neu laden.');
@@ -131,7 +132,7 @@ export function registerComplaints({ route, db, needUser, needBranch, HttpError,
     return { ok: true };
   }));
   // Zugang der Person wurde neu gesetzt: Wer die Beschwerde ohnehin liest, schaltet sie nach persönlicher Rückfrage wieder frei
-  route('POST', '/api/complaints/:ref/unlock', (ctx) => tx(db, () => {
+  route('POST', '/api/complaints/:ref/unlock', (ctx) => write(ctx, () => {
     const { u, c, mine } = load(ctx); if (mine || c.user_id === u.id) throw notFound();
     // Code noch nicht eingelöst oder seit dem Ansehen wieder ein neuer: Es könnte ihn noch jemand anderes einlösen
     if (Number(ctx.body.mark) !== epoch(c.user_id) || !db.prepare('SELECT 1 FROM users WHERE id = ? AND active = 1 AND password_hash IS NOT NULL').get(c.user_id)) throw new HttpError(409, 'complaint_unlock', 'Noch nicht möglich: Der neue Code ist noch nicht eingelöst oder wurde gerade wieder erneuert. Bitte warten, bis die Person ein eigenes Passwort hat, dann die Seite neu laden.');

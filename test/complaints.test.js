@@ -118,3 +118,9 @@ test('Neu wählen ersetzt den Kreis, nie unter die erlaubte Stufe; Erinnerung nu
   db.prepare('UPDATE users SET login_epoch = login_epoch + 1 WHERE id = ?').run(konto); remindOrphans(db); assert.equal(leer(), 0, 'Zugang neu gesetzt: kein Hinweis'); db.prepare('UPDATE users SET login_epoch = login_epoch - 1 WHERE id = ?').run(konto);
   remindOrphans(db); assert.equal(leer(), 1); db.prepare("UPDATE notifications SET read_at = 'x' WHERE message LIKE '%Entscheidung%'").run(); remindOrphans(db); assert.equal(leer(), 1, 'nur einmal, auch nach dem Lesen'); assert.ok(o && admin);
 }));
+
+test('Ohne Anmeldung beginnt kein Schreibvorgang', mit(async ({ s, db, e, neu }) => {
+  const id = (await neu(e)).data.id, fremd = s.client(), echt = db.exec.bind(db); let n = 0; db.exec = (q) => { if (/^BEGIN/.test(q)) n++; return echt(q); };
+  for (const p of ['raise', 'message', 'unlock']) assert.equal((await fremd.post(`/api/complaints/${id}/${p}`, { text: 'x' })).status, 401, p);
+  assert.equal(n, 0); assert.equal((await e.post(`/api/complaints/${id}/message`, { text: 'x' })).status, 200); assert.ok(n > 0);
+}));
