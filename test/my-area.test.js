@@ -105,7 +105,7 @@ test('Mehrere Filialen: Leitung bleibt Leitung, Urlaub ist überall sichtbar, wo
   db.prepare('DELETE FROM memberships WHERE user_id = ? AND branch_id = ?').run(chefin, LEUNA); rolle(chefin, LEUNA, 'employee');
   const umweg = (await antrag(m, 5, 6, { branch: LEUNA })).data.id; assert.equal((await ja(ml, umweg)).data.error, 'vacation_not_yours'); assert.equal((await ja(admin, umweg)).status, 200);
   // Mitarbeiter in beiden Filialen: Schicht in Leuna warnt auch in Halle, Leuna sieht den Urlaub ohne Texte und wird informiert
-  rolle(id, LEUNA, 'employee');
+  rolle(id, LEUNA, 'employee'); db.prepare("INSERT INTO pos_connections (company_id, base_url, key_enc, enabled, role_map, updated_at) VALUES (1,'https://kasse.example.invalid','x',1,'{}','2027-01-01T08:00:00.000Z')").run(); db.prepare('UPDATE branches SET pos_store_id = 22 WHERE id = ?').run(LEUNA); // nur mit verbundener Kasse gelten deren Schichten
   db.prepare("INSERT INTO pos_shifts (company_id, branch_id, user_id, starts_at, ends_at, position, fetched_at) VALUES (1,?,?,?,?,'x','2027-01-01T08:00:00.000Z')").run(LEUNA, id, `${tag(9)}T20:00:00.000Z`, `${tag(10)}T03:00:00.000Z`);
   const v = (await antrag(e, 10, 12, { note: 'nur für Halle' })).data.id, h = (await liste(m, HALLE)).find((x) => x.id === v), l = (await liste(ml, LEUNA)).find((x) => x.id === v);
   assert.deepEqual([h.planned_shifts, h.can_decide, h.note], [1, true, 'nur für Halle'], 'Nachtschicht in den ersten Urlaubstag zählt'); assert.deepEqual([l.can_decide, l.note], [false, null]);

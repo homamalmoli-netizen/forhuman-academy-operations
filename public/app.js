@@ -1381,8 +1381,16 @@ const HINTS = { break45: 'Über 9 Stunden: weniger als 45 Minuten Pause', break3
 const hintList = (h) => (h?.length ? `<p class="bad-text">${h.map((x) => esc(HINTS[x])).join(' · ')}</p>` : '');
 const berlinToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' });
 const plusDays = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+// Zeitumstellung im Herbst: Die Stunde von 2 bis 3 Uhr gibt es zweimal. Dann (und nur dann) fragt das Formular, welche gemeint ist
+const fallBack = (d) => /^\d{4}-10-(2[5-9]|3[01])$/.test(d) && new Date(`${d}T12:00:00Z`).getUTCDay() === 0, twice = (d, t) => fallBack(d) && /^02:/.test(t);
+const foldOf = (iso) => { if (!iso) return ''; const d = new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' }); return twice(d, fmtClock(iso)) ? (new Date(iso).getUTCHours() === 0 ? 'first' : 'second') : ''; };
+const foldFields = (from, to) => [['start_fold', 'Beginn', foldOf(from)], ['end_fold', 'Ende', foldOf(to)]].map(([name, label, v]) => `<label ${v ? '' : 'hidden'}>${label}: Diese Uhrzeit gibt es in dieser Nacht zweimal<select name="${name}" required ${v ? '' : 'disabled'}><option value="">Bitte auswählen</option><option value="first" ${v === 'first' ? 'selected' : ''}>Erste Stunde (Sommerzeit)</option><option value="second" ${v === 'second' ? 'selected' : ''}>Zweite Stunde (Winterzeit)</option></select></label>`).join('');
+function syncFold(form) {
+  const date = form.elements.date?.value || form.dataset.date || '', start = form.elements.start.value, end = form.elements.end.value, endDay = end && end < start && !(twice(date, start) && twice(date, end)) ? plusDays(date, 1) : date;
+  for (const [name, on] of [['start_fold', twice(date, start)], ['end_fold', twice(endDay, end)]]) { const el = form.elements[name]; el.disabled = !on; el.closest('label').hidden = !on; if (!on) el.value = ''; }
+}
 const timeFields = (e = {}) => `<div class="grid2"><label>Datum (Beginn)<input name="date" type="date" required max="${berlinToday()}" value="${esc(e.date || '')}"></label><label>Pause (Minuten)<input name="break_minutes" type="number" inputmode="numeric" min="0" max="900" required value="${e.break_minutes ?? 0}"></label>
-      <label>Beginn<input name="start" type="time" required value="${e.started_at ? fmtClock(e.started_at) : ''}"></label><label>Ende<input name="end" type="time" required value="${e.ended_at ? fmtClock(e.ended_at) : ''}"></label></div><p class="note">In der Nacht der Zeitumstellung im Herbst gilt eine neu eingetragene Uhrzeit zwischen 2 und 3 Uhr als die zweite (Winterzeit).</p><label>Grund<input name="reason" required minlength="3" maxlength="300"></label>`;
+      <label>Beginn<input name="start" type="time" required value="${e.started_at ? fmtClock(e.started_at) : ''}"></label><label>Ende<input name="end" type="time" required value="${e.ended_at ? fmtClock(e.ended_at) : ''}"></label></div>${foldFields(e.started_at, e.ended_at)}<label>Grund<input name="reason" required minlength="3" maxlength="300"></label>`;
 /** Leitung: Arbeitszeiten eines Monats */
 async function mTime(arg) {
   const d = await get(`/api/time?${qs({ branch: S.branch, month: /^\d{4}-\d{2}$/.test(arg || '') ? arg : '' })}`);
@@ -1405,7 +1413,7 @@ async function mTime(arg) {
 async function mPlan(arg) {
   const d = await get(`/api/plan?${qs({ branch: S.branch, week: /^\d{4}-\d{2}-\d{2}$/.test(arg || '') ? arg : '' })}`), today = berlinToday();
   if (d.mode === 'pos') return `<h1>${icon('history')} Dienstplan</h1><p class="banner">Der Dienstplan dieser Filiale wird in der Kasse geführt. Unter „Mein Bereich“ sehen die Mitarbeiter ihre Schichten.</p>`;
-  const fields = (s, date) => `<label>Person<select name="user_id" required><option value="">Bitte auswählen</option>${d.staff.map((p) => `<option value="${p.id}" ${p.id === s?.user_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label><div class="grid2"><label>Beginn<input name="start" type="time" required value="${s ? fmtClock(s.starts_at) : ''}"></label><label>Ende<input name="end" type="time" required value="${s ? fmtClock(s.ends_at) : ''}"></label></div>
+  const fields = (s, date) => `<label>Person<select name="user_id" required><option value="">Bitte auswählen</option>${d.staff.map((p) => `<option value="${p.id}" ${p.id === s?.user_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label><div class="grid2"><label>Beginn<input name="start" type="time" required value="${s ? fmtClock(s.starts_at) : ''}"></label><label>Ende<input name="end" type="time" required value="${s ? fmtClock(s.ends_at) : ''}"></label></div>${foldFields(s?.starts_at, s?.ends_at)}
       <label>Position (freiwillig)<input name="position" maxlength="80" value="${esc(s?.position || '')}"></label>${s ? `<label>Datum<input name="date" type="date" required min="${today}" value="${date}"></label>` : ''}`;
   const day = (date) => { const list = d.shifts.filter((s) => s.date === date), past = date < today;
     return `<section class="card"><h3>${esc(fmtDay(date, 'de'))}</h3>${list.map((s) => `<article class="time-row"><p><b>${esc(s.name)}</b> · ${fmtClock(s.starts_at)} – ${fmtClock(s.ends_at)}${s.position ? ` · ${esc(s.position)}` : ''}${s.published ? '' : ' <span class="badge warn">Entwurf</span>'}</p>${hintList(s.hints)}
@@ -2808,6 +2816,7 @@ function confirmLink(url) {
   return false;
 }
 
+for (const art of ['input', 'change']) document.addEventListener(art, (ev) => { const f = ev.target.form; if (f?.elements.start_fold && ['date', 'start', 'end'].includes(ev.target.name)) syncFold(f); });
 document.addEventListener('change', async (ev) => {
   const el = ev.target.closest('[data-change]');
   if (!el) return;

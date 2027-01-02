@@ -292,6 +292,12 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 - Dienstplan: Übernimmt die Kasse, werden kommende eigene Schichten wieder Entwurf; Veröffentlichen prüft Doppelplanung neu; beendete Schichten sind nicht planbar; abgelaufene Entwürfe halten nichts auf.
 - Schicht entfernt oder geändert, Urlaub heute: automatisch verteilte Aufgaben der Person werden gelöst.
 
+**Korrekturen zu A4 aus der unabhängigen Prüfung von `638996c7` (02.01.2027, drei P2, keine neue Migration):**
+- Aufgabenverteilung: Es gilt immer genau ein Plan, der der Kasse oder der eigene. Wechselt er (Kasse verbunden, getrennt oder anders zugeordnet), verlieren nicht mehr Eingeplante ihre automatisch verteilten offenen Aufgaben; von Hand Zugewiesenes bleibt.
+- Doppelte Stunde im Herbst: Das Formular fragt „erste Stunde (Sommerzeit)“ oder „zweite Stunde (Winterzeit)“, der Server lehnt ohne Auswahl ab. Gilt für Nachtragen, Ändern und Dienstplan; beim Kopieren der Vorwoche wird die Schicht genannt und ausgelassen.
+- Nachtragen für Ausgetretene, die nie gestempelt haben: Als Nachweis zählen eine begonnene veröffentlichte Schicht oder das Protokoll (Konto angelegt, Rolle vergeben oder entzogen, Abgleich mit der Kasse). Nach einem Wechsel der Gesellschaft zählt nur das Protokoll danach. Grenze: Wer vor dieser Korrektur ohne jede dieser Spuren ausgetreten ist, bleibt ausgeschlossen.
+- Offen zur Entscheidung (P3): Die Meldung „schon eingetragen“ kann in Randfällen verraten, dass die Person zur selben Zeit woanders gearbeitet hat (ohne Ort und Inhalt).
+
 **Paket A4 Zeiterfassung und Dienstplan ohne Kasse (01.01.2027, Migration 44):**
 - Gilt nur für Filialen, die nicht mit der Kasse verbunden sind. Mit Kasse führt die Kasse beides; hier wird dann nichts gestempelt, nachgetragen oder geplant.
 - Mein Bereich: Arbeit und Pause beginnen und beenden, immer mit Serverzeit. Nach 16 Stunden ohne Ende gilt die Zeit als ungeklärt, die Leitung trägt nach.

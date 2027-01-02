@@ -16,6 +16,11 @@ const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString('de-DE', { timeZo
 
 /** Wer führt Dienstplan und Arbeitszeit dieser Filiale? 'pos' = Kasse verbunden und Filiale dort zugeordnet, sonst die Academy */
 export const planMode = (db, branchId) => (db.prepare('SELECT 1 FROM branches b JOIN pos_connections p ON p.company_id = b.company_id AND p.enabled = 1 WHERE b.id = ? AND b.pos_store_id IS NOT NULL').get(branchId) ? 'pos' : 'own');
+/** Im Herbst gibt es eine Stunde zweimal: 'first' = erste (Sommerzeit), 'second' = zweite (Winterzeit), null = Uhrzeit ist eindeutig */
+export function foldOf(at) {
+  const t = new Date(at), local = (x) => `${berlinDate(x)} ${clock(x)}`, same = (std) => local(new Date(t.getTime() + std * HOUR)) === local(t);
+  return same(1) ? 'first' : same(-1) ? 'second' : null;
+}
 /** Veröffentlichte Schichten der Academy an einem Tag (für die Aufgabenverteilung) */
 export const plannedByAcademy = (db, branchId, date) => (planMode(db, branchId) === 'pos' ? [] : db.prepare('SELECT s.user_id, s.starts_at, s.ends_at FROM academy_shifts s JOIN users u ON u.id = s.user_id AND u.active = 1 WHERE s.branch_id = ? AND s.published = 1 AND s.starts_at >= ? AND s.starts_at < ? AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = s.user_id AND m.branch_id = s.branch_id)')
   .all(branchId, berlinToUtc(date, '00:00').toISOString(), berlinToUtc(addDays(date, 1), '00:00').toISOString()));
@@ -35,9 +40,13 @@ function markForgotten(db) {
   const old = new Date(Date.now() - MAX_HOURS * HOUR).toISOString();
   for (const e of db.prepare("SELECT e.id, e.branch_id FROM time_entries e JOIN users u ON u.id = e.user_id WHERE e.state = 'open' AND (e.started_at < ? OR u.active = 0 OR NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = e.user_id))").all(old)) unclear(db, e);
 }
-/** Kasse wird verbunden oder zugeordnet (work): Wessen kommende Schichten dadurch wieder Entwurf werden, der erfährt es. Innerhalb von tx aufrufen */
+/** Kasse wird verbunden, getrennt oder zugeordnet (work): Wessen kommende Schichten dadurch wieder Entwurf werden, der erfährt es.
+ *  Wechselt damit der geltende Plan, verlieren nicht mehr Eingeplante ihre automatisch verteilten Aufgaben. Innerhalb von tx aufrufen */
 export function planMoves(db, notify, work) {
-  const at = now(), list = () => db.prepare('SELECT id, branch_id, user_id FROM academy_shifts WHERE published = 1 AND starts_at > ?').all(at), before = list(); work();
+  const at = now(), list = () => db.prepare('SELECT id, branch_id, user_id FROM academy_shifts WHERE published = 1 AND starts_at > ?').all(at), before = list();
+  const source = () => new Map(db.prepare('SELECT id, pos_store_id FROM branches').all().map((b) => { const mode = planMode(db, b.id); return [b.id, mode === 'pos' ? `pos:${b.pos_store_id}` : mode]; })), was = source(); work();
+  for (const [branch, src] of source()) if (was.get(branch) !== src)
+    for (const o of db.prepare("SELECT DISTINCT assigned_to AS user_id, MAX(work_date, ?) AS date FROM task_occurrences WHERE branch_id = ? AND assignment_mode = 'auto' AND assigned_to IS NOT NULL AND status IN ('open','rework')").all(berlinDate(), branch)) releaseUnplanned(db, branch, o.user_id, o.date);
   const still = new Set(list().map((s) => s.id)), told = new Set();
   for (const s of before) { const k = `${s.branch_id}:${s.user_id}`; if (still.has(s.id) || told.has(k)) continue; told.add(k); notify(db, s.branch_id, 'plan', 'Der Dienstplan kommt jetzt aus der Kasse. Bitte in „Mein Bereich“ nachsehen, welche Schichten gelten.', `plan:${k}:${Date.now()}`, s.user_id, 'staff'); }
 }
@@ -91,20 +100,34 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
   const text = (v, field, max = 300) => { const t = String(v ?? '').trim(); if (t.length > max) throw bad(field, `Höchstens ${max} Zeichen`); return t; };
   const reasonOf = (ctx) => { const r = text(ctx.body.reason, 'reason'); if (r.length < 3) throw bad('reason', 'Bitte einen Grund angeben'); return r; };
   /** Datum und Uhrzeiten (Ortszeit) → UTC; Ende vor dem Beginn heißt: am nächsten Tag */
-  const span = ({ date, start, end }) => {
+  const span = ({ date, start, end, start_fold, end_fold }) => {
     if (!isDate(date)) throw bad('date', 'Bitte das Datum angeben');
     if (typeof start !== 'string' || !TIME.test(start)) throw bad('start', 'Bitte den Beginn angeben');
     if (typeof end !== 'string' || !TIME.test(end)) throw bad('end', 'Bitte das Ende angeben');
-    const a = berlinToUtc(date, start), b = berlinToUtc(end < start ? addDays(date, 1) : date, end);
+    // Beide Uhrzeiten in der doppelten Herbststunde: Das Ende liegt in derselben Nacht, auch wenn es auf der Uhr früher ist
+    const twice = (hhmm) => foldOf(berlinToUtc(date, hhmm)) !== null, endDay = end < start && !(twice(start) && twice(end)) ? addDays(date, 1) : date;
+    let a = berlinToUtc(date, start), b = berlinToUtc(endDay, end);
     // Im Frühjahr fehlt eine Stunde: Uhrzeiten, die es an dem Tag nicht gibt, ablehnen statt verschieben
-    for (const [x, day, want, field] of [[a, date, start, 'start'], [b, end < start ? addDays(date, 1) : date, end, 'end']]) if (clock(x) !== want || berlinDate(x) !== day) throw bad(field, `Die Uhrzeit ${want} gibt es an diesem Tag wegen der Zeitumstellung nicht.`);
+    for (const [x, day, want, field] of [[a, date, start, 'start'], [b, endDay, end, 'end']]) if (clock(x) !== want || berlinDate(x) !== day) throw bad(field, `Die Uhrzeit ${want} gibt es an diesem Tag wegen der Zeitumstellung nicht.`);
+    // Im Herbst gibt es eine Stunde zweimal: nie raten, sondern wählen lassen
+    const pick = (x, fold, want, field) => { const is = foldOf(x); if (is === null || is === fold) return x;
+      if (!['first', 'second'].includes(fold)) throw bad(field, `Die Uhrzeit ${want} gibt es in dieser Nacht zweimal (Zeitumstellung). Bitte wählen: erste Stunde (Sommerzeit) oder zweite Stunde (Winterzeit).`);
+      return new Date(x.getTime() + (fold === 'second' ? HOUR : -HOUR)); };
+    a = pick(a, start_fold, start, 'start'); b = pick(b, end_fold, end, 'end');
     if (b <= a || b - a > MAX_HOURS * HOUR) throw bad('end', `Ende nach dem Beginn und höchstens ${MAX_HOURS} Stunden am Stück. Bitte beide Uhrzeiten prüfen.`);
     return [a.toISOString(), b.toISOString()];
   };
   const member = (userId, branchId) => db.prepare('SELECT u.id, u.display_name FROM users u WHERE u.id = ? AND u.active = 1 AND u.is_admin = 0 AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.branch_id = ?)').get(Number(userId), branchId);
-  // Nachtragen geht auch für Gesperrte und Ausgetretene, die hier gearbeitet haben; stempeln und planen nur mit aktivem Konto
-  const PAST = 'u.is_admin = 0 AND u.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.branch_id = ?) OR EXISTS (SELECT 1 FROM time_entries t WHERE t.user_id = u.id AND t.branch_id = ?))';
-  const worked = (userId, branchId) => db.prepare(`SELECT u.id FROM users u WHERE u.id = ? AND ${PAST}`).get(Number(userId), branchId, branchId);
+  // Nachtragen geht auch für Gesperrte und Ausgetretene, die hier gearbeitet haben; stempeln und planen nur mit aktivem Konto.
+  // Nachweis der früheren Zugehörigkeit: eine Arbeitszeit, eine begonnene veröffentlichte Schicht oder das unveränderliche Protokoll (Konto angelegt, Rolle vergeben oder entzogen,
+  // Abgleich mit der Kasse). Nach einem Wechsel der Gesellschaft zählt nur das Protokoll ab dem Wechsel: Die neue erfährt nichts über frühere Mitarbeiter der alten
+  const formerOf = (branchId) => { const since = db.prepare("SELECT COALESCE(MAX(id), 0) AS n FROM audit_log WHERE action = 'branch_company' AND branch_id = ? AND json_extract(payload, '$.from') <> json_extract(payload, '$.to')").get(branchId).n;
+    return JSON.stringify(db.prepare(`SELECT entity_id AS id FROM audit_log WHERE branch_id = ?1 AND id > ?2 AND entity = 'user' AND (action = 'create_account' OR (action = 'set_roles' AND (json_array_length(payload, '$.roles') > 0 OR json_array_length(payload, '$.before') > 0)))
+      UNION SELECT json_extract(payload, '$.user_id') FROM audit_log WHERE branch_id = ?1 AND id > ?2 AND action = 'registration_approved'
+      UNION SELECT json_extract(j.value, '$.id') FROM audit_log a, json_each(a.payload, '$.role_changes') j WHERE a.id > ?2 AND a.action = 'pos_staff_sync' AND a.entity = 'company' AND a.entity_id = ?3 AND json_extract(j.value, '$.branch') = ?1
+      UNION SELECT user_id FROM academy_shifts WHERE branch_id = ?1 AND published = 1 AND starts_at <= ?4`).all(branchId, since, companyOf(branchId), now()).map((r) => r.id).filter((id) => id !== null)); };
+  const PAST = 'u.is_admin = 0 AND u.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.branch_id = ?) OR EXISTS (SELECT 1 FROM time_entries t WHERE t.user_id = u.id AND t.branch_id = ?) OR u.id IN (SELECT value FROM json_each(?)))';
+  const worked = (userId, branchId) => db.prepare(`SELECT u.id FROM users u WHERE u.id = ? AND ${PAST}`).get(Number(userId), branchId, branchId, formerOf(branchId));
   // Wer jetzt woanders arbeitet: in derselben Gesellschaft nur ihr Admin, bei einer anderen nur der Betreiber. Die frühere Filiale soll weder neue Zeiten anlegen noch fremde Arbeitszeiten ertasten
   const mayAdd = (u, userId, branchId, companyId) => { const at = db.prepare('SELECT m.branch_id, b.company_id FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ?').all(userId);
     return u.is_admin || !at.length || at.some((m) => m.branch_id === branchId) || (at.every((m) => m.company_id === companyId) && (u.company_ids || []).includes(companyId)); };
@@ -158,7 +181,7 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
   const staffOf = (branch) => db.prepare('SELECT DISTINCT u.id, u.display_name AS name FROM users u JOIN memberships m ON m.user_id = u.id WHERE m.branch_id = ? AND u.active = 1 AND u.is_admin = 0 ORDER BY u.display_name').all(branch);
   route('GET', '/api/time', (ctx) => {
     const branch = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin'), month = monthOf(ctx), company_id = companyOf(branch); sweepForgotten(db);
-    return { month, mode: planMode(db, branch), people: monthData(branch, month, ctx.user), staff: db.prepare(`SELECT u.id, u.display_name AS name, u.active, EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.branch_id = ?) AS here FROM users u WHERE ${PAST} ORDER BY here DESC, u.active DESC, u.display_name`).all(branch, branch, branch).map(({ active, here, ...p }) => ({ ...p, inactive: !active, left: !here })).filter((p) => mayAdd(ctx.user, p.id, branch, company_id)).filter((p) => mayManage(db, ctx.user, { user_id: p.id, branch_id: branch, company_id })) };
+    return { month, mode: planMode(db, branch), people: monthData(branch, month, ctx.user), staff: db.prepare(`SELECT u.id, u.display_name AS name, u.active, EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.branch_id = ?) AS here FROM users u WHERE ${PAST} ORDER BY here DESC, u.active DESC, u.display_name`).all(branch, branch, branch, formerOf(branch)).map(({ active, here, ...p }) => ({ ...p, inactive: !active, left: !here })).filter((p) => mayAdd(ctx.user, p.id, branch, company_id)).filter((p) => mayManage(db, ctx.user, { user_id: p.id, branch_id: branch, company_id })) };
   });
 
   const NOT_YOURS = 'Diese Arbeitszeit ändert jemand anderes: nie die eigene, und die einer Leitung nur der Betreiber oder der Admin der Gesellschaft.';
@@ -204,10 +227,11 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
     return { ok: true, ...more };
   });
   route('POST', '/api/time/:id/correct', (ctx) => edit(ctx, 'geändert', (e, u, v) => {
-    // Nur ersetzen, was wirklich geändert wurde: Die Uhrzeit im Formular hat keine Sekunden und kennt die doppelte Stunde im Herbst nicht
-    const { date, start, end } = ctx.body, sameStart = date === v.date && start === clock(e.started_at), keep = sameStart && e.ended_at && end === clock(e.ended_at);
-    let [a, b] = keep ? [e.started_at, e.ended_at] : span(ctx.body);
-    if (!keep && sameStart) a = e.started_at; if (!keep && e.ended_at && clock(e.ended_at) === clock(b) && berlinDate(new Date(e.ended_at)) === berlinDate(new Date(b))) b = e.ended_at;
+    // Nur ersetzen, was wirklich geändert wurde: Die Uhrzeit im Formular hat keine Sekunden . In der doppelten Herbststunde gilt ohne Auswahl die bisherige
+    const { date, start, end } = ctx.body, f = { start_fold: ctx.body.start_fold || (start === clock(e.started_at) ? foldOf(e.started_at) : undefined), end_fold: ctx.body.end_fold || (e.ended_at && end === clock(e.ended_at) ? foldOf(e.ended_at) : undefined) };
+    const unchanged = (iso, hhmm, fold) => hhmm === clock(iso) && [null, fold].includes(foldOf(iso)), minute = (iso) => Math.floor(ms(iso) / MIN), keep = date === v.date && unchanged(e.started_at, start, f.start_fold) && e.ended_at && unchanged(e.ended_at, end, f.end_fold);
+    let [a, b] = keep ? [e.started_at, e.ended_at] : span({ date, start, end, ...f });
+    if (minute(a) === minute(e.started_at)) a = e.started_at; if (e.ended_at && minute(b) === minute(e.ended_at)) b = e.ended_at;
     if (b <= a || ms(b) - ms(a) > (MAX_HOURS + 1) * HOUR) throw bad('end', 'Das Ende muss nach dem Beginn liegen');
     const same = e.break_minutes === null && Number(ctx.body.break_minutes) === v.break_minutes, pause = same ? null : breakOf(ctx.body.break_minutes, a, b); // unveränderte Pause bleibt gestempelt
     if (date !== v.date && !mayAdd(u, e.user_id, e.branch_id, e.company_id)) throw new HttpError(403, 'time_not_yours', ELSEWHERE);
