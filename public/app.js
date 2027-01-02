@@ -105,9 +105,8 @@ function shell(content, { tabs = true } = {}) {
   stopPhotoCamera();
   // nosemgrep – fremde Texte laufen durch esc(); geprüft von e2e/einschleusen.mjs
   $app.innerHTML = `${demo}${off}${head}${sync}<main id="main" tabindex="-1">${flash}${content}</main>${nav}`;
-  // Balken und Fortschrittsring per Skript setzen (die Sicherheitsrichtlinie erlaubt keine style-Attribute im HTML)
+  // Balken per Skript setzen (die Sicherheitsrichtlinie erlaubt keine style-Attribute im HTML)
   $app.querySelectorAll('[data-w]').forEach((el) => { el.style.width = Math.max(0, Math.min(100, Number(el.dataset.w) || 0)) + '%'; });
-  $app.querySelectorAll('[data-p]').forEach((el) => { el.style.setProperty('--p', Number(el.dataset.p) || 0); });
 }
 
 // Nur das Ergebnis des zuletzt gestarteten Seitenaufbaus anzeigen (verhindert, dass langsame Antworten neuere Eingaben überschreiben)
@@ -434,7 +433,6 @@ async function viewHome() {
     <span class="tile-txt"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${badge ? `<span class="tile-badge">${badge}</span>` : ''}<span class="tile-go">${go}</span></a>`;
   render(__seq, `<section class="home-hero">
       <div class="hh-text"><h1>${esc(tr('welcome_name'))}, ${esc(first)}!</h1><p>${esc(tr('academy_hero_sub'))}</p><span class="hh-line"></span></div>
-      <div class="ring" data-p="${pct}"><b>${pct}%</b><span>${esc(tr('learning_progress'))}</span></div>
       <div class="hh-art" aria-hidden="true">${icon('school')}</div>
     </section>
     <section class="prog-card"><div class="pc-head"><h2>${esc(tr('your_progress'))}</h2><b>${pct} %</b></div><span class="bar thick"><i data-w="${pct}"></i></span>
@@ -799,7 +797,7 @@ async function mDrivers() {
     ${d.vehicles.filter((v) => v.blocked).map((v) => `<form data-submit="vehicle-unblock" data-id="${v.id}" class="card form alert-row"><b>${icon('warn')} ${esc(v.label)} gesperrt</b>
       <small>${esc(v.blocked_reason || '')} · ${fmtTime(v.blocked_at)}</small><label>Wie wurde der Mangel behoben?<input name="note" required maxlength="300"></label>
       <button class="primary">Wieder freigeben</button></form>`).join('')}
-    <h2>Heute (${esc(d.date)})</h2>
+    <h2>Heute (<span class="nowrap">${esc(fmtDay(d.date, 'de'))}</span>)</h2>
     <ul class="plain">${d.checks.map((c) => `<li>${fmtTime(c.created_at)} · <b>${esc(vname(c.vehicle_id))}</b> · ${c.shift === 'early' ? 'Früh' : 'Spät'} · ${c.kind === 'start' ? 'Start' : 'Ende'} · ${esc(c.display_name)}
       ${c.fuel_level ? ` · Tank ${esc(tr('fuel_' + c.fuel_level))}` : ''}${c.safety_defect ? ' <span class="badge change">Sicherheitsmangel</span>' : ''}${c.note ? `<br><small>${esc(c.note)}</small>` : ''}
       <span class="thumbs"><a href="/api/media/${c.fuel_media_id}" target="_blank" rel="noopener">Tank</a> · <a href="/api/media/${c.interior_media_id}" target="_blank" rel="noopener">Innenraum</a></span></li>`).join('') || '<li>Noch keine Kontrolle.</li>'}</ul>
@@ -1133,10 +1131,10 @@ async function viewGoods() {
 }
 
 function stockTable(stock, manage) {
-  return `<table class="tbl"><thead><tr><th>${esc(tr('item'))}</th><th>${esc(tr('stock'))}</th><th>${esc(tr('min_stock'))}</th>${manage ? '<th></th>' : ''}</tr></thead><tbody>
+  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${esc(tr('item'))}</th><th>${esc(tr('stock'))}</th><th>${esc(tr('min_stock'))}</th>${manage ? '<th></th>' : ''}</tr></thead><tbody>
     ${stock.map((s) => `<tr class="${s.below_min ? 'low' : ''}"><td>${esc(s.name)}${s.metro_article_no ? `<br><small>METRO ${esc(s.metro_article_no)}</small>` : ''}</td><td>${s.qty} ${esc(s.unit)}${s.below_min ? ` <span class="badge warn">${esc(tr('reorder'))}</span>` : ''}</td><td>${s.min_qty}</td>
       ${manage ? `<td><form data-submit="count" data-item="${s.id}" class="inline"><input name="counted" type="number" step="0.01" min="0" placeholder="gezählt" aria-label="Gezählt"><button class="small">Inventur</button></form>
-        <form data-submit="waste" data-item="${s.id}" class="inline"><input name="quantity" type="number" step="0.01" min="0.01" placeholder="Menge" aria-label="Menge"><input name="note" placeholder="Grund" aria-label="Grund"><button class="small">${esc(tr('waste'))}</button></form></td>` : ''}</tr>`).join('')}</tbody></table>`;
+        <form data-submit="waste" data-item="${s.id}" class="inline"><input name="quantity" type="number" step="0.01" min="0.01" placeholder="Menge" aria-label="Menge"><input name="note" placeholder="Grund" aria-label="Grund"><button class="small">${esc(tr('waste'))}</button></form></td>` : ''}</tr>`).join('')}</tbody></table></div>`;
 }
 
 async function startCameraScan() {
@@ -1332,7 +1330,9 @@ function viewMore() {
 
 // --- Mein Bereich (A1): eigener Dienstplan, eigene Aufgaben, Urlaub -------------------------------
 const VAC_CLS = { requested: 'warn', approved: 'ok', rejected: 'change', withdrawn: '', cancelled: 'change' };
-const fmtDay = (d, lang = S.lang) => new Date(`${d}T12:00:00Z`).toLocaleDateString(SPEECH[lang] || 'de-DE', { timeZone: 'Europe/Berlin', weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', numberingSystem: 'latn', calendar: 'gregory' });
+// Kalendertag, den es wirklich gibt (31.02. würde JavaScript sonst still zum 03.03. machen)
+const isDay = (d) => { const x = new Date(`${d}T12:00:00Z`); return !Number.isNaN(x.getTime()) && x.toISOString().slice(0, 10) === d; };
+const fmtDay = (d, lang = S.lang) => (!isDay(d) ? '–' : new Date(`${d}T12:00:00Z`).toLocaleDateString(SPEECH[lang] || 'de-DE', { timeZone: 'Europe/Berlin', weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', numberingSystem: 'latn', calendar: 'gregory' }));
 const fmtClock = (iso) => new Date(iso).toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' });
 const vacRange = (v, lang) => `<bdi>${esc(fmtDay(v.from, lang))}</bdi>${v.to === v.from ? '' : ` – <bdi>${esc(fmtDay(v.to, lang))}</bdi>`}`;
 async function viewMyArea() {
@@ -1580,7 +1580,7 @@ function manageNav(active) {
   const rest = visible.filter(([k]) => !used.has(k)).map(([k]) => k);
   const groups = [...GROUPS, ['Weitere', 'apps', rest]].map(([title, gi, keys]) => [title, gi, keys.filter((k) => byKey[k])]).filter((g) => g[2].length);
   const cur = byKey[active];
-  const open = !cur || (active === 'dashboard' && window.matchMedia('(min-width: 900px)').matches);
+  const open = !cur; // geschlossen: die Zahlen des Tages stehen sofort oben, das Menü ist einen Klick entfernt
   return `<details class="mgr-menu" ${open ? 'open' : ''}><summary>${icon('apps')}<span><small>Leitung</small><b>${cur ? esc(cur[2]) : 'Bereiche'}</b></span><span class="mm-hint">Alle Bereiche</span></summary>
     <div class="mm-groups">${groups.map(([title, gi, keys]) => `<section class="mm-group"><h3>${icon(gi)} ${title}</h3><div class="mm-links">${keys.map((k) => { const [, ic, l] = byKey[k];
       return `<a href="#/manage/${k}" class="${active === k ? 'on' : ''}">${icon(ic)}<span>${l}</span></a>`; }).join('')}</div></section>`).join('')}</div></details>`;
@@ -1599,7 +1599,7 @@ const SHIFT_DE = { open: 'Öffnung', run: 'Betrieb', close: 'Schließung' };
 const STATUS_DE = { open: 'offen', done: 'erledigt', problem: 'Problem', rework: 'Nacharbeit', approved: 'freigegeben' };
 async function mDashboard() {
   const list = await get(`/api/dashboard?branch=${S.branch}`);
-  return list.map((d) => `<h1>${icon('store')} ${esc(d.branch.name)} · ${esc(d.date)}</h1>
+  return list.map((d) => `<h1 class="page-title">${icon('store')} ${esc(d.branch.name)} <small class="pt-date">${esc(fmtDay(d.date, 'de'))}</small></h1>
     <div class="stats">
       ${['open', 'run', 'close'].map((s) => { const x = d.shifts[s] || { open: 0, done: 0, problem: 0 }; return `<article class="stat"><small>${SHIFT_DE[s]}</small><b>${x.done}/${x.open + x.done + x.problem}</b><span>${x.open} offen · ${x.problem} Problem</span></article>`; }).join('')}
       <article class="stat ${d.overdue ? 'bad' : ''}"><small>Überfällig</small><b>${d.overdue}</b><span>aus Vortagen</span></article>
@@ -1654,7 +1654,7 @@ async function mControls() {
     <td>${['done', 'late_done'].includes(r.state) && !r.reviewed ? `<form data-submit="ctl-review" data-id="${r.id}" class="inline"><input name="note" placeholder="Notiz" aria-label="Notiz"><button class="small primary" value="ok">ok</button><button class="small" value="rework">Nacharbeit</button></form>` : ''} <a href="#/control/${r.id}">ansehen</a></td></tr>`;
   return `<h1>${icon('box')} Kontrolllisten</h1>
     <p class="note">Einfache Ist-Mengen-Kontrolle als persönliche Aufgabe – keine Buchungen, keine Preise, keine automatischen Bestellungen. Erinnerung: 10 Min. vorher, bei Fälligkeit und +5 Min. an die verantwortliche Person, +10 Min. an die Filialleitung. Kein automatischer Anruf.</p>
-    <h2>Heute (${esc(d.date)})</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Liste</th><th>Fällig</th><th>Status</th><th>Verantwortlich</th><th></th></tr></thead><tbody>${d.runs.map(runRow).join('') || '<tr><td colspan="5">Heute keine Kontrolle fällig.</td></tr>'}</tbody></table></div>
+    <h2>Heute (<span class="nowrap">${esc(fmtDay(d.date, 'de'))}</span>)</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Liste</th><th>Fällig</th><th>Status</th><th>Verantwortlich</th><th></th></tr></thead><tbody>${d.runs.map(runRow).join('') || '<tr><td colspan="5">Heute keine Kontrolle fällig.</td></tr>'}</tbody></table></div>
     <h2>${icon('warn')} Offene Bestandsalarme</h2>${alerts.map((a) => `<div class="card alert-row ${a.level}"><b>${a.level === 'zero' ? 'KRITISCH – 0' : a.level === 'urgent' ? 'dringend' : 'unter Minimum'}</b>
       ${esc(a.name)}: ${a.qty} ${esc(a.unit)}${a.min_qty != null ? ` / min. ${a.min_qty} · Fehlmenge ${a.shortfall}` : ' · Minimum offen'}<br><small>${esc(a.reported_name || '')} · ${fmtTime(a.created_at)}${a.ack_name ? ` · bestätigt von ${esc(a.ack_name)}` : ''}</small>
       ${a.status === 'open' ? `<button class="small primary" data-action="alert-ack" data-id="${a.id}">Bestätigen</button>` : ''}</div>`).join('') || '<p class="note">Keine offenen Alarme.</p>'}
@@ -2015,7 +2015,7 @@ async function mPositions(arg) {
   if (!planDraft || planDraft.key !== key) planDraft = { key, shift: sh, list: d.stations.flatMap((s) => s.assigned.map((a) => ({ station_id: s.id, user_id: a.user_id, training: a.training }))) };
   planDraft.data = d;
   const name = (id) => d.staff.find((p) => p.id === id)?.display_name || '?';
-  return `<h1>${icon('store')} Positionsplan · ${esc(d.date)}</h1>
+  return `<h1>${icon('store')} Positionsplan · ${esc(fmtDay(d.date, 'de'))}</h1>
     <div class="segs">${['open', 'run', 'close'].map((s) => `<a class="seg ${s === sh ? 'on' : ''}" href="#/manage/positions/${s}">${SHIFT_DE[s]}</a>`).join('')}</div>
     <p class="note">Nur Personen mit bestandenem Stationscheck. Neue Leute nur als „Einarbeitung“ zusammen mit einer freigegebenen Person.${d.updated_at ? ' Zuletzt gespeichert: ' + fmtTime(d.updated_at) : ' Noch nicht gespeichert.'}</p>
     <div class="plan">${d.stations.map((s) => { const here = planDraft.list.filter((a) => a.station_id === s.id);
@@ -2215,7 +2215,7 @@ async function mOps() {
   const d = await get('/api/ops/overview');
   const k = (label, v, bad) => `<article class="stat ${v && bad ? 'bad' : ''}"><small>${label}</small><b>${v}</b></article>`;
   const rows = [...d.branches].sort((a, b) => (a.branch.company || '').localeCompare(b.branch.company || '', 'de') || a.branch.name.localeCompare(b.branch.name, 'de')), several = new Set(rows.map((b) => b.branch.company)).size > 1; let co;
-  return `<h1>${icon('dash')} Betreiber-Übersicht · ${esc(d.date)}</h1><p class="note">Alle Filialen im Vergleich. Rot = braucht Aufmerksamkeit.</p>
+  return `<h1>${icon('dash')} Betreiber-Übersicht · ${esc(fmtDay(d.date, 'de'))}</h1><p class="note">Alle Filialen im Vergleich. Rot = braucht Aufmerksamkeit.</p>
     ${rows.map((b) => `${several && b.branch.company !== co ? `<h2 class="ops-company">${esc((co = b.branch.company) || 'Ohne Gesellschaft')}</h2>` : ''}<section class="card ops-branch"><h2>${esc(b.branch.name)}</h2>
       <div class="stats">${k('Aufgaben heute', `${b.tasks_done}/${b.tasks}`, 0)}${k('Überfällig', b.tasks_overdue, 1)}${k('Kontrollen verpasst', b.controls_missed, 1)}
         ${k('Störungen offen', b.problems_open, 0)}${k('davon überfällig', b.problems_overdue, 1)}${k('kritisch', b.problems_critical, 1)}
@@ -2234,8 +2234,8 @@ async function mDayReport(arg) {
       <small>Soll: ${x.due_at ? fmtTime(x.due_at) : '–'} · Erledigt: ${x.completed_at ? fmtTime(x.completed_at) : '–'} · Fotos: ${x.photos}${x.measured_value != null ? ` · Wert ${x.measured_value} ${esc(x.unit || '')}` : ''}${x.approved_by ? ` · Freigabe ${esc(x.approved_by)} ${fmtTime(x.approved_at)}` : ''}</small></li>`;
   const prev = new Date(date + 'T12:00:00Z'); prev.setUTCDate(prev.getUTCDate() - 1);
   const next = new Date(date + 'T12:00:00Z'); next.setUTCDate(next.getUTCDate() + 1);
-  return `<h1>${icon('report')} Tagesbericht ${esc(rep.branch.name)} · ${esc(date)}</h1>
-    <div class="row"><a class="secondary" href="#/manage/dayreport/${prev.toISOString().slice(0, 10)}">${icon('back')} Vortag</a><a class="secondary" href="#/manage/dayreport/${next.toISOString().slice(0, 10)}">Folgetag</a>
+  return `<h1>${icon('report')} Tagesbericht ${esc(rep.branch.name)} · <span class="nowrap">${esc(fmtDay(date, 'de'))}</span></h1>
+    <div class="row wrap"><a class="secondary" href="#/manage/dayreport/${prev.toISOString().slice(0, 10)}">${icon('back')} Vortag</a><a class="secondary" href="#/manage/dayreport/${next.toISOString().slice(0, 10)}">Folgetag</a>
       <a class="secondary" href="/api/reports/daily.csv?${qs({ branch: S.branch, date })}" download>${icon('box')} Excel (CSV)</a><button class="secondary" data-action="print">PDF / Drucken</button></div>
     <p class="banner ${r.final ? 'ok' : ''}">${r.final ? `Abgeschlossen · Version ${r.version} · erstellt ${fmtTime(r.generated_at)}` : 'Vorläufig – der Tag ist noch nicht abgeschlossen'}</p>
     ${r.versions.length > 1 ? `<p class="note">Versionen: ${r.versions.map((v) => `<a href="#/manage/dayreport/${date}" data-action="noop">v${v.version}</a> ${fmtTime(v.generated_at)}${v.reason ? ` (${esc(v.reason)}, ${esc(v.by_name || '')})` : ''}`).join(' · ')}</p>` : ''}
@@ -2271,7 +2271,7 @@ async function mReport(arg) {
   const [shift, date] = (arg || '').split('/');
   const sh = ['open', 'run', 'close'].includes(shift) ? shift : 'open';
   const r = await get(`/api/reports/shift?${qs({ branch: S.branch, shift: sh, date })}`);
-  return `<h1>${icon('report')} Schichtbericht ${esc(r.branch)} · ${esc(r.date)}</h1>
+  return `<h1>${icon('report')} Schichtbericht ${esc(r.branch)} · <span class="nowrap">${esc(fmtDay(r.date, 'de'))}</span></h1>
     <div class="segs">${['open', 'run', 'close'].map((s) => `<a class="seg ${s === sh ? 'on' : ''}" href="#/manage/report/${s}/${r.date}">${SHIFT_DE[s]}</a>`).join('')}</div>
     <div class="stats"><article class="stat"><small>Erledigt</small><b>${r.counts.done}/${r.counts.total}</b></article><article class="stat ${r.counts.open ? 'bad' : ''}"><small>Offen</small><b>${r.counts.open}</b></article>
       <article class="stat ${r.counts.problems ? 'bad' : ''}"><small>Probleme</small><b>${r.counts.problems}</b></article><article class="stat"><small>Fotos</small><b>${r.counts.photos}</b></article></div>

@@ -501,10 +501,6 @@ body { background: var(--bg); }
 .hh-text p { margin: 0; color: #eee; font-size: 1rem; max-width: 34ch; }
 .hh-line { display: block; width: 64px; height: 4px; border-radius: 2px; background: var(--red-hi); margin-top: 14px; }
 .hh-art { display: none; }
-.ring { --p: 0; position: relative; z-index: 1; display: inline-grid; place-items: center; width: 108px; height: 108px; border-radius: 50%;
-  background: radial-gradient(closest-side, #1a1a1a 79%, transparent 80% 100%), conic-gradient(var(--gold) calc(var(--p) * 1%), rgba(255,255,255,.2) 0); text-align: center; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
-.ring b { font-size: 1.5rem; display: block; line-height: 1; }
-.ring span { font-size: .6rem; color: #f3d9a0; max-width: 72px; line-height: 1.15; }
 
 .prog-card { position: relative; z-index: 2; margin: -44px 4px 14px; background: #fff; border-radius: 20px; padding: 16px 18px; box-shadow: 0 10px 28px rgba(0,0,0,.12); }
 .pc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
@@ -787,3 +783,101 @@ p.badge { white-space: normal; overflow-wrap: anywhere; }
 /* Arbeitszeit und Dienstplan */
 .time-row { border-top: 1px solid var(--line); padding: 8px 0; }
 .time-card .block { margin-top: 10px; }
+
+/* ===== Design 5 (01.01.2027): gleiche Bausteine wie das Digital Office, weniger Rot, keine zerrissenen Wörter =====
+   Regel: Rot füllt nur noch den Hauptknopf, den gewählten Menüpunkt und die Kopfkarte. Symbole sind rot auf hellem Grund. */
+:root { --red: #c8102e; --red-hi: #c8102e; --red-dark: #9e0c24; --bad: #c8102e; --warn: #8a4b00; --ink: #141414; --muted: #635f5a; --bg: #f5f4f2; --line: #e4e1dc; --red-soft: #fbeef0;
+  --soft: 0 1px 2px rgba(20,20,20,.05), 0 2px 8px rgba(20,20,20,.04); --shadow: var(--soft);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Arabic", "DejaVu Sans", Arial, sans-serif; }
+body { letter-spacing: 0; }
+h1, .page-title { font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
+.card > :is(h2, h3):first-child, .card > form > :is(h2, h3):first-child { margin-top: 0; }
+.pt-date { font-size: .6em; font-weight: 600; letter-spacing: 0; margin-inline-start: 6px; white-space: nowrap; }
+.card, .tbl, .tile, .big-btn, .stat, .mgr-menu, .act, .tool-btn, .period-tile { border: 1px solid var(--line); }
+
+/* Knöpfe: flach und deutlich */
+.primary, .small.primary { background: var(--red); box-shadow: 0 1px 2px rgba(158,12,36,.35); }
+.primary:hover:not(:disabled) { background: var(--red-dark); }
+.primary:disabled { background: #bbb; box-shadow: none; }
+.done-btn { background: #1f7a4d; box-shadow: 0 2px 6px rgba(31,122,77,.25); }
+.done-btn:hover:not(:disabled) { background: #18633e; }
+:focus-visible { outline: 3px solid var(--red); outline-offset: 2px; }
+.top :focus-visible, .tabs :focus-visible { outline-color: #fff; }
+
+/* Kacheln: Symbol oben, Text darunter – lange deutsche Wörter haben die ganze Breite */
+.big-btn .ico { color: var(--red); background: var(--red-soft); padding: 10px; }
+.big-btn:hover, .tile:hover, .act:hover, .tool-btn:hover { border-color: #cfcac3; }
+.big-btn span { hyphens: manual; overflow-wrap: break-word; }
+@media (max-width: 560px) {
+  .big-btn, .more-grid .big-btn { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 10px; padding: 12px; min-height: 104px; }
+  .big-btn span { flex: none; width: 100%; font-size: .93rem; }
+  .big-btn .ico { padding: 8px; }
+}
+
+/* Start: Kopfkarte bleibt das Markenzeichen, der Rest wird ruhig */
+.home-hero::after, .hh-line { display: none; }
+.hh-text p { max-width: 30ch; }
+.prog-card { box-shadow: 0 2px 4px rgba(20,20,20,.05), 0 8px 24px rgba(20,20,20,.08); }
+.pc-head b { letter-spacing: -.02em; }
+.bar i, .bar.thick i { background: var(--red); }
+.bar.gold i { background: var(--gold); }
+.next-card { background: #141414; border: 0; box-shadow: none; }
+.nc-thumb { border: 0; background: #262322; }
+.nc-thumb .nc-bg { opacity: .35; }
+.nc-body small { color: var(--gold-hi); } .nc-body > span:not(.nc-btn) { color: #d9d6d1; }
+.nc-btn { background: var(--red); color: #fff; }
+.tile-ico, .tile.gold .tile-ico { clip-path: none; align-self: center; width: 44px; height: 44px; margin-inline-start: 12px; padding: 0; border-radius: 12px; background: var(--red-soft); color: var(--red); }
+[dir=rtl] .tile-ico { clip-path: none; padding: 0; }
+.tile.gold .tile-ico { background: #fbf2dc; color: #8a6410; }
+.tile-ico .ico { width: 24px; height: 24px; }
+.tile-go { border: 0; color: var(--muted); }
+.tile-txt b, .tile-txt small, .pc-stats small, .nc-body b { hyphens: manual; }
+
+/* Schicht */
+.segs { background: #e9e6e1; }
+.task-card::before { background: var(--red); height: 4px; }
+.task-card .act { background: #faf9f7; box-shadow: none; }
+.period-tile.has-open { border-color: #e9c390; box-shadow: var(--soft); background: #fffaf2; }
+
+/* Mein Bereich: Abschnitte klar getrennt */
+.stat::before { display: none; }
+.stat { padding: 14px 16px; }
+.stat.bad { background: #fdf3f4; border-color: var(--red); }
+.stat b { font-size: clamp(1.25rem, 5.6vw, 1.7rem); }
+.mm-group h3 { text-transform: none; letter-spacing: 0; font-size: .88rem; }
+.mm-links a.on { background: var(--red); }
+.mm-hint::after { content: " ▾"; }
+.mgr-menu[open] .mm-hint::after { content: " ▴"; }
+
+@media (min-width: 900px) {
+  body.with-side .tabs { background: #141414; }
+  body.with-side .tab.on, body.with-side .side-link.on { background: var(--red); box-shadow: none; }
+  body.with-side .side-cert { border: 1px solid #5d4a1c; background: #221d10; font-weight: 700; }
+  body.with-side .side-brand img { width: 92px; height: 92px; }
+  .home-hero { grid-template-columns: minmax(0, 1fr) auto; padding: 34px 28px 88px; }
+  .hh-art .ico { width: 112px; height: 112px; color: #fff; filter: none; }
+  .tile { min-height: 84px; } .tile-ico, .tile.gold .tile-ico { width: 48px; } .tile-ico .ico { width: 26px; height: 26px; }
+  .next-card { grid-template-columns: 200px minmax(0, 1fr); } .nc-btn { justify-self: start; padding-inline: 22px; }
+  .nc-thumb { aspect-ratio: 16 / 10; }
+}
+/* Kennzahlen und Startkacheln: kein Wort bricht mitten durch */
+.stats { grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); }
+.stat b { overflow-wrap: normal; hyphens: manual; }
+@media (max-width: 560px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tile { grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: 8px; padding: 12px; }
+  .tile-ico, .tile.gold .tile-ico { width: 40px; height: 40px; margin: 0; }
+  .tile-txt { grid-column: 1 / -1; grid-row: 2; padding: 0; }
+  .tile-go { align-self: start; }
+}
+/* Aus der unabhängigen Prüfung 02.01.2027 */
+.nowrap { white-space: nowrap; }
+.manage .row { flex-wrap: wrap; }
+.prog-row .nm, .prog-row small { hyphens: manual; }
+@media (max-width: 560px) { .prog-row { grid-template-columns: auto minmax(0, 1fr) auto; } .prog-row .bar { grid-column: 2 / -1; grid-row: 2; margin: 0; } }
+@media (max-width: 380px) { .big-btn span { font-size: .86rem; letter-spacing: -.01em; } }
+@media print { .mgr-menu { display: none; } body.with-side { padding-inline-start: 0; } }
+/* Farbige Rahmen von Warn- und Hinweiskarten bleiben (der allgemeine Kartenrahmen steht weiter oben und wäre sonst stärker) */
+.card.danger-card { border: 2px solid var(--red); }
+.card.banner-card, .card.invite-card { border-color: var(--gold); }
+.card.ok-card { border-color: var(--ok); }
