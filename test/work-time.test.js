@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { startServer, HALLE, LEUNA } from './helpers.js';
 import { berlinDate, addDays } from '../server/app.js';
 import { berlinToUtc } from '../server/controls.js';
-import { dayHints, sweepForgotten } from '../server/work-time.js';
+import { dayHints, sweepForgotten, planMoves } from '../server/work-time.js';
 import { shiftCandidates, autoAssign } from '../server/assign.js';
 import { deleteExpiredAccounts } from '../server/account-expiry.js';
 
@@ -160,6 +160,7 @@ test('Nachtragen und Ändern gehen auch ohne vorheriges Ansehen; Austritt, ausge
   const schicht = (c, b, mehr) => c.post('/api/plan/shifts', { branch: b, user_id: id, date: tag(2), start: '08:00', end: '16:00', ...mehr }), nr = (await schicht(m, HALLE)).data.id; await m.post('/api/plan/publish', { branch: HALLE, week: tag(2) });
   weg(); assert.deepEqual(shiftCandidates(db, HALLE, tag(2), 'run'), []); da();
   db.prepare("INSERT OR IGNORE INTO memberships (user_id, branch_id, role) VALUES (?,?,'employee')").run(id, LEUNA); db.prepare('UPDATE branches SET active = 0 WHERE id = ?').run(HALLE); assert.equal((await schicht(ml, LEUNA, { start: '10:00', end: '12:00' })).status, 200); db.prepare('UPDATE branches SET active = 1 WHERE id = ?').run(HALLE);
+  assert.equal(db.prepare('SELECT published p FROM academy_shifts WHERE id = ?').get(nr).p, 0, 'nach der Schließung nur noch Entwurf'); db.prepare('UPDATE academy_shifts SET published = 1 WHERE id = ?').run(nr);
   const andere = uid('demo.schichtfuehrer.halle'); assert.equal((await schicht(m, HALLE, { id: nr, user_id: andere, date: tag(4) })).status, 200); const meld = (u) => db.prepare("SELECT message t FROM notifications WHERE kind = 'plan' AND user_id = ? ORDER BY id DESC LIMIT 1").get(u).t, d = (n) => tag(n).split('-').reverse().join('.');
   assert.ok(meld(id).includes(d(2)), 'alter Tag für die bisherige Person'); assert.ok(meld(andere).includes(d(4)));
 }));
@@ -233,5 +234,26 @@ test('Schicht entfernt, geändert oder Urlaub heute: automatisch verteilte Aufga
 
 test('Urlaubsübersicht: eine einzelne spätere Schicht heißt nicht, dass die Urlaubswochen schon geplant sind', mit(async ({ db, uid, e, m }) => {
   const { schicht } = roh(db, uid('demo.schichtfuehrer.halle')), mo = montag(tag(28)); schicht(HALLE, addDays(mo, 30), '10:00', '16:00', 0); const v = (await e.post('/api/my/vacations', { branch: HALLE, from: mo, to: addDays(mo, 8) })).data.id, voll = async () => (await m.get(`/api/vacations?branch=${HALLE}`)).data.requests.find((x) => x.id === v).plan_complete;
-  assert.equal(await voll(), false); schicht(HALLE, addDays(mo, 2), '10:00', '16:00'); assert.equal(await voll(), false, 'zweite Woche fehlt'); schicht(HALLE, addDays(mo, 9), '10:00', '16:00'); assert.equal(await voll(), true);
+  assert.equal(await voll(), false); schicht(HALLE, addDays(mo, 2), '10:00', '16:00'); assert.equal(await voll(), false, 'zweite Woche fehlt'); schicht(HALLE, addDays(mo, 9), '10:00', '16:00'); assert.equal(await voll(), false, 'ob der eigene Plan fertig ist, weiß niemand');
+}));
+
+test('Planänderung an einem anderen Tag nimmt heute nichts weg', mit(async ({ db, m, id }) => {
+  const heute = berlinDate(), { schicht } = roh(db, id); await m.get(`/api/shift/next?branch=${HALLE}&shift=open`);
+  const t = db.prepare("SELECT o.id, o.template_id v FROM task_occurrences o WHERE o.branch_id = ? AND o.work_date = ? AND o.shift = 'open' AND o.status = 'open' LIMIT 1").get(HALLE, heute); db.prepare('UPDATE task_templates SET carry_over = 1 WHERE id = ?').run(t.v); db.prepare("UPDATE task_occurrences SET assigned_to = ?, assignment_mode = 'auto' WHERE id = ?").run(id, t.id);
+  const nr = schicht(HALLE, tag(7), '10:00', '16:00'); assert.equal((await m.post(`/api/plan/shifts/${nr}/remove`, { branch: HALLE })).status, 200); assert.equal(db.prepare('SELECT assigned_to a FROM task_occurrences WHERE id = ?').get(t.id).a, id);
+}));
+
+test('Wer inzwischen woanders arbeitet: die frühere Filiale legt nichts Neues an und erfährt nichts über die neue Arbeitszeit', mit(async ({ db, uid, m, admin, id }) => {
+  const { rein } = roh(db, id), z = (d, u) => berlinToUtc(tag(d), u).toISOString(), alt = rein(z(-9, '10:00'), z(-9, '14:00')); const nach = (c, d) => c.post('/api/time', { branch: HALLE, user_id: id, date: tag(d), start: '10:00', end: '12:00', reason: 'Nachtrag' }), auswahl = async (c) => (await c.get(`/api/time?branch=${HALLE}`)).data.staff.find((p) => p.id === id);
+  db.prepare('UPDATE memberships SET branch_id = ? WHERE user_id = ?').run(LEUNA, id); db.prepare("INSERT INTO time_entries (branch_id, user_id, started_at, ended_at, source, state) VALUES (?,?,?,?,'stamp','closed')").run(LEUNA, id, z(-2, '10:00'), z(-2, '14:00'));
+  for (const d of [-2, -3]) assert.equal((await nach(m, d)).data.error, 'time_not_yours', 'gleiche Antwort, ob dort gearbeitet wurde oder nicht'); assert.equal(await auswahl(m), undefined);
+  const aend = (c, d) => c.post(`/api/time/${alt}/correct`, { date: tag(d), start: '10:00', end: '13:00', break_minutes: 0, reason: 'Korrektur' }); for (const d of [-2, -3]) assert.equal((await aend(m, d)).data.error, 'time_not_yours'); assert.equal((await aend(m, -9)).status, 200, 'den Tag selbst weiter berichtigen');
+  assert.equal((await auswahl(admin)).left, true); const r = await nach(admin, -3); assert.equal(r.status, 200); assert.equal(r.data.told, true);
+  await admin.post(`/api/staff/${id}/active`, { active: false }); assert.equal((await nach(admin, -4)).data.told, false);
+}));
+
+test('Kasse übernimmt: Betroffene erfahren es einmal, die laufende Schicht bleibt stehen; geschlossene Filiale macht Kommendes zum Entwurf', mit(async ({ db, id, kasse }) => {
+  const { schicht } = roh(db, id), pub = (x) => db.prepare('SELECT published p FROM academy_shifts WHERE id = ?').get(x).p, a = schicht(HALLE, tag(3), '10:00', '16:00'); schicht(HALLE, tag(4), '10:00', '16:00'); const post = []; planMoves(db, (...x) => post.push(x), () => kasse(true)); assert.equal(post.length, 1); assert.equal(post[0][5], id); assert.equal(pub(a), 0); planMoves(db, (...x) => post.push(x), () => kasse(true)); assert.equal(post.length, 1); kasse(false);
+  const lauf = Number(db.prepare("INSERT INTO academy_shifts (branch_id, user_id, starts_at, ends_at, published, updated_by, updated_at) VALUES (?,?,?,?,1,?,'x')").run(HALLE, id, new Date(Date.now() - 3600e3).toISOString(), new Date(Date.now() + 3600e3).toISOString(), id).lastInsertRowid); kasse(true); assert.equal(pub(lauf), 1); kasse(false);
+  db.prepare('UPDATE academy_shifts SET published = 1 WHERE id = ?').run(a); db.prepare('UPDATE branches SET active = 0 WHERE id = ?').run(HALLE); assert.equal(pub(a), 0);
 }));

@@ -1,6 +1,6 @@
 # End-to-End-Ergebnis
 
-Ausgeführt: 2027-01-02T01:43:06.294Z · Chrome · Handy-Ansicht 390×844
+Ausgeführt: 2027-01-02T02:00:53.339Z · Chrome · Handy-Ansicht 390×844
 
 - ✅ Startseite: Sprache wählen und Demo ohne Login
 - ✅ Öffnung: eine Aufgabe pro Bildschirm, Erledigt

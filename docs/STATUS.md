@@ -287,7 +287,7 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 **Korrekturen zu A4 aus der GitHub-Prüfung (02.01.2027, 15 Hinweise, in Migration 44 eingearbeitet, da noch nirgends im Einsatz):**
 - Rechnung: netto erst am Ende runden; gestempelte Pausen zählen nur innerhalb der geänderten Zeit; nicht vorhandene Uhrzeiten der Zeitumstellung werden abgelehnt; Ruhezeit-Hinweis schaut weiter zurück.
 - Verlauf: zeigt altes Datum und alten Stand; der Name der ändernden Leitung bleibt auch nach ihrer Kontolöschung; gerade geänderte alte Zeiten sieht die Person.
-- Nachtragen auch für gesperrte und ausgetretene Personen. Anmeldung wird vor jeder Schreibarbeit geprüft.
+- Nachtragen auch für gesperrte und ausgetretene Personen. Arbeitet die Person inzwischen woanders, darf das nur der Admin der Gesellschaft oder der Betreiber. Anmeldung wird vor jeder Schreibarbeit geprüft.
 - Dienstplan: Übernimmt die Kasse, werden kommende eigene Schichten wieder Entwurf; Veröffentlichen prüft Doppelplanung neu; beendete Schichten sind nicht planbar; abgelaufene Entwürfe halten nichts auf.
 - Schicht entfernt oder geändert, Urlaub heute: automatisch verteilte Aufgaben der Person werden gelöst.
 
@@ -297,7 +297,7 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 - Leitung → Arbeitszeiten: Monat je Person, nachtragen, ändern, ungültig markieren (immer mit Grund, alter Stand bleibt sichtbar, nichts wird gelöscht), Ausgabe als CSV. Nie die eigene Zeit; die einer Leitung nur der Gesellschafts-Admin oder der Betreiber.
 - Leitung → Dienstplan: Woche planen, Vorwoche als Entwurf übernehmen, veröffentlichen. Urlaub und Doppelplanung sind gesperrt. Nur Veröffentlichtes sehen Mitarbeiter und Aufgabenverteilung.
 - Hinweise zu Pausen, 10 Stunden und 11 Stunden Ruhe sind eine Hilfe, keine Rechtsprüfung.
-- Nach der Kontolöschung bleibt der Name nur bei den Arbeitszeiten (`time_holders`). **Fachlich offen:** wie lange Arbeitszeiten und Namen aufbewahrt werden; automatisch gelöscht wird davon nichts.
+- Nach der Kontolöschung bleibt der Name nur bei den Arbeitszeiten (`time_holders`). Ebenso bleibt der Name der ändernden Leitung im Verlauf. **Fachlich offen:** wie lange Arbeitszeiten und Namen aufbewahrt werden; automatisch gelöscht wird davon nichts.
 - Nicht enthalten: Lohnarten, Zuschläge, Monatsabschluss, Stempeln ohne Internet, Schutz vor Stempeln außerhalb der Filiale, Übergabe ans Digital Office oder an DATEV.
 - Tests: `test/work-time.test.js`, `e2e/arbeitszeit.mjs`.
 

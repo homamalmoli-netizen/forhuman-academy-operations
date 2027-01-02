@@ -35,6 +35,12 @@ function markForgotten(db) {
   const old = new Date(Date.now() - MAX_HOURS * HOUR).toISOString();
   for (const e of db.prepare("SELECT e.id, e.branch_id FROM time_entries e JOIN users u ON u.id = e.user_id WHERE e.state = 'open' AND (e.started_at < ? OR u.active = 0 OR NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = e.user_id))").all(old)) unclear(db, e);
 }
+/** Kasse wird verbunden oder zugeordnet (work): Wessen kommende Schichten dadurch wieder Entwurf werden, der erfährt es. Innerhalb von tx aufrufen */
+export function planMoves(db, notify, work) {
+  const at = now(), list = () => db.prepare('SELECT id, branch_id, user_id FROM academy_shifts WHERE published = 1 AND starts_at > ?').all(at), before = list(); work();
+  const still = new Set(list().map((s) => s.id)), told = new Set();
+  for (const s of before) { const k = `${s.branch_id}:${s.user_id}`; if (still.has(s.id) || told.has(k)) continue; told.add(k); notify(db, s.branch_id, 'plan', 'Der Dienstplan kommt jetzt aus der Kasse. Bitte in „Mein Bereich“ nachsehen, welche Schichten gelten.', `plan:${k}:${Date.now()}`, s.user_id, 'staff'); }
+}
 export const sweepForgotten = (db) => tx(db, () => markForgotten(db));
 /** Kontolöschung: Der Name bleibt getrennt bei den Arbeitszeiten, weil Zeitnachweise ohne Namen wertlos sind. Offene Zeiten gelten als ungeklärt. */
 export function keepTimeRecords(db, userId, name, at) {
@@ -99,6 +105,10 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
   // Nachtragen geht auch für Gesperrte und Ausgetretene, die hier gearbeitet haben; stempeln und planen nur mit aktivem Konto
   const PAST = 'u.is_admin = 0 AND u.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.branch_id = ?) OR EXISTS (SELECT 1 FROM time_entries t WHERE t.user_id = u.id AND t.branch_id = ?))';
   const worked = (userId, branchId) => db.prepare(`SELECT u.id FROM users u WHERE u.id = ? AND ${PAST}`).get(Number(userId), branchId, branchId);
+  // Wer jetzt woanders arbeitet: in derselben Gesellschaft nur ihr Admin, bei einer anderen nur der Betreiber. Die frühere Filiale soll weder neue Zeiten anlegen noch fremde Arbeitszeiten ertasten
+  const mayAdd = (u, userId, branchId, companyId) => { const at = db.prepare('SELECT m.branch_id, b.company_id FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ?').all(userId);
+    return u.is_admin || !at.length || at.some((m) => m.branch_id === branchId) || (at.every((m) => m.company_id === companyId) && (u.company_ids || []).includes(companyId)); };
+  const ELSEWHERE = 'Diese Person arbeitet nicht mehr in dieser Filiale. Zeiten an einem neuen Tag trägt nur der Admin der Gesellschaft oder der Betreiber ein.';
   const change = (entryId, u, reason, before) => db.prepare('INSERT INTO time_changes (entry_id, changed_by, changed_by_name, reason, before) VALUES (?,?,(SELECT display_name FROM users WHERE id = ?),?,?)').run(entryId, u.id, u.id, reason, JSON.stringify(before));
   const companyOf = (branch) => db.prepare('SELECT company_id FROM branches WHERE id = ?').get(branch).company_id;
 
@@ -148,7 +158,7 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
   const staffOf = (branch) => db.prepare('SELECT DISTINCT u.id, u.display_name AS name FROM users u JOIN memberships m ON m.user_id = u.id WHERE m.branch_id = ? AND u.active = 1 AND u.is_admin = 0 ORDER BY u.display_name').all(branch);
   route('GET', '/api/time', (ctx) => {
     const branch = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin'), month = monthOf(ctx), company_id = companyOf(branch); sweepForgotten(db);
-    return { month, mode: planMode(db, branch), people: monthData(branch, month, ctx.user), staff: db.prepare(`SELECT u.id, u.display_name AS name, u.active FROM users u WHERE ${PAST} ORDER BY u.active DESC, u.display_name`).all(branch, branch).map(({ active, ...p }) => ({ ...p, inactive: !active })).filter((p) => mayManage(db, ctx.user, { user_id: p.id, branch_id: branch, company_id })) };
+    return { month, mode: planMode(db, branch), people: monthData(branch, month, ctx.user), staff: db.prepare(`SELECT u.id, u.display_name AS name, u.active, EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.branch_id = ?) AS here FROM users u WHERE ${PAST} ORDER BY here DESC, u.active DESC, u.display_name`).all(branch, branch, branch).map(({ active, here, ...p }) => ({ ...p, inactive: !active, left: !here })).filter((p) => mayAdd(ctx.user, p.id, branch, company_id)).filter((p) => mayManage(db, ctx.user, { user_id: p.id, branch_id: branch, company_id })) };
   });
 
   const NOT_YOURS = 'Diese Arbeitszeit ändert jemand anderes: nie die eigene, und die einer Leitung nur der Betreiber oder der Admin der Gesellschaft.';
@@ -159,7 +169,8 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
   };
   const tell = (e, day, what) => { // dort, wo die Person heute arbeitet
     const b = db.prepare('SELECT branch_id FROM memberships WHERE user_id = ? ORDER BY branch_id = ? DESC').get(e.user_id, e.branch_id)?.branch_id;
-    if (b) notify(db, b, 'time', `Deine Arbeitszeit vom ${de(day)} wurde ${what}. Der Grund steht in „Mein Bereich“.`, `time:${e.id}:change:${Date.now()}`, e.user_id, 'staff');
+    if (!b || !db.prepare('SELECT 1 FROM users WHERE id = ? AND active = 1').get(e.user_id)) return false;
+    notify(db, b, 'time', `Deine Arbeitszeit vom ${de(day)} wurde ${what}. Der Grund steht in „Mein Bereich“.`, `time:${e.id}:change:${Date.now()}`, e.user_id, 'staff'); return true;
   };
   route('POST', '/api/time', (ctx) => {
     const branch = needBranch(ctx, ctx.body.branch, 'manager', 'admin'), u = ctx.user, reason = reasonOf(ctx), [a, b] = span(ctx.body), pause = breakOf(ctx.body.break_minutes, a, b);
@@ -167,13 +178,13 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
       markForgotten(db);
       const p = worked(ctx.body.user_id, branch); if (!p) throw bad('user_id', 'Bitte eine Person dieser Filiale wählen');
       if (!mayManage(db, u, { user_id: p.id, branch_id: branch, company_id: companyOf(branch) })) throw new HttpError(403, 'time_not_yours', NOT_YOURS);
+      if (!mayAdd(u, p.id, branch, companyOf(branch))) throw new HttpError(403, 'time_not_yours', ELSEWHERE);
       if (planMode(db, branch) === 'pos') throw new HttpError(409, 'time_pos', 'Die Arbeitszeit wird in dieser Filiale an der Kasse erfasst.');
       assertFree(p.id, a, b);
       const id = Number(db.prepare("INSERT INTO time_entries (branch_id, user_id, started_at, ended_at, break_minutes, source, state) VALUES (?,?,?,?,?,'manual','closed')").run(branch, p.id, a, b, pause).lastInsertRowid);
       change(id, u, reason, {});
       audit(db, { actor: u.id, branch, action: 'time_add', entity: 'time', id, payload: { from: a, to: b, break_minutes: pause } });
-      tell({ id, user_id: p.id, branch_id: branch }, ctx.body.date, 'nachgetragen');
-      return { ok: true, id };
+      return { ok: true, id, told: tell({ id, user_id: p.id, branch_id: branch }, ctx.body.date, 'nachgetragen') };
     });
   });
   const edit = (ctx, what, work, u = needUser(ctx)) => tx(db, () => { // Anmeldung vor der Schreibsperre prüfen
@@ -199,6 +210,7 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
     if (!keep && sameStart) a = e.started_at; if (!keep && e.ended_at && clock(e.ended_at) === clock(b) && berlinDate(new Date(e.ended_at)) === berlinDate(new Date(b))) b = e.ended_at;
     if (b <= a || ms(b) - ms(a) > (MAX_HOURS + 1) * HOUR) throw bad('end', 'Das Ende muss nach dem Beginn liegen');
     const same = e.break_minutes === null && Number(ctx.body.break_minutes) === v.break_minutes, pause = same ? null : breakOf(ctx.body.break_minutes, a, b); // unveränderte Pause bleibt gestempelt
+    if (date !== v.date && !mayAdd(u, e.user_id, e.branch_id, e.company_id)) throw new HttpError(403, 'time_not_yours', ELSEWHERE);
     assertFree(e.user_id, a, b, e.id);
     db.prepare("UPDATE time_entries SET started_at = ?, ended_at = ?, break_minutes = ?, state = 'closed' WHERE id = ?").run(a, b, pause, e.id);
     const break_minutes = entryView(db, { ...e, started_at: a, ended_at: b, break_minutes: pause, state: 'closed' }).break_minutes;
