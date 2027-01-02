@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { startServer, HALLE, LEUNA } from './helpers.js';
 import { berlinDate, addDays } from '../server/app.js';
 import { berlinToUtc } from '../server/controls.js';
-import { dayHints, sweepForgotten, planMoves } from '../server/work-time.js';
-import { shiftCandidates, autoAssign } from '../server/assign.js';
+import { dayHints, sweepForgotten, planMoves, foldOf } from '../server/work-time.js';
+import { shiftCandidates, autoAssign, plannedByPos } from '../server/assign.js';
 import { deleteExpiredAccounts } from '../server/account-expiry.js';
 
 const tag = (n) => addDays(berlinDate(), n), montag = (d) => addDays(d, -((new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7));
@@ -256,4 +256,62 @@ test('Kasse übernimmt: Betroffene erfahren es einmal, die laufende Schicht blei
   const { schicht } = roh(db, id), pub = (x) => db.prepare('SELECT published p FROM academy_shifts WHERE id = ?').get(x).p, a = schicht(HALLE, tag(3), '10:00', '16:00'); schicht(HALLE, tag(4), '10:00', '16:00'); const post = []; planMoves(db, (...x) => post.push(x), () => kasse(true)); assert.equal(post.length, 1); assert.equal(post[0][5], id); assert.equal(pub(a), 0); planMoves(db, (...x) => post.push(x), () => kasse(true)); assert.equal(post.length, 1); kasse(false);
   const lauf = Number(db.prepare("INSERT INTO academy_shifts (branch_id, user_id, starts_at, ends_at, published, updated_by, updated_at) VALUES (?,?,?,?,1,?,'x')").run(HALLE, id, new Date(Date.now() - 3600e3).toISOString(), new Date(Date.now() + 3600e3).toISOString(), id).lastInsertRowid); kasse(true); assert.equal(pub(lauf), 1); kasse(false);
   db.prepare('UPDATE academy_shifts SET published = 1 WHERE id = ?').run(a); db.prepare('UPDATE branches SET active = 0 WHERE id = ?').run(HALLE); assert.equal(pub(a), 0);
+}));
+
+// --- Befunde der unabhängigen Prüfung zu 638996c7 (P2-A4-1 bis -3) ---------------------------------
+const kassenkopie = (db, wer, tagX, von, bis, b = HALLE) => db.prepare("INSERT INTO pos_shifts (company_id, branch_id, user_id, starts_at, ends_at, position, fetched_at) VALUES (1,?,?,?,?,'x','2027-01-01T08:00:00.000Z')").run(b, wer, berlinToUtc(tagX, von).toISOString(), berlinToUtc(tagX, bis).toISOString());
+
+test('Aufgaben: Es gilt immer genau ein Plan; alte Kopien der Kasse zählen nach dem Abschalten nicht', mit(async ({ db, uid, id, kasse }) => {
+  const heute = berlinDate(), andere = uid('demo.schichtfuehrer.halle'), { schicht } = roh(db, id), wer = () => plannedByPos(db, HALLE, heute, 'run'), da = () => shiftCandidates(db, HALLE, heute, 'run');
+  db.prepare('DELETE FROM shift_presence').run(); db.prepare('DELETE FROM position_assignments').run();
+  kassenkopie(db, id, heute, '10:00', '18:00'); assert.deepEqual([wer(), da()], [[], []], 'ohne Kasse und ohne eigenen Plan ist niemand eingeplant');
+  schicht(HALLE, heute, '10:00', '18:00', 1, andere); assert.deepEqual(wer(), [andere]);
+  kasse(true); assert.deepEqual(wer(), [], 'Kasse führt, hat aber noch nichts geliefert'); kassenkopie(db, id, heute, '10:00', '18:00'); assert.deepEqual(wer(), [id]);
+  db.exec('UPDATE pos_connections SET enabled = 0'); kassenkopie(db, id, heute, '10:00', '18:00'); assert.deepEqual(wer(), [andere]);
+}));
+
+test('Kasse wird ab- oder angeschaltet: Wer nach dem neuen Plan nicht da ist, behält keine automatisch verteilten Aufgaben', mit(async ({ db, uid, m, id, kasse }) => {
+  const heute = berlinDate(), andere = uid('demo.schichtfuehrer.halle'), { schicht } = roh(db, id); await m.get(`/api/shift/next?branch=${HALLE}&shift=open`); db.prepare('DELETE FROM shift_presence').run(); db.prepare('DELETE FROM position_assignments').run();
+  const t = db.prepare("SELECT id FROM task_occurrences WHERE branch_id = ? AND work_date = ? AND shift = 'open' AND status = 'open' LIMIT 3").all(HALLE, heute).map((x) => x.id), gib = () => [[id, 'auto'], [id, 'manual'], [andere, 'auto']].forEach(([w, art], n) => db.prepare('UPDATE task_occurrences SET assigned_to = ?, assignment_mode = ? WHERE id = ?').run(w, art, t[n])), bei = () => t.map((x) => db.prepare('SELECT assigned_to a FROM task_occurrences WHERE id = ?').get(x).a);
+  kasse(true); kassenkopie(db, id, heute, '10:00', '18:00'); schicht(HALLE, heute, '10:00', '18:00', 1, andere); gib();
+  planMoves(db, () => {}, () => db.exec("UPDATE pos_connections SET updated_at = 'x'")); assert.deepEqual(bei(), [id, id, andere], 'gleicher Plan: nichts ändert sich');
+  planMoves(db, () => {}, () => db.exec('UPDATE pos_connections SET enabled = 0')); assert.deepEqual(bei(), [null, id, andere], 'nur der eigene Plan gilt, von Hand Zugewiesenes bleibt');
+  gib(); planMoves(db, () => {}, () => db.exec('UPDATE pos_connections SET enabled = 1')); assert.deepEqual(bei(), [null, id, null], 'die Kasse hat noch keinen Plan geliefert');
+}));
+
+test('Doppelte Stunde im Herbst: nachfragen statt raten, beide Zeitpunkte sind möglich', mit(async ({ db, m, id }) => {
+  const b = { branch: HALLE, user_id: id, date: '2026-10-25', reason: 'Nachtrag', break_minutes: 0 }, nach = (x) => m.post('/api/time', { ...b, ...x }), zeile = (nr) => db.prepare('SELECT started_at a, ended_at b FROM time_entries WHERE id = ?').get(nr), weg = (nr) => m.post(`/api/time/${nr}/void`, { reason: 'Test' });
+  assert.deepEqual(['2026-10-25T00:15:00.000Z', '2026-10-25T01:15:59.000Z', '2026-10-24T23:59:00.000Z', '2026-10-25T02:00:00.000Z', '2026-03-29T01:30:00.000Z'].map(foldOf), ['first', 'second', null, null, null]);
+  const ohne = await nach({ start: '02:15', end: '03:15' }); assert.equal(ohne.data.error, 'start'); assert.match(ohne.data.message, /zweimal/); assert.equal((await nach({ start: '01:00', end: '02:30' })).data.error, 'end'); assert.equal((await nach({ start: '02:15', end: '03:15', start_fold: 'x' })).data.error, 'start');
+  const erste = await nach({ start: '02:15', end: '03:15', start_fold: 'first' }); assert.deepEqual({ ...zeile(erste.data.id) }, { a: '2026-10-25T00:15:00.000Z', b: '2026-10-25T02:15:00.000Z' }); await weg(erste.data.id);
+  const zweite = await nach({ start: '02:15', end: '03:15', start_fold: 'second' }); assert.deepEqual({ ...zeile(zweite.data.id) }, { a: '2026-10-25T01:15:00.000Z', b: '2026-10-25T02:15:00.000Z' });
+  // Ändern: ohne Auswahl bleibt die bisherige Stunde, mit Auswahl lässt sie sich berichtigen
+  const aend = (x) => m.post(`/api/time/${zweite.data.id}/correct`, { date: b.date, start: '02:15', end: '03:15', break_minutes: 0, reason: 'Korrektur', ...x });
+  assert.equal((await aend({ end: '04:00' })).status, 200); assert.equal(zeile(zweite.data.id).a, '2026-10-25T01:15:00.000Z'); assert.equal((await aend({ start_fold: 'first' })).status, 200); assert.equal(zeile(zweite.data.id).a, '2026-10-25T00:15:00.000Z'); assert.equal((await aend({ start: '02:20' })).data.error, 'start', 'neue Uhrzeit: wieder wählen'); await weg(zweite.data.id);
+  // Beide Grenzen in der doppelten Stunde, das Ende auf der Uhr früher als der Beginn; am Vortag begonnen
+  const beide = await nach({ start: '02:50', end: '02:10', start_fold: 'first', end_fold: 'second' }); assert.deepEqual({ ...zeile(beide.data.id) }, { a: '2026-10-25T00:50:00.000Z', b: '2026-10-25T01:10:00.000Z' }); await weg(beide.data.id);
+  assert.equal((await nach({ start: '02:50', end: '02:10', start_fold: 'second', end_fold: 'first' })).data.error, 'end');
+  const spaet = await nach({ date: '2026-10-24', start: '18:00', end: '02:30', end_fold: 'first' }); assert.equal(zeile(spaet.data.id).b, '2026-10-25T00:30:00.000Z');
+  assert.equal((await nach({ date: '2026-10-20', start: '02:15', end: '03:15', start_fold: 'first' })).status, 200, 'an anderen Tagen ohne Bedeutung');
+}));
+
+test('Doppelte Stunde im Dienstplan: wählen beim Eintragen, Kopieren nennt die Schicht statt zu raten', mit(async ({ db, m, id }) => {
+  let so = `${Number(tag(0).slice(0, 4)) + 1}-10-31`; while (new Date(`${so}T12:00:00Z`).getUTCDay()) so = addDays(so, -1); const b = { branch: HALLE, user_id: id, date: so, start: '02:15', end: '05:00' };
+  assert.equal((await m.post('/api/plan/shifts', b)).data.error, 'start'); const r = await m.post('/api/plan/shifts', { ...b, start_fold: 'first' }); assert.equal(r.status, 200); assert.equal(db.prepare('SELECT starts_at a FROM academy_shifts WHERE id = ?').get(r.data.id).a, `${so}T00:15:00.000Z`);
+  await m.post(`/api/plan/shifts/${r.data.id}/remove`, { branch: HALLE }); await m.post('/api/plan/shifts', { ...b, date: addDays(so, -7) }); const k = (await m.post('/api/plan/copy', { branch: HALLE, week: so })).data; assert.equal(k.copied, 0); assert.match(k.skipped[0].why, /Zeitumstellung/);
+}));
+
+test('Nachtragen für Ausgetretene, die nie gestempelt haben: nur mit Nachweis, dass sie hier waren', mit(async ({ db, uid, m, ml, admin, id }) => {
+  const nach = (c, wer, d, branch = HALLE) => c.post('/api/time', { branch, user_id: wer, date: tag(d), start: '10:00', end: '12:00', reason: 'Nachtrag' }), auswahl = async (c, wer, branch = HALLE) => (await c.get(`/api/time?branch=${branch}`)).data.staff.find((p) => p.id === wer), austritt = (wer) => db.prepare('DELETE FROM memberships WHERE user_id = ?').run(wer);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM time_entries WHERE user_id = ?').get(id).n, 0); const { schicht } = roh(db, id); austritt(id);
+  schicht(HALLE, tag(-5), '10:00', '12:00', 0); schicht(HALLE, tag(5), '10:00', '12:00'); assert.equal((await nach(m, id, -5)).data.error, 'user_id', 'Entwurf und künftige Schicht belegen nichts'); assert.equal(await auswahl(m, id), undefined);
+  schicht(HALLE, tag(-5), '13:00', '15:00'); assert.equal((await auswahl(m, id)).left, true); assert.equal((await nach(m, id, -5)).status, 200); assert.equal((await nach(ml, id, -6, LEUNA)).data.error, 'user_id', 'andere Filiale bleibt außen vor');
+  // Ohne Schicht: Rolle entzogen, das Protokoll belegt es
+  const b = uid('demo.schichtfuehrer.halle'); assert.equal((await admin.req('PUT', `/api/staff/${b}/roles`, { branch: HALLE, roles: [] })).status, 200); assert.equal((await nach(m, b, -4)).status, 200);
+  const c = (await admin.post('/api/staff', { branch: HALLE, username: 'neu.fiktiv', display_name: 'Neu Fiktiv', role: 'employee' })).data.user_id; assert.ok(c); austritt(c); assert.equal((await nach(m, c, -4)).status, 200);
+  // Fremde: Rolle nie gehabt, auch ein leerer Entzug belegt nichts
+  const f = uid('demo.mitarbeiter.leuna'); await admin.req('PUT', `/api/staff/${f}/roles`, { branch: HALLE, roles: [] }); austritt(f); assert.equal((await nach(m, f, -4)).data.error, 'user_id');
+  // Filiale wechselt die Gesellschaft: Das alte Protokoll zählt für die neue nicht mehr
+  const g = (await admin.post('/api/staff', { branch: LEUNA, username: 'alt.fiktiv', display_name: 'Alt Fiktiv', role: 'employee' })).data.user_id; austritt(g); assert.ok(await auswahl(ml, g, LEUNA));
+  db.prepare("INSERT INTO audit_log (action, entity, entity_id, branch_id, payload) VALUES ('branch_company','branch',?,?,'{\"from\":1,\"to\":2}')").run(LEUNA, LEUNA); assert.equal(await auswahl(ml, g, LEUNA), undefined); assert.equal((await nach(ml, g, -4, LEUNA)).data.error, 'user_id');
 }));

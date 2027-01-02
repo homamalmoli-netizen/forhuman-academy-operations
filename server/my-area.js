@@ -99,7 +99,7 @@ export function registerMyArea({ route, db, needUser, needBranch, lang, HttpErro
   route('GET', '/api/vacations', (ctx) => {
     const branch = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin'), u = ctx.user, today = berlinDate();
     const off = db.prepare("SELECT COUNT(DISTINCT user_id) AS n FROM vacation_requests WHERE (branch_id = ? OR user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?)) AND user_id <> ? AND status = 'approved' AND from_date <= ? AND to_date >= ?");
-    const plan = db.prepare('SELECT starts_at, ends_at FROM pos_shifts WHERE user_id = ?'); // alle Filialen: Urlaub gilt überall
+    const plan = db.prepare('SELECT branch_id, starts_at, ends_at FROM pos_shifts WHERE user_id = ?'); // alle Filialen: Urlaub gilt überall
     // Ist die Zeit schon geplant? Kasse: bis wohin die Lesekopie reicht. Beim eigenen Plan weiß niemand, ob er fertig ist: nie behaupten, er sei vollständig
     const posMax = planMode(db, branch) === 'pos' ? db.prepare('SELECT MAX(starts_at) AS m FROM pos_shifts WHERE branch_id = ?').get(branch).m : null, planUntil = posMax ? berlinDate(new Date(posMax)) : null;
     const rows = db.prepare(`${SELECT} WHERE (v.branch_id = ? OR (v.status <> 'withdrawn' AND v.user_id IN (SELECT user_id FROM memberships WHERE branch_id = ?))) AND (v.status = 'requested' OR v.to_date >= ?) ORDER BY CASE v.status WHEN 'requested' THEN 0 ELSE 1 END, v.from_date, v.id`).all(branch, branch, addDays(today, -90));
@@ -107,7 +107,7 @@ export function registerMyArea({ route, db, needUser, needBranch, lang, HttpErro
     return { today, requests: rows.map((v) => { const ok = mayDecide(u, v); return { ...mineView(v), ...(ok ? {} : { note: null, decision_note: null }), name: v.name, decided_by: v.decided_name, can_decide: ok,
       // Wer fehlt in der Zeit noch, und ist die Person schon eingeplant?
       ...(v.status === 'requested' ? { others_off: off.get(branch, branch, v.user_id, v.to_date, v.from_date).n, plan_complete: !!planUntil && planUntil >= v.to_date,
-        planned_shifts: [...plan.all(v.user_id), ...academyShiftsOf(db, v.user_id, `${addDays(v.from_date, -2)}T00:00:00.000Z`, true)].filter((s) => berlinDate(new Date(s.starts_at)) <= v.to_date && last(s.ends_at) >= v.from_date).length } : {}) }; }) };
+        planned_shifts: [...plan.all(v.user_id).filter((s) => planMode(db, s.branch_id) === 'pos'), ...academyShiftsOf(db, v.user_id, `${addDays(v.from_date, -2)}T00:00:00.000Z`, true)].filter((s) => berlinDate(new Date(s.starts_at)) <= v.to_date && last(s.ends_at) >= v.from_date).length } : {}) }; }) };
   });
 
   const range = (v) => [v.from_date, v.to_date].map((d) => d.split('-').reverse().join('.')).join(' – ');
