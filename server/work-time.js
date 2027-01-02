@@ -108,7 +108,7 @@ export function registerWorkTime({ route, db, needUser, needBranch, HttpError, b
   // Wer jetzt woanders arbeitet: in derselben Gesellschaft nur ihr Admin, bei einer anderen nur der Betreiber. Die frühere Filiale soll weder neue Zeiten anlegen noch fremde Arbeitszeiten ertasten
   const mayAdd = (u, userId, branchId, companyId) => { const at = db.prepare('SELECT m.branch_id, b.company_id FROM memberships m JOIN branches b ON b.id = m.branch_id WHERE m.user_id = ?').all(userId);
     return u.is_admin || !at.length || at.some((m) => m.branch_id === branchId) || (at.every((m) => m.company_id === companyId) && (u.company_ids || []).includes(companyId)); };
-  const ELSEWHERE = 'Diese Person arbeitet nicht mehr in dieser Filiale. Zeiten an einem neuen Tag trägt nur der Admin der Gesellschaft oder der Betreiber ein.';
+  const ELSEWHERE = 'Diese Person arbeitet nicht mehr in dieser Filiale. Zeiten an einem neuen Tag trägt der Betreiber ein, innerhalb derselben Gesellschaft auch ihr Admin.';
   const change = (entryId, u, reason, before) => db.prepare('INSERT INTO time_changes (entry_id, changed_by, changed_by_name, reason, before) VALUES (?,?,(SELECT display_name FROM users WHERE id = ?),?,?)').run(entryId, u.id, u.id, reason, JSON.stringify(before));
   const companyOf = (branch) => db.prepare('SELECT company_id FROM branches WHERE id = ?').get(branch).company_id;
 
