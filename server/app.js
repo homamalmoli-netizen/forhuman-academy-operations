@@ -1285,7 +1285,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   registerAcademyMedia({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError, audit, branchIdsFor });
   registerMaintenance({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch, notify: ctlNotify });
   registerCompanies({ route, db, needUser, needAdmin, HttpError, bad, notFound, forbidden });
-  const posApi = registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, pos, posData: () => posData });
+  const posApi = registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, notify: ctlNotify, pos, posData: () => posData });
   const posData = registerPosData({ route, db, needAdmin, needBranch, HttpError, bad, notFound, posApi, qualification, berlinDate });
   registerControl({ route, db, needAdmin, HttpError, notFound, setup, ai });
   registerWaste({ route, db, needUser, needBranch, bad, notFound, can, mediaInBranch, branchIdsFor, forbidden, notify: ctlNotify });

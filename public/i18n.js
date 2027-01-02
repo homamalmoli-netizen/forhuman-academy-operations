@@ -53,7 +53,7 @@ const T = {
   time_pos: ["Deine Arbeitszeit wird in dieser Filiale an der Kasse erfasst.", "In this branch your working time is recorded at the till.", "في هذا الفرع يُسجَّل وقت عملك على الكاشير.", "Bu şubede çalışma saatin kasada kaydedilir."],
   time_saved: ["Gespeichert.", "Saved.", "تم الحفظ.", "Kaydedildi."],
   time_forgotten: ["Die letzte Arbeitszeit wurde nicht beendet. Die Leitung trägt das Ende nach.", "Your last shift was not ended. The manager will add the end time.", "لم يتم إنهاء وقت العمل الأخير. ستُكمل الإدارة وقت النهاية.", "Son çalışma bitirilmemiş. Bitiş saatini yönetici ekleyecek."],
-  time_last: ["Letzte 31 Tage", "Last 31 days", "آخر 31 يومًا", "Son 31 gün"],
+  time_last: ["Letzte 31 Tage und gerade Geändertes", "Last 31 days and recent changes", "آخر 31 يومًا وآخر التغييرات", "Son 31 gün ve yeni değişiklikler"],
   time_none: ["Noch keine Arbeitszeiten.", "No working times yet.", "لا توجد أوقات عمل بعد.", "Henüz çalışma saati yok."],
   time_break: ["Pause", "Break", "استراحة", "Mola"],
   time_unclear: ["Ende fehlt – Leitung trägt nach", "End missing – manager will add it", "النهاية مفقودة – ستُكملها الإدارة", "Bitiş eksik – yönetici ekleyecek"],

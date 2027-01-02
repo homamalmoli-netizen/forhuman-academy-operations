@@ -26,7 +26,7 @@ try {
   for (const [f, v] of [['date', tag(-2)], ['start', '10:00'], ['end', '18:00'], ['break_minutes', '10'], ['reason', 'Handy vergessen (fiktiv)']]) await neu.locator(`[name=${f}]`).fill(v); await neu.locator('button').click(); await m.locator('.flash.ok').waitFor();
   const person = m.locator('details.card').first(); await person.locator('summary').first().click(); assert.match(await person.innerText(), /weniger als 30 Minuten Pause/);
   const zeile = person.locator('.time-row', { hasText: 'Handy vergessen' }); await zeile.locator('summary').click(); const k = zeile.locator('form[data-submit=time-correct]'); await k.locator('[name=break_minutes]').fill('30'); await k.locator('[name=reason]').fill('Pause ergänzt (fiktiv)'); await k.locator('button').click();
-  await m.waitForFunction(() => /vorher 10:00–18:00, Pause 10 min/.test(document.querySelector('main').textContent)); await person.locator('summary').first().click(); await m.screenshot({ path: 'docs/screenshots/105-arbeitszeiten-leitung-mobile.png', fullPage: true });
+  await m.waitForFunction(() => /vorher \d\d\.\d\d\.\d{4} 10:00–18:00, Pause 10 min/.test(document.querySelector('main').textContent)); await person.locator('summary').first().click(); await m.screenshot({ path: 'docs/screenshots/105-arbeitszeiten-leitung-mobile.png', fullPage: true });
   await e.goto(`${srv.base}/?x=3#/me`); await e.locator('details summary').first().click(); await e.locator('text=Pause ergänzt (fiktiv)').waitFor();
   assert.deepEqual(zeiten(), ['stamp:closed', 'manual:closed']); assert.deepEqual(errors, []); assert.ok(HALLE);
   console.log('✅ Arbeitszeit: stempeln mit Pause, Dienstplan erst nach dem Veröffentlichen sichtbar, nachtragen und ändern mit Verlauf');

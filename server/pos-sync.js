@@ -2,6 +2,7 @@
 // Die Academy ruft das POS ab (Server zu Server, `/api/academy/v1`, Schlüssel je Gesellschaft), nie umgekehrt.
 // Vertrag: POS-Repository `docs/schnittstellen/academy.md`. Arbeitszeiten liefert das POS nicht – hier wird keine gespeichert.
 // Der Schlüssel liegt nur verschlüsselt in der Datenbank, verlässt den Server nie und steht in keinem Protokoll.
+import { planMoves } from './work-time.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { tx, audit } from './db.js';
 import { issueInvite } from './accounts.js';
@@ -47,7 +48,7 @@ const usernameFrom = (first, last) => (`${first}.${last}`.normalize('NFKD').repl
 /** Kennzeichen der zu sperrenden Konten: Die Bestätigung gilt nur für genau die gesehene Liste. */
 const lockToken = (ids) => createHash('sha256').update([...ids].sort((a, b) => a - b).join(',')).digest('hex').slice(0, 24);
 
-export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, pos = {}, posData }) {
+export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound, notify, pos = {}, posData }) {
   const secret = pos.secret, allowLocalHttp = !!pos.allowLocalHttp, doFetch = pos.fetch || globalThis.fetch;
   const company = (id) => { const c = db.prepare('SELECT id, name, active FROM companies WHERE id = ?').get(Number(id)); if (!c) throw notFound(); return c; };
   const conn = (cid) => db.prepare('SELECT * FROM pos_connections WHERE company_id = ?').get(cid);
@@ -116,9 +117,9 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
     tx(db, () => {
       // Andere POS-Adresse oder anderer Schlüssel: Es ist nicht erkennbar, ob es noch dieselbe Kasse ist. Wartende Zählungen stoppen, neu zählen
       if (old && (base !== old.base_url || keyEnc !== old.key_enc)) for (const x of db.prepare('SELECT id FROM branches WHERE company_id = ?').all(c.id)) detachCounts(db, x.id, u.id);
-      db.prepare(`INSERT INTO pos_connections (company_id, base_url, key_enc, enabled, role_map, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)
+      planMoves(db, notify, () => db.prepare(`INSERT INTO pos_connections (company_id, base_url, key_enc, enabled, role_map, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)
         ON CONFLICT(company_id) DO UPDATE SET base_url = excluded.base_url, key_enc = excluded.key_enc, enabled = excluded.enabled, role_map = excluded.role_map, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
-        .run(c.id, base, keyEnc, enabled, JSON.stringify(rm), u.id, now());
+        .run(c.id, base, keyEnc, enabled, JSON.stringify(rm), u.id, now()));
       if (b.auto_sync !== undefined) db.prepare('UPDATE pos_connections SET auto_sync = ? WHERE company_id = ?').run(b.auto_sync ? 1 : 0, c.id);
       audit(db, { actor: u.id, action: 'pos_connection', entity: 'company', id: c.id, payload: { enabled: !!enabled, auto_sync: b.auto_sync, key_changed: keyEnc !== (old?.key_enc ?? null), url_changed: !old || base !== old.base_url } });
     });
@@ -149,7 +150,7 @@ export function registerPosSync({ route, db, needAdmin, HttpError, bad, notFound
       const cur = db.prepare('SELECT company_id, pos_store_id, pos_rev, active FROM branches WHERE id = ?').get(br.id), from = cur?.pos_store_id;
       if (!cur?.active || cur.company_id !== br.company_id || cur.pos_rev !== br.pos_rev) throw new HttpError(409, 'pos_changed', 'Filiale oder Kasse wurde gerade umgestellt. Es wurde nichts gespeichert. Bitte die Seite neu laden und noch einmal zuordnen.');
       if (v !== null && db.prepare('SELECT 1 FROM branches WHERE company_id = ? AND pos_store_id = ? AND id <> ?').get(br.company_id, v, br.id)) throw new HttpError(409, 'duplicate', 'POS-Filiale ist schon einer anderen Filiale zugeordnet');
-      db.prepare('UPDATE branches SET pos_store_id = ? WHERE id = ?').run(v, br.id);
+      planMoves(db, notify, () => db.prepare('UPDATE branches SET pos_store_id = ? WHERE id = ?').run(v, br.id));
       if (from !== v) detachCounts(db, br.id, u.id);
       audit(db, { actor: u.id, branch: br.id, action: 'pos_store', entity: 'branch', id: br.id, payload: { from, to: v } });
     });
