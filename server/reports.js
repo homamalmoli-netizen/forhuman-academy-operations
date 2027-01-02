@@ -6,6 +6,7 @@
 // Der Bericht wird automatisch erzeugt und versioniert; spätere Korrekturen erzeugen eine neue Version.
 import { audit } from './db.js';
 import { berlinDate, addDays } from './app.js';
+import { validDate } from './metro.js';
 import { berlinToUtc } from './controls.js';
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -122,7 +123,7 @@ export function registerReports({ route, db, needUser, needBranch, bad, notFound
     needUser(ctx);
     const branchId = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin');
     const date = ctx.query.get('date') || berlinDate();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw bad('date');
+    if (!validDate(date)) throw bad('date', 'Dieses Datum gibt es nicht');
     const versions = db.prepare(`SELECT r.version, r.generated_at, r.reason, u.display_name by_name FROM daily_reports r LEFT JOIN users u ON u.id = r.generated_by
       WHERE r.branch_id = ? AND r.work_date = ? ORDER BY r.version DESC`).all(branchId, date);
     const v = ctx.query.get('version');
@@ -135,7 +136,7 @@ export function registerReports({ route, db, needUser, needBranch, bad, notFound
     needUser(ctx);
     const branchId = needBranch(ctx, ctx.query.get('branch'), 'manager', 'admin');
     const date = ctx.query.get('date') || berlinDate();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw bad('date');
+    if (!validDate(date)) throw bad('date', 'Dieses Datum gibt es nicht');
     const row = latest(branchId, date);
     const rep = row ? JSON.parse(row.data) : buildDailyReport(db, branchId, date);
     ctx.res.writeHead(200, { ...SEC_HEADERS, 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="tagesbericht-${rep.branch.id}-${date}${row ? '-v' + row.version : '-vorlaeufig'}.csv"` });
@@ -148,7 +149,7 @@ export function registerReports({ route, db, needUser, needBranch, bad, notFound
     const u = needUser(ctx);
     const branchId = needBranch(ctx, ctx.body.branch, 'manager', 'admin');
     const date = String(ctx.body.date || '');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > berlinDate()) throw bad('date');
+    if (!validDate(date) || date > berlinDate()) throw bad('date', 'Gültiges Datum, nicht in der Zukunft');
     const reason = String(ctx.body.reason || '').trim();
     if (reason.length < 3) throw bad('reason', 'Grund der Korrektur angeben');
     const r = generateDailyReport(db, branchId, date, { by: u.id, reason: reason.slice(0, 300) });

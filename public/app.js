@@ -1330,7 +1330,9 @@ function viewMore() {
 
 // --- Mein Bereich (A1): eigener Dienstplan, eigene Aufgaben, Urlaub -------------------------------
 const VAC_CLS = { requested: 'warn', approved: 'ok', rejected: 'change', withdrawn: '', cancelled: 'change' };
-const fmtDay = (d, lang = S.lang) => (Number.isNaN(Date.parse(`${d}T12:00:00Z`)) ? '–' : new Date(`${d}T12:00:00Z`).toLocaleDateString(SPEECH[lang] || 'de-DE', { timeZone: 'Europe/Berlin', weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', numberingSystem: 'latn', calendar: 'gregory' }));
+// Kalendertag, den es wirklich gibt (31.02. würde JavaScript sonst still zum 03.03. machen)
+const isDay = (d) => { const x = new Date(`${d}T12:00:00Z`); return !Number.isNaN(x.getTime()) && x.toISOString().slice(0, 10) === d; };
+const fmtDay = (d, lang = S.lang) => (!isDay(d) ? '–' : new Date(`${d}T12:00:00Z`).toLocaleDateString(SPEECH[lang] || 'de-DE', { timeZone: 'Europe/Berlin', weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', numberingSystem: 'latn', calendar: 'gregory' }));
 const fmtClock = (iso) => new Date(iso).toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' });
 const vacRange = (v, lang) => `<bdi>${esc(fmtDay(v.from, lang))}</bdi>${v.to === v.from ? '' : ` – <bdi>${esc(fmtDay(v.to, lang))}</bdi>`}`;
 async function viewMyArea() {

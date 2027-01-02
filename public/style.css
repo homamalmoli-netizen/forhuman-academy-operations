@@ -877,3 +877,7 @@ h1, .page-title { font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
 @media (max-width: 560px) { .prog-row { grid-template-columns: auto minmax(0, 1fr) auto; } .prog-row .bar { grid-column: 2 / -1; grid-row: 2; margin: 0; } }
 @media (max-width: 380px) { .big-btn span { font-size: .86rem; letter-spacing: -.01em; } }
 @media print { .mgr-menu { display: none; } body.with-side { padding-inline-start: 0; } }
+/* Farbige Rahmen von Warn- und Hinweiskarten bleiben (der allgemeine Kartenrahmen steht weiter oben und wäre sonst stärker) */
+.card.danger-card { border: 2px solid var(--red); }
+.card.banner-card, .card.invite-card { border-color: var(--gold); }
+.card.ok-card { border-color: var(--ok); }

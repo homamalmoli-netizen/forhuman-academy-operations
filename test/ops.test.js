@@ -34,6 +34,16 @@ describe('Tagesbericht, Störungsmanagement, Nachschulung, Betreiber-Übersicht'
     assert.equal((await mgrLeuna.get(`/api/reports/daily?branch=${HALLE}`)).status, 403);
   });
 
+  test('Berichte: nur Kalendertage, die es gibt – sonst klare Meldung statt leerem Bericht oder Serverfehler', async () => {
+    const urls = (d) => [`/api/reports/daily?branch=${HALLE}&date=${d}`, `/api/reports/daily.csv?branch=${HALLE}&date=${d}`, `/api/reports/shift?branch=${HALLE}&shift=open&date=${d}`];
+    for (const d of ['2027-02-31', '2027-02-29', '2027-13-01', '2027-00-10', 'xyz', '2027-1-1']) for (const u of urls(d)) {
+      const r = await mgr.get(u);
+      assert.equal(r.status, 400, u); assert.equal(r.data.error, 'date', u);
+    }
+    assert.equal((await mgr.post('/api/reports/daily/regenerate', { branch: HALLE, date: '2026-02-31', reason: 'Test (fiktiv)' })).status, 400);
+    for (const d of ['2027-01-02', '2028-02-29', '2027-02-28', '2027-03-01']) for (const u of urls(d)) assert.equal((await mgr.get(u)).status, 200, u);
+  });
+
   test('Automatischer Abschluss nach Filialschluss über Mitternacht, Versionen bei Korrektur, CSV', async () => {
     const today = berlinDate();
     const due = reportDueAt(srv.db, HALLE, today);

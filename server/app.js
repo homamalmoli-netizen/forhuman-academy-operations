@@ -17,7 +17,7 @@ import { registerMarinades } from './marinades.js';
 import { registerOil, oilStatus, ensureOilTemplates, oilChangeDue } from './oil.js';
 import { registerAssign, autoAssign, shiftCandidates } from './assign.js';
 import { registerSelfRegistration } from './registration.js';
-import { registerMetro } from './metro.js';
+import { registerMetro, validDate } from './metro.js';
 import { registerMyArea } from './my-area.js';
 import { registerWorkTime } from './work-time.js';
 import { registerAccounts, certStatus, assertStaffNotInPos } from './accounts.js';
@@ -687,6 +687,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     const date = ctx.query.get('date') || berlinDate();
     const shift = ctx.query.get('shift');
     if (!SHIFTS.includes(shift)) throw bad('shift');
+    if (!validDate(date)) throw bad('date', 'Dieses Datum gibt es nicht');
     if (date === berlinDate()) generateTasks(db, branchId, date);
     const tasks = db.prepare(`${OCC_SELECT} WHERE o.branch_id = ? AND o.work_date = ? AND o.shift = ? ORDER BY o.position`).all(branchId, date, shift).map((r) => taskView(db, r, 'de', u));
     const problems = db.prepare(`SELECT p.id, p.description, p.status, p.manager_note, p.source FROM problems p JOIN task_occurrences o ON o.id = p.occurrence_id
