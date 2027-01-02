@@ -7,7 +7,7 @@ import { workGate } from './readiness.js';
 import { berlinDate, qualification, addDays, generateTasks } from './app.js';
 import { can } from './auth.js';
 import { onVacation } from './my-area.js';
-import { plannedByAcademy } from './work-time.js';
+import { plannedByAcademy, planMode } from './work-time.js';
 import { stationAccess } from './stations.js';
 import { isoWeek, isoWeekday } from './inventory.js';
 import { dailyStatus } from './daily.js';
@@ -18,12 +18,12 @@ const SHIFTS = ['open', 'run', 'close'];
 // Reine Nachtdienste (Beginn 22–5 Uhr, z. B. Putzdienst) bestimmen weder Öffnung noch Schließung, solange andere eingeplant sind
 const nightStart = (iso) => { const h = Number(new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', hour12: false }).format(new Date(iso)).slice(0, 2)); return h >= 22 || h < 5; };
 
-/** Wer laut Schichtplan des POS (nur Soll) in dieser Schicht da ist: Öffnung = Beginn in den ersten zwei Stunden des Tages,
+/** Wer laut geltendem Plan (nur Soll) in dieser Schicht da ist. Es zählt immer genau eine Quelle: mit Kasse deren Schichtplan, sonst der eigene, veröffentlichte.
+ *  Liegen gebliebene Kopien der Kasse gelten nach dem Abschalten nicht mehr. Öffnung = Beginn in den ersten zwei Stunden des Tages,
  *  Schließung = Ende in den letzten zwei Stunden, Betrieb = alle Eingeplanten. */
 export function plannedByPos(db, branchId, date, shift) {
-  const rows = db.prepare('SELECT s.user_id, s.starts_at, s.ends_at FROM pos_shifts s JOIN branches b ON b.id = s.branch_id AND b.company_id = s.company_id WHERE s.branch_id = ? AND s.starts_at >= ? AND s.starts_at < ?')
-    .all(branchId, `${addDays(date, -1)}T00:00:00.000Z`, `${addDays(date, 2)}T00:00:00.000Z`).filter((r) => berlinDate(new Date(r.starts_at)) === date)
-    .concat(plannedByAcademy(db, branchId, date)); // ohne Kasse: eigener, veröffentlichter Plan
+  const rows = planMode(db, branchId) !== 'pos' ? plannedByAcademy(db, branchId, date) : db.prepare('SELECT s.user_id, s.starts_at, s.ends_at FROM pos_shifts s JOIN branches b ON b.id = s.branch_id AND b.company_id = s.company_id WHERE s.branch_id = ? AND s.starts_at >= ? AND s.starts_at < ?')
+    .all(branchId, `${addDays(date, -1)}T00:00:00.000Z`, `${addDays(date, 2)}T00:00:00.000Z`).filter((r) => berlinDate(new Date(r.starts_at)) === date);
   if (!rows.length) return [];
   const day = rows.filter((r) => !nightStart(r.starts_at)), base = shift === 'run' || !day.length ? rows : day;
   const t = (v) => Date.parse(v), first = Math.min(...base.map((r) => t(r.starts_at))), last = Math.max(...base.map((r) => t(r.ends_at))), near = 2 * 3600e3;
@@ -113,6 +113,16 @@ export function autoAssign(db, branchId, date, shift, notify, { rebalance = fals
   });
   void notify;
   return res;
+}
+
+/** Person ist an diesem Tag nicht mehr eingeteilt (Schicht geändert oder entfernt, Urlaub): automatisch verteilte Aufgaben lösen, auch wenn sonst niemand da ist.
+ *  Von Hand Zugewiesenes und eingereichte Fotokontrollen bleiben. Innerhalb von tx aufrufen. */
+export function releaseUnplanned(db, branchId, userId, date) {
+  const today = date === berlinDate(); // Liegengebliebenes gehört zu heute: Eine Änderung an einem anderen Tag nimmt es nicht weg
+  for (const shift of SHIFTS) {
+    if (shiftCandidates(db, branchId, date, shift).includes(userId)) continue;
+    for (const o of db.prepare(OPEN_OCC).all(branchId, shift, date, date)) if ((today || o.work_date === date) && o.assigned_to === userId && o.assignment_mode === 'auto' && pendingPhotoOwner(db, o.id) === null) db.prepare('UPDATE task_occurrences SET assigned_to = NULL, assignment_mode = NULL WHERE id = ?').run(o.id);
+  }
 }
 
 function weekDates(week) {

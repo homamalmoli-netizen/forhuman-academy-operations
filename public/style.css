@@ -59,6 +59,7 @@ small, .meta { color: var(--muted); }
 /* Formulare */
 .form { display: grid; gap: 12px; }
 label { display: grid; gap: 4px; font-weight: 600; font-size: .95rem; }
+label[hidden] { display: none; }
 label.check { display: flex; align-items: center; gap: 10px; }
 input, select, textarea { font: inherit; min-height: 48px; border: 1.5px solid #cfc7ba; border-radius: 12px; padding: 8px 12px; background: #fff; width: 100%; }
 input[type=checkbox], input[type=radio] { width: 26px; min-height: 26px; height: 26px; accent-color: var(--red); }
