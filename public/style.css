@@ -788,3 +788,8 @@ p.badge { white-space: normal; overflow-wrap: anywhere; }
 /* Arbeitszeit und Dienstplan */
 .time-row { border-top: 1px solid var(--line); padding: 8px 0; }
 .time-card .block { margin-top: 10px; }
+/* Beschwerden */
+.cmp-row { display: block; text-decoration: none; color: inherit; }
+.cmp-level { align-items: flex-start; }
+#cmp-levels { border: 0; padding: 0; margin: 0; } #cmp-levels legend { font-weight: 700; }
+.cmp-msg { background: #fff; border-radius: 14px; padding: 10px 14px; margin: 10px 0; margin-inline-end: 12%; } .cmp-msg.own { background: #f1ece3; margin-inline: 12% 0; } .cmp-msg p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

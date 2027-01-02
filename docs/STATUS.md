@@ -284,6 +284,22 @@ Fasst #43, #44, #45, #46, #47, #51, #52, #53 und #55 samt den Korrekturen aus #6
 | 5 KI-Fotokontrolle | fertig, KI aus | `test/ai-gateway.test.js`, `e2e/zentrale.mjs`; Freigabe nur durch einen Menschen |
 | 6 Technik | fertig | Sicherung und Wiederherstellung `test/backup.test.js`; Update einer gefüllten Datenbank `test/migration.test.js`; Handy und Tablet `e2e/tablet.mjs` |
 
+**Paket A5 Beschwerden (01./02.01.2027, Migration 45):**
+- Mitarbeiter wählen Thema und Leserkreis und sehen die Namen der Lesenden vorher: Leitung der Filiale (mit Gesellschafts-Admin), nur Gesellschafts-Admins, oder nur der Betreiber. Geht es um die Leitung, steht die Filiale nicht zur Auswahl. Leitungen melden nach oben, Gesellschafts-Admins nur an den Betreiber.
+- Der Leserkreis wird beim Senden mit Namen festgeschrieben (`complaint_readers`). Neue Rollen lesen nichts Altes, wer seine Rolle verliert, liest nicht mehr, auch der Betreiber sieht nur, was an ihn geht. Ist niemand übrig, wird die Person gebeten, neu zu wählen; still weitergegeben wird nie.
+- Setzt jemand anderes den Zugang der Person neu (Code), sind ihre älteren Beschwerden für dieses Konto ausgeblendet. Eine lesende Person gibt sie nach persönlicher Rückfrage frei, erst wenn der Code eingelöst ist. Setzt jemand anderes den Zugang einer **lesenden** Person neu, fällt sie aus dem Kreis, bis die Person sie neu wählt. Wählbar sind nur Konten mit eingelöstem Code. So öffnet „Passwort zurücksetzen“ keine bestehende Beschwerde, auch dem Betreiber nicht.
+- Grenzen: Ist der Zugang der Person neu gesetzt und zugleich niemand mehr im Kreis, kann niemand freigeben; die Person schreibt dann eine neue Beschwerde. Wer das Passwort eines Kontos kennt, kann mitlesen.
+- Hinweise gehen nur an die Lesenden und nennen keinen Inhalt. Adressen enthalten eine zufällige Kennung, das Protokoll in der App zeigt Beschwerden nicht. Nachrichten sind unveränderlich.
+- **Nicht anonym** und nicht verschlüsselt: Wer den Server verwaltet, kann die Datenbank lesen. Das steht auch in der App.
+- **Fachlich offen:** Aufbewahrungsfrist (nach der Kontolöschung bleiben die Texte ohne Kontonamen), Datenschutz-Hinweis, ob das Hinweisgeberschutzgesetz eine eigene Meldestelle verlangt.
+- Tests: `test/complaints.test.js`, `e2e/beschwerde.mjs`.
+
+**Korrekturen zu A5 aus der unabhängigen Prüfung von `d0851307` (02.01.2027, drei P2 und ein P3, keine neue Migration):**
+- Absenden und Weitergeben sind an die angezeigten Personen **und** ihren Zugangsstand gebunden. Wurde inzwischen ein Zugang neu gesetzt, geht nichts hinaus und die Person wählt neu (der Text bleibt stehen). Nach einem Neustart des Servers ist ebenfalls neu zu wählen.
+- „Gesendet“ nach doppeltem Absenden gibt es nur, wenn die erste Beschwerde bei genau denselben Menschen mit demselben Zugangsstand liegt, nicht abgeschlossen und nie weitergegeben wurde. Sonst entsteht eine neue Beschwerde mit neuem Hinweis.
+- Hinweise auf Beschwerden sieht nur, wer die Beschwerde in diesem Moment lesen darf; nach Rollenentzug ist auch ein alter Hinweis weg.
+- Konten mit Startpasswort sind erst nach der Wahl eines eigenen Passworts als Lesende wählbar; Freischalten wartet ebenso darauf.
+
 **Korrekturen zu A4 aus der GitHub-Prüfung (02.01.2027, 15 Hinweise, in Migration 44 eingearbeitet, da noch nirgends im Einsatz):**
 - Rechnung: netto erst am Ende runden; gestempelte Pausen zählen nur innerhalb der geänderten Zeit; nicht vorhandene Uhrzeiten der Zeitumstellung werden abgelehnt; Ruhezeit-Hinweis schaut weiter zurück.
 - Verlauf: zeigt altes Datum und alten Stand; der Name der ändernden Leitung bleibt auch nach ihrer Kontolöschung; gerade geänderte alte Zeiten sieht die Person.

@@ -17,6 +17,7 @@ import { registrationMailer, pruneRegistrations } from './registration.js';
 import { seedBase, seedDemo } from './seed.js';
 import { deleteExpiredAccounts } from './account-expiry.js';
 import { sweepForgotten } from './work-time.js';
+import { remindOrphans } from './complaints.js';
 import { runFileDeletions } from './file-deletion.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -64,7 +65,7 @@ if (!demo) {
   accountRun();
   setInterval(accountRun, 24 * 3600e3).unref();
   // Nicht beendete Arbeitszeiten stündlich als ungeklärt melden
-  setInterval(() => { try { sweepForgotten(db); } catch (e) { console.error('time', e?.name); } }, 3600e3).unref();
+  setInterval(() => { try { sweepForgotten(db); } catch (e) { console.error('time', e?.name); } try { remindOrphans(db); } catch (e) { console.error('complaints', e?.name); } }, 3600e3).unref();
   // Fehlgeschlagene Dateilöschungen stündlich wiederholen
   setInterval(() => { try { runFileDeletions(db, uploadDir); } catch (e) { console.error('files', e?.name); } }, 3600e3).unref();
   // POS-Abgleich alle 15 Minuten (nur eingeschaltete Gesellschaften)

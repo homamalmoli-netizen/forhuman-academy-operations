@@ -3,6 +3,7 @@
 // Intervalle je Filiale: täglich, wöchentlich (Wochentag) oder alle N Kalendertage ab Startdatum; ein oder mehrere Fälligkeitszeiten.
 // Erinnerungen/Eskalation serverseitig relativ zur Fälligkeit (Standard −10 / 0 / +5 Mitarbeiter, +10 Filialleitung).
 // Kein Telefonanruf (Entscheidung des Betreibers); externe Kanäle nur, wenn eingerichtet.
+import { readableNotes } from './complaints.js';
 import { tx, audit } from './db.js';
 import { berlinDate } from './app.js';
 import { evaluateStock, escalateZeroAlerts } from './stock.js';
@@ -217,6 +218,7 @@ export function registerControls({ route, db, needUser, needBranch, HttpError, b
     if (!n) throw notFound();
     needBranch(ctx, n.branch_id);
     if (n.user_id && n.user_id !== u.id) throw notFound();
+    if (n.kind === 'complaint' && n.audience === 'admin' && !readableNotes(db, u.id).includes(n.ref)) throw notFound(); // Rolle verloren: auch der alte Hinweis ist weg
     db.prepare('UPDATE notifications SET read_at = ? WHERE id = ? AND read_at IS NULL').run(new Date().toISOString(), n.id);
     return { ok: true };
   });

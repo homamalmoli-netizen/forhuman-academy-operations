@@ -1734,6 +1734,42 @@ const MIGRATIONS = [
     UPDATE academy_shifts SET published = 0 WHERE published = 1 AND starts_at > strftime('%Y-%m-%dT%H:%M:%fZ','now') AND branch_id = NEW.id; END;
   CREATE TRIGGER academy_shifts_closed AFTER UPDATE OF active ON branches WHEN NEW.active = 0 BEGIN
     UPDATE academy_shifts SET published = 0 WHERE published = 1 AND starts_at > strftime('%Y-%m-%dT%H:%M:%fZ','now') AND branch_id = NEW.id; END;`,
+  // 45: Beschwerden (Paket A5)
+  `ALTER TABLE users ADD COLUMN login_epoch INTEGER NOT NULL DEFAULT 0; -- zählt, wie oft jemand anderes einen Code für dieses Konto erzeugt hat
+  CREATE TRIGGER login_epoch_invite AFTER INSERT ON invites WHEN NEW.created_by <> NEW.user_id
+  BEGIN
+    UPDATE users SET login_epoch = login_epoch + 1 WHERE id = NEW.user_id;
+    DELETE FROM notifications WHERE kind = 'complaint' AND user_id = NEW.user_id; -- verriete sonst, dass es eine Beschwerde gibt
+  END;
+  CREATE TABLE complaints (
+    id INTEGER PRIMARY KEY,
+    ref TEXT NOT NULL UNIQUE, -- zufällige Kennung für Adresse und Schnittstelle: fortlaufende Nummern verrieten fremde Beschwerden
+    author_epoch INTEGER NOT NULL,
+    orphan_told INTEGER NOT NULL DEFAULT 0,
+    branch_id INTEGER NOT NULL REFERENCES branches(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    category TEXT NOT NULL CHECK (category IN ('work','team','lead','pay','safety','other')),
+    level TEXT NOT NULL CHECK (level IN ('branch','company','operator')), -- wer lesen darf
+    status TEXT NOT NULL CHECK (status IN ('open','in_progress','closed')),
+    seen_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX complaints_user ON complaints(user_id);
+  CREATE INDEX complaints_branch ON complaints(branch_id, status);
+  -- Leserkreis, beim Senden festgeschrieben
+  CREATE TABLE complaint_readers (complaint_id INTEGER NOT NULL REFERENCES complaints(id), user_id INTEGER NOT NULL REFERENCES users(id), epoch INTEGER NOT NULL, PRIMARY KEY (complaint_id, user_id)) WITHOUT ROWID;
+  CREATE INDEX complaint_readers_user ON complaint_readers(user_id);
+  CREATE TABLE complaint_messages (
+    id INTEGER PRIMARY KEY,
+    complaint_id INTEGER NOT NULL REFERENCES complaints(id),
+    author_id INTEGER NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL CHECK (kind IN ('text','closed','raised')),
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE INDEX complaint_messages_thread ON complaint_messages(complaint_id);
+  CREATE TRIGGER complaint_messages_fix BEFORE UPDATE ON complaint_messages BEGIN SELECT RAISE(ABORT, 'Nachrichten sind unveränderlich'); END;`,
 ];
 
 /** upTo nur für Tests: Datenbank auf einem älteren Stand anlegen */

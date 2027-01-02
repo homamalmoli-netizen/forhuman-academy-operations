@@ -20,6 +20,7 @@ import { registerSelfRegistration } from './registration.js';
 import { registerMetro } from './metro.js';
 import { registerMyArea } from './my-area.js';
 import { registerWorkTime } from './work-time.js';
+import { registerComplaints, readableNotes } from './complaints.js';
 import { registerAccounts, certStatus, assertStaffNotInPos } from './accounts.js';
 import { registerTraining } from './training.js';
 import { registerControls, seedControls, berlinToUtc } from './controls.js';
@@ -218,7 +219,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     handler.raw = !!opts.raw;
     const keys = [];
     // nosemgrep – nur eigene Weg-Muster aus dem Quelltext
-    const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '(\\d+)'; }) + '$');
+    const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => { keys.push(k); return k === 'ref' ? '([\\w-]{20})' : '(\\d+)'; }) + '$');
     routes.push({ method, path, re, keys, handler });
   };
 
@@ -732,7 +733,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
         stock_below_min: stockOf(db, branchId).filter((s) => s.below_min).length,
         unknown_codes: db.prepare("SELECT COUNT(*) n FROM unknown_codes WHERE branch_id = ? AND status = 'open'").get(branchId).n,
         oil: db.prepare('SELECT * FROM fryers WHERE branch_id = ?').all(branchId).map((f) => ({ id: f.id, name: f.name, ...oilStatus(db, f) })),
-        notifications: db.prepare("SELECT * FROM notifications WHERE branch_id = ? AND (audience = 'manager' OR (audience = 'admin' AND user_id = ?)) ORDER BY CASE kind WHEN 'critical' THEN 0 ELSE 1 END, id DESC LIMIT 12").all(branchId, u.id),
+        notifications: db.prepare("SELECT * FROM notifications WHERE branch_id = ? AND (audience = 'manager' OR (audience = 'admin' AND user_id = ?)) AND (kind <> 'complaint' OR ref IN (SELECT value FROM json_each(?))) ORDER BY CASE kind WHEN 'critical' THEN 0 ELSE 1 END, id DESC LIMIT 12").all(branchId, u.id, JSON.stringify(readableNotes(db, u.id))),
         ...stationDashboard(db, branchId),
         inventory: inventoryStatus(db, branchId, date),
         daily: dailyStatus(db, branchId, date),
@@ -1239,7 +1240,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
     // Nach einem Wechsel der Gesellschaft sieht die neue nur Einträge ab dem Wechsel; der Betreiber sieht alles
     const since = u.is_admin ? 0 : db.prepare("SELECT COALESCE(MAX(id), 0) AS n FROM audit_log WHERE action = 'branch_company' AND branch_id = ? AND json_extract(payload, '$.from') <> json_extract(payload, '$.to')").get(Number(b)).n;
     return db.prepare(`SELECT a.*, u.display_name AS actor FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
-      WHERE (? IS NULL OR a.branch_id = ?) AND a.id > ? ORDER BY a.id DESC LIMIT 200`).all(b ? Number(b) : null, b ? Number(b) : null, since);
+      WHERE (? IS NULL OR a.branch_id = ?) AND a.id > ? AND a.entity <> 'complaint' ORDER BY a.id DESC LIMIT 200`) /* auch der Betreiber soll nicht sehen, dass es Beschwerden an andere gibt */.all(b ? Number(b) : null, b ? Number(b) : null, since);
   });
   route('GET', '/api/admin/settings', (ctx) => { needAdmin(ctx); return Object.fromEntries(db.prepare('SELECT key, value FROM settings').all().map((r) => [r.key, r.value])); });
   route('PUT', '/api/admin/settings', (ctx) => {
@@ -1272,6 +1273,7 @@ export function createApp({ db, demo = false, uploadDir, publicDir, sharedDir, t
   const { notify: ctlNotify } = registerControls({ route, db, needUser, needBranch, HttpError, bad, notFound, can, mediaInBranch });
   registerMyArea({ route, db, needUser, needBranch, lang, HttpError, bad, notFound, notify: ctlNotify });
   registerWorkTime({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, SEC_HEADERS });
+  registerComplaints({ route, db, needUser, needBranch, HttpError, bad, notFound });
   registerStock({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify, SEC_HEADERS });
   registerPurchasing({ route, db, needUser, needBranch, needAdmin, bad, notFound, HttpError });
   registerReadiness({ route, db, needUser, needBranch, HttpError, bad, notFound, notify: ctlNotify });
